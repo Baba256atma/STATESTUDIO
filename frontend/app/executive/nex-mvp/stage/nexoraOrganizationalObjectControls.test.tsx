@@ -318,6 +318,95 @@ test("an unreviewed payable responsibility preselects a draft and only Save pers
   }
 });
 
+test("object focus and KPI drafts stay inside the current workspace catalog", async () => {
+  resetWorkspaceRegistryForTests();
+  for (const workspaceId of ["company-a", "company-b"]) {
+    upsertWorkspace({
+      workspaceId,
+      workspaceName: workspaceId,
+      status: "active",
+      createdAt: "2026-11-10T00:00:00.000Z",
+      updatedAt: "2026-11-10T00:00:00.000Z",
+      lastOpenedAt: "2026-11-10T00:00:00.000Z",
+      metadata: { authorityGeneration: 1 },
+    });
+  }
+  resetCanonicalObjectsForTests(memory());
+  resetCanonicalObjectKpiSelectionsForTests(memory());
+  const responsibility = "Pay approved supplier invoices on time, track outstanding balances, and follow up on overdue invoices.";
+  const created = createCanonicalObject({
+    workspaceId: "company-a",
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "Accounts Payable",
+    responsibility,
+    deckId: "executive",
+  });
+  const sibling = createCanonicalObject({
+    workspaceId: "company-a",
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "Treasury",
+    responsibility: "Manage cash",
+    deckId: "project",
+  });
+  const foreign = createCanonicalObject({
+    workspaceId: "company-b",
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "Foreign Payables",
+    responsibility,
+    deckId: "executive",
+  });
+  assert.equal(created.ok && sibling.ok && foreign.ok, true);
+  if (!created.ok || !sibling.ok || !foreign.ok) return;
+  const dom = installTestDom();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const { act } = await import("react");
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    const render = (props: { workspaceId: string; deckId: string; focus: { canonicalObjectId: string; request: number } | null }) => {
+      root.render(React.createElement(NexoraOrganizationalObjectControls, {
+        workspaceId: props.workspaceId,
+        deckId: props.deckId,
+        deckName: props.deckId,
+        onInspect: () => undefined,
+        kpiFocus: props.focus,
+      }));
+    };
+    await act(async () => { render({ workspaceId: "company-a", deckId: "executive", focus: { canonicalObjectId: created.value.canonicalObjectId, request: 1 } }); });
+    assert.ok(findByTestId(container, `nexora-org-advice-${created.value.canonicalObjectId}`));
+    assert.equal(findByTestId(container, `nexora-org-kpi-${OUTSTANDING_PAYABLES_KPI_ID}`)?.getAttribute("data-checked"), "true");
+    assert.equal(findByTestId(container, "nexora-org-kpi-status")?.textContent, "Unsaved KPI selection");
+    assert.equal(getCanonicalObjectKpiSelection("company-a", created.value.canonicalObjectId), null);
+
+    const call = (testId: string) => {
+      const node = findByTestId(container, testId);
+      assert.ok(node, testId);
+      const propsKey = Object.keys(node).find((key) => key.startsWith("__reactProps"));
+      assert.ok(propsKey);
+      (node[propsKey] as { onChange?: () => void }).onChange?.();
+    };
+    await act(async () => { call(`nexora-org-kpi-check-${OUTSTANDING_PAYABLES_KPI_ID}`); });
+    await act(async () => { render({ workspaceId: "company-a", deckId: "executive", focus: { canonicalObjectId: created.value.canonicalObjectId, request: 1 } }); });
+    assert.equal(findByTestId(container, `nexora-org-kpi-${OUTSTANDING_PAYABLES_KPI_ID}`)?.getAttribute("data-checked"), "false");
+    assert.equal(findByTestId(container, `nexora-org-kpi-${ON_TIME_INVOICE_PAYMENT_RATE_KPI_ID}`)?.getAttribute("data-checked"), "true");
+
+    await act(async () => { render({ workspaceId: "company-a", deckId: "project", focus: null }); });
+    assert.ok(findByTestId(container, `nexora-org-advice-${created.value.canonicalObjectId}`));
+    assert.equal(findByTestId(container, `nexora-org-row-${sibling.value.canonicalObjectId}`)?.getAttribute("data-on-deck"), "true");
+    assert.equal(findByTestId(container, `nexora-org-advice-${foreign.value.canonicalObjectId}`), null);
+
+    await act(async () => { render({ workspaceId: "company-b", deckId: "executive", focus: { canonicalObjectId: created.value.canonicalObjectId, request: 2 } }); });
+    assert.equal(findByTestId(container, `nexora-org-advice-${created.value.canonicalObjectId}`), null);
+    assert.ok(findByTestId(container, `nexora-org-row-${foreign.value.canonicalObjectId}`));
+    await act(async () => { root.unmount(); });
+  } finally {
+    delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    dom.restore();
+  }
+});
+
 function findByTestId(node: DomNode, testId: string): DomNode | null {
   if (node.getAttribute?.("data-testid") === testId) return node;
   for (const child of node.childNodes ?? []) {
@@ -430,6 +519,7 @@ function installTestDom(): { document: TestDocument; restore: () => void } {
     },
     createComment() { return createNode(8, "#comment"); },
     createElementNS(_namespace: string, tag: string) { return document.createElement(tag); },
+    getElementById() { return null; },
     addEventListener() {},
     removeEventListener() {},
     body: createNode(1, "BODY"),

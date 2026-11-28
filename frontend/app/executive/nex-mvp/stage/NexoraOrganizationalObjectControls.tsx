@@ -102,14 +102,16 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
   const [displayName, setDisplayName] = useState("");
   const [responsibility, setResponsibility] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(kpiFocus?.canonicalObjectId ?? null);
-  useEffect(() => {
-    if (!kpiFocus) return;
+  const [appliedFocusRequest, setAppliedFocusRequest] = useState<number | null>(kpiFocus?.request ?? null);
+  if (kpiFocus != null && kpiFocus.request !== appliedFocusRequest) {
+    setAppliedFocusRequest(kpiFocus.request);
     setSelectedId(kpiFocus.canonicalObjectId);
-  }, [kpiFocus]);
+  }
+  const visibleSelectedId = objects.some((object) => object.canonicalObjectId === selectedId) ? selectedId : null;
   useEffect(() => {
-    if (!kpiFocus || selectedId !== kpiFocus.canonicalObjectId || typeof document === "undefined") return;
+    if (!kpiFocus || visibleSelectedId !== kpiFocus.canonicalObjectId || typeof document === "undefined") return;
     document.getElementById(`nexora-org-kpi-section-${kpiFocus.canonicalObjectId}`)?.scrollIntoView({ block: "nearest" });
-  }, [kpiFocus, selectedId]);
+  }, [kpiFocus, visibleSelectedId]);
   const [editingResponsibilityId, setEditingResponsibilityId] = useState<string | null>(null);
   const [responsibilityDraft, setResponsibilityDraft] = useState("");
   const [sourceContextId, setSourceContextId] = useState("");
@@ -270,7 +272,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                     </button>
                   )}
                 </div>
-                {selectedId === object.canonicalObjectId ? (
+                {visibleSelectedId === object.canonicalObjectId ? (
                   <ObjectResponsibilityGuidance
                     key={`${workspaceId}:${object.canonicalObjectId}`}
                     workspaceId={workspaceId}
@@ -607,14 +609,8 @@ function ObjectResponsibilityGuidance({
     draft: kpiDraft,
     dismissedKpiIds: dismissedIds,
   });
-  const proposedKey = proposed == null ? null : proposed.join("\n");
-  useEffect(() => {
-    if (proposedKey == null) return;
-    const next = proposedKey.length === 0 ? [] : proposedKey.split("\n");
-    setKpiDraft((current) => current != null && sameKpiIds(current, next) ? current : next);
-  }, [proposedKey]);
-  const checked = kpiDraft ?? approved?.kpiIds ?? [];
-  const dirty = kpiDraft != null && !sameKpiIds(kpiDraft, approved?.kpiIds ?? []);
+  const checked = proposed ?? approved?.kpiIds ?? [];
+  const dirty = proposed != null && !sameKpiIds(proposed, approved?.kpiIds ?? []);
   const catalog = getExecutiveOperationsKpiDefinitions();
   const suggestionIds = new Set(suggestionIdList);
   const visibleIds = [...new Set([
