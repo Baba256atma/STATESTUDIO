@@ -267,4 +267,23 @@ describe("NEX-MVP:8 Executive Flow components", () => {
       assert.doesNotMatch(source, /from "node:fs"/);
     }
   });
+
+  it("18. Production header does not render an unadmitted Capacity thread", () => {
+    const chain = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "obj-capacity",
+      catalog: {
+        objects: [{ id: "obj-capacity", label: "Production" }],
+        contextSubjects: [],
+      },
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(NexoraExecutiveFlowContextIndicator, { chain }),
+    );
+    assert.match(html, /Production/);
+    assert.equal(html.includes("Capacity Gap"), false);
+    assert.equal(html.includes("Capacity Expansion Plan"), false);
+    assert.equal(html.includes("Expand Capacity"), false);
+    const shell = readFileSync(join(here, "../NexoraExecutiveShell.tsx"), "utf8");
+    assert.match(shell, /catalog: stageCatalog/);
+  });
 });

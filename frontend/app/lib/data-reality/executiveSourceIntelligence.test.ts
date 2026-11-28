@@ -26,12 +26,27 @@ import {
   parseCsvDeterministically,
   prepareCsvRealDataImport,
   suggestCsvColumnMappings,
+  updateCsvColumnMapping,
   type CsvVerticalSliceInput,
 } from "./csvRealDataVerticalSlice.ts";
+import { resetWorkspaceRegistryForTests, setActiveWorkspace, upsertWorkspace } from "../workspace/workspaceRegistryStore.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const baselineCsv = readFileSync(join(here, "fixtures/rdi2-baseline.csv"), "utf8");
 const pressureCsv = readFileSync(join(here, "fixtures/rdi2-pressure.csv"), "utf8");
+
+function activateLiveWorkspace(workspaceId: string): void {
+  upsertWorkspace({
+    workspaceId,
+    workspaceName: workspaceId,
+    status: "active",
+    createdAt: "2026-08-16T12:00:00.000Z",
+    updatedAt: "2026-08-16T12:00:00.000Z",
+    lastOpenedAt: "2026-08-16T12:00:00.000Z",
+    metadata: { authorityGeneration: 1 },
+  });
+  setActiveWorkspace(workspaceId);
+}
 
 function committed(
   fileName: string,
@@ -50,23 +65,28 @@ function committed(
     sourceContextId,
     scenario: fileName.includes("pressure") ? "operational-pressure" : "baseline",
   });
+  activateLiveWorkspace(workspaceId);
   const parsed = parseCsvDeterministically(csvText);
   const prepared = prepareCsvRealDataImport(
     input,
     suggestCsvColumnMappings(parsed.columns, importId),
   );
-  assert.equal(prepared.ready, true);
+  assert.equal(prepared.ready, true, prepared.errors.join("; "));
   const result = commitPreparedCsvRealDataImport({
     prepared,
     expectedWorkspaceId: workspaceId,
     mode: "new",
     committedAt: input.importedAt,
   });
-  assert.equal(result.committed, true);
+  assert.equal(result.committed, true, result.reason);
   return result.current!;
 }
 
-test.beforeEach(() => resetCsvRealDataImportStoreForTests());
+test.beforeEach(() => {
+  resetCsvRealDataImportStoreForTests();
+  resetWorkspaceRegistryForTests();
+});
+test.afterEach(() => resetWorkspaceRegistryForTests());
 
 test("identity and authority boundary are frozen", () => {
   assert.equal(executiveSourceIntelligenceIdentity, "RDI:3/NexoraExecutiveSourceIntelligence");
@@ -88,6 +108,73 @@ test("A/B/C — canonical Data Reality produces deterministic source intelligenc
   assert.equal(first.mappedObjectCount, 5);
   assert.match(first.interpretation, /managerial attention/);
   assert.ok(Object.isFrozen(first.affectedObjects));
+  const production = first.affectedObjects.find((entry) => entry.objectKey === "production");
+  assert.equal(production?.objectLabel, "Capacity");
+  assert.equal(production?.stageObjectId, "obj-capacity");
+});
+
+test("workspace authority accepts the live workspace and rejects another workspace", () => {
+  activateLiveWorkspace("workspace-a");
+  const parsed = parseCsvDeterministically(baselineCsv);
+  const prepared = prepareCsvRealDataImport(Object.freeze({
+    workspaceId: "workspace-b",
+    fileName: "rdi2-baseline.csv",
+    fileSize: baselineCsv.length,
+    csvText: baselineCsv,
+    importId: "RDI-foreign",
+    importedAt: "2026-08-16T12:00:00.000Z",
+    sourceContextId: "csv:workspace-b:baseline",
+  }), suggestCsvColumnMappings(parsed.columns, "RDI-foreign"));
+  assert.equal(prepared.ready, true, prepared.errors.join("; "));
+  const refused = commitPreparedCsvRealDataImport({
+    prepared,
+    expectedWorkspaceId: "workspace-b",
+    mode: "new",
+    committedAt: "2026-08-16T12:00:00.000Z",
+  });
+  assert.equal(refused.committed, false);
+  assert.equal(refused.reason, "wrong_workspace");
+  assert.equal(getCsvRealDataImport("workspace-b", "csv:workspace-b:baseline"), null);
+});
+
+test("quantity-only production is labeled Production and keeps the capacity stage object", () => {
+  const csv = "Date,Product,Planned_Production,Actual_Production\n2026-11-01,Product_A,10,9\n2026-11-02,Product_A,10,8\n";
+  activateLiveWorkspace("workspace-a");
+  const input: CsvVerticalSliceInput = Object.freeze({
+    workspaceId: "workspace-a",
+    fileName: "production.csv",
+    fileSize: csv.length,
+    csvText: csv,
+    importId: "qty",
+    importedAt: "2026-11-16T00:00:00.000Z",
+    sourceContextId: "csv:workspace-a:production",
+  });
+  const parsed = parseCsvDeterministically(csv);
+  let mapping = suggestCsvColumnMappings(parsed.columns, input.importId);
+  const targets = new Map<string, string | null>([
+    ["Date", "date"],
+    ["Product", null],
+    ["Planned_Production", "production.planned"],
+    ["Actual_Production", "production.actual"],
+  ]);
+  for (const entry of mapping.mappings) {
+    if (!targets.has(entry.sourceColumn)) continue;
+    mapping = updateCsvColumnMapping(mapping, entry.columnIndex, targets.get(entry.sourceColumn) ?? null);
+  }
+  const prepared = prepareCsvRealDataImport(input, mapping);
+  assert.equal(prepared.ready, true, prepared.errors.join("; "));
+  const result = commitPreparedCsvRealDataImport({
+    prepared,
+    expectedWorkspaceId: "workspace-a",
+    mode: "new",
+    committedAt: input.importedAt,
+  });
+  assert.equal(result.committed, true, result.reason);
+  const intelligence = projectExecutiveSourceIntelligence(result.current!);
+  const production = intelligence.affectedObjects.find((entry) => entry.objectKey === "production");
+  assert.equal(production?.objectLabel, "Production");
+  assert.equal(production?.stageObjectId, "obj-capacity");
+  assert.equal(intelligence.affectedObjects.filter((entry) => entry.objectKey === "production").length, 1);
 });
 
 test("D — inspection projection never mutates the active Runtime source", () => {

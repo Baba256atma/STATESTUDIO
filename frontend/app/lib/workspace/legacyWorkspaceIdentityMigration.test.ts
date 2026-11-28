@@ -432,7 +432,7 @@ function seedLearning(workspaceId: string, statement: string) {
       source: "data-reality",
       numericValue: workspaceId.length,
       unit: "%",
-      observedDirection: "increase",
+      observedDirection: "worsened",
       observedAt: "2026-02-01T00:00:00.000Z",
       freshness: "current",
       validationStatus: "validated",

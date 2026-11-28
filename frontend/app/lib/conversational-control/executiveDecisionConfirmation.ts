@@ -2,6 +2,7 @@
  * CC:10 — Pending decision confirmation (session-only).
  */
 
+import type { ProposedKpiNumericTarget } from "./approvedKpiNumericTarget.ts";
 import type { NexoraDecisionTransitionAction } from "./executiveDecisionTransition.ts";
 
 export const NEXORA_PENDING_DECISION_CONFIRMATION_STATUSES = Object.freeze([
@@ -22,6 +23,7 @@ export type NexoraPendingDecisionConfirmation = {
   readonly modelId?: string | null;
   readonly scenarioId?: string | null;
   readonly scenarioRevision?: number | null;
+  readonly proposedKpiTarget?: ProposedKpiNumericTarget | null;
   readonly createdFromCommandId: string;
   readonly status: NexoraPendingDecisionConfirmationStatus;
 };
@@ -34,6 +36,7 @@ export function buildPendingDecisionConfirmation(input: {
   readonly modelId?: string | null;
   readonly scenarioId?: string | null;
   readonly scenarioRevision?: number | null;
+  readonly proposedKpiTarget?: ProposedKpiNumericTarget | null;
 }): NexoraPendingDecisionConfirmation {
   return Object.freeze({
     confirmationId: `cc10:confirm:${input.candidateId}:${input.requestedAction}`,
@@ -43,6 +46,7 @@ export function buildPendingDecisionConfirmation(input: {
     modelId: input.modelId ?? null,
     scenarioId: input.scenarioId ?? null,
     scenarioRevision: input.scenarioRevision ?? null,
+    ...(input.proposedKpiTarget ? { proposedKpiTarget: input.proposedKpiTarget } : {}),
     createdFromCommandId: input.commandId,
     status: "pending" as const,
   });

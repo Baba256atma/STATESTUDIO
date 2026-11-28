@@ -28,6 +28,30 @@ export const EXECUTIVE_OPERATIONS_EXECUTIVE_STATE_RULES: readonly NexoraExecutiv
       ]),
     }),
     Object.freeze({
+      id: "production-variance-state-rule",
+      kpiId: "kpi.production.variance",
+      objectKey: "production",
+      kpiName: "Production Variance",
+      worseWhen: "lower" as const,
+      bands: Object.freeze([
+        Object.freeze({ state: "critical" as const, maxExclusive: 0 }),
+        Object.freeze({ state: "normal" as const, minInclusive: 0 }),
+        Object.freeze({ state: "attention" as const, minInclusive: Number.POSITIVE_INFINITY }),
+      ]),
+    }),
+    Object.freeze({
+      id: "production-plan-attainment-state-rule",
+      kpiId: "kpi.production.plan-attainment",
+      objectKey: "production",
+      kpiName: "Production Plan Attainment",
+      worseWhen: "lower" as const,
+      bands: Object.freeze([
+        Object.freeze({ state: "critical" as const, maxExclusive: 100 }),
+        Object.freeze({ state: "normal" as const, minInclusive: 100 }),
+        Object.freeze({ state: "attention" as const, minInclusive: Number.POSITIVE_INFINITY }),
+      ]),
+    }),
+    Object.freeze({
       id: "production-capacity-state-rule",
       kpiId: "kpi.production.capacity-utilization",
       objectKey: "production",

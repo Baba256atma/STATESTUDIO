@@ -2,12 +2,21 @@
  * P0:3 — Executive Operations canonical KPI definition registry.
  *
  * Definitions + computation metadata only — never hard-coded KPI results.
- * Cost remains data-bound without a fabricated KPI.
+ * Monthly operating cost is published only for one complete mapped month.
+ * An undated operating-cost fact is not that KPI.
  *
  * Dataset A and Dataset B share this exact registry.
  */
 
 import type { NexoraKPIDefinition } from "../dataRealityContracts.ts";
+
+export const MONTHLY_OPERATING_COST_KPI_ID = "kpi.cost.monthly-operating-cost" as const;
+
+export const ON_TIME_INVOICE_PAYMENT_RATE_KPI_ID = "kpi.finance.on-time-invoice-payment-rate" as const;
+
+export const OUTSTANDING_PAYABLES_KPI_ID = "kpi.finance.outstanding-payables" as const;
+
+export const OVERDUE_PAYABLES_KPI_ID = "kpi.finance.overdue-payables" as const;
 
 export const EXECUTIVE_OPERATIONS_KPI_DEFINITIONS: readonly NexoraKPIDefinition[] =
   Object.freeze([
@@ -24,6 +33,22 @@ export const EXECUTIVE_OPERATIONS_KPI_DEFINITIONS: readonly NexoraKPIDefinition[
       objectKey: "production",
       name: "Capacity Utilization",
       requiredMetrics: Object.freeze(["usedCapacity", "totalCapacity"]),
+      unit: "%",
+      computationKind: "ratio-percent" as const,
+    }),
+    Object.freeze({
+      id: "kpi.production.variance",
+      objectKey: "production",
+      name: "Production Variance",
+      requiredMetrics: Object.freeze(["actualProduction", "plannedProduction"]),
+      unit: "unspecified",
+      computationKind: "difference" as const,
+    }),
+    Object.freeze({
+      id: "kpi.production.plan-attainment",
+      objectKey: "production",
+      name: "Production Plan Attainment",
+      requiredMetrics: Object.freeze(["actualProduction", "plannedProduction"]),
       unit: "%",
       computationKind: "ratio-percent" as const,
     }),
@@ -56,6 +81,38 @@ export const EXECUTIVE_OPERATIONS_KPI_DEFINITIONS: readonly NexoraKPIDefinition[
       ]),
       unit: "%",
       computationKind: "score-percent" as const,
+    }),
+    Object.freeze({
+      id: MONTHLY_OPERATING_COST_KPI_ID,
+      objectKey: "cost",
+      name: "Monthly Operating Cost",
+      requiredMetrics: Object.freeze(["operatingCost"]),
+      unit: "USD",
+      computationKind: "period-total" as const,
+    }),
+    Object.freeze({
+      id: ON_TIME_INVOICE_PAYMENT_RATE_KPI_ID,
+      objectKey: "accounts-payable",
+      name: "On-Time Invoice Payment Rate",
+      requiredMetrics: Object.freeze(["onTimeFullySettledInvoices", "fullySettledInvoices"]),
+      unit: "%",
+      computationKind: "ratio-percent" as const,
+    }),
+    Object.freeze({
+      id: OUTSTANDING_PAYABLES_KPI_ID,
+      objectKey: "accounts-payable",
+      name: "Outstanding Payables",
+      requiredMetrics: Object.freeze(["outstandingPayableBalance"]),
+      unit: "currency",
+      computationKind: "period-total" as const,
+    }),
+    Object.freeze({
+      id: OVERDUE_PAYABLES_KPI_ID,
+      objectKey: "accounts-payable",
+      name: "Overdue Payables",
+      requiredMetrics: Object.freeze(["overduePayableBalance"]),
+      unit: "currency",
+      computationKind: "period-total" as const,
     }),
   ]);
 

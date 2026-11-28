@@ -108,6 +108,88 @@ export function formatNexoraMvpStagePopulationBadge(
   return `On Stage · ${composedPrimaryCount}`;
 }
 
+/**
+ * Visible Data Object participants. This is the renderer collection, not
+ * primary-body membership and not every dataset in the Workspace.
+ */
+export function countNexoraStageVisibleDataObjects(
+  participants: readonly { readonly dataObject: { readonly id: string } }[],
+): number {
+  return new Set(participants.map((participant) => participant.dataObject.id)).size;
+}
+
+export type StageInventoryRole = "data-source" | "organizational-object" | "management-subject";
+
+/** One visible participant, classified from the Deck projection's canonical kind. */
+export type StageInventoryMember = Readonly<{
+  id: string;
+  label: string;
+  canonicalKind: string;
+  role: StageInventoryRole;
+}>;
+
+export type StageInventoryCounts = Readonly<{
+  managementSubjects: number;
+  dataSources: number;
+  organizationalObjects: number;
+}>;
+
+/**
+ * Canonical kind already stored on the active Deck projection.
+ * CSV participants are data sources. Organizational objects keep their type.
+ * Decision-domain participants are management subjects, not data sources.
+ */
+export function classifyDeckStageParticipant(participant: {
+  readonly id: string;
+  readonly label: string;
+  readonly sourceType?: string;
+  readonly organizational?: { readonly objectType?: string } | null;
+  readonly decisionDomain?: { readonly kind?: string } | null;
+  readonly directorCompatibility?: { readonly kind?: string | null } | null;
+}): StageInventoryMember {
+  const canonicalKind = participant.directorCompatibility?.kind
+    ?? participant.organizational?.objectType
+    ?? participant.decisionDomain?.kind
+    ?? (participant.sourceType === "csv" ? "data-source" : "object");
+  const role: StageInventoryRole = participant.sourceType === "organizational-object"
+    ? "organizational-object"
+    : participant.sourceType === "decision-domain"
+      ? "management-subject"
+      : "data-source";
+  return Object.freeze({
+    id: participant.id,
+    label: participant.label,
+    canonicalKind,
+    role,
+  });
+}
+
+export function summarizeStageInventory(input: {
+  readonly managementSubjectCount: number;
+  readonly participants: readonly StageInventoryMember[];
+}): StageInventoryCounts {
+  const unique = input.participants.filter((entry, index, all) =>
+    all.findIndex((item) => item.id === entry.id) === index);
+  return Object.freeze({
+    managementSubjects: input.managementSubjectCount + unique.filter((entry) => entry.role === "management-subject").length,
+    dataSources: unique.filter((entry) => entry.role === "data-source").length,
+    organizationalObjects: unique.filter((entry) => entry.role === "organizational-object").length,
+  });
+}
+
+function inventoryNoun(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/** Shared badge text. The three counts come from summarizeStageInventory. */
+export function formatStageInventoryReadout(counts: StageInventoryCounts): string {
+  return [
+    inventoryNoun(counts.managementSubjects, "Management subject", "Management subjects"),
+    inventoryNoun(counts.dataSources, "Data source", "Data sources"),
+    inventoryNoun(counts.organizationalObjects, "Organizational object", "Organizational objects"),
+  ].join(" · ");
+}
+
 export function resolveNexoraMvpStagePopulationSnapshot(input: {
   readonly catalog: NexoraMVPObjectInteractionCatalog;
   readonly composedObjects: readonly StageBodyLike[];

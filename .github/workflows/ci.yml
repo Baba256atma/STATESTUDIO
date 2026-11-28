@@ -101,6 +101,12 @@ jobs:
             app/lib/workspace-auth/hostedWorkspaceAuthorization.test.ts \
             scripts/renderBuildGate.test.mjs
 
+      # NUA-2 through NUA-8 Executive subject, evidence, and decision handoff.
+      # A failing test fails this step. The same command is npm run test:nua-executive.
+      - name: Executive integration regressions
+        working-directory: frontend
+        run: npm run test:nua-executive
+
       # Full Scene runtime suite (Vitest + node:test via pinned jiti). Any failure fails the job.
       - name: Full Scene runtime tests
         working-directory: frontend

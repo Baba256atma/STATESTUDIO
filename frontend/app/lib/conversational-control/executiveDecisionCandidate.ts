@@ -2,6 +2,7 @@
  * CC:10 — Decision candidate + rationale contracts.
  */
 
+import type { ApprovedKpiNumericTarget } from "./approvedKpiNumericTarget.ts";
 import type { NexoraExecutiveEvidenceReference } from "./executiveRecommendation.ts";
 import type { NexoraExecutiveDecisionStatus } from "./executiveDecisionTransition.ts";
 
@@ -74,6 +75,11 @@ export type NexoraExecutiveDecision = {
   readonly demoProfileId?: "manufacturing" | "project" | null;
   readonly modelId?: string | null;
   readonly candidateId?: string;
+  /**
+   * One confirmed numeric bound. Absent on decisions approved before this
+   * field existed, and absent when the manager approved a scenario only.
+   */
+  readonly approvedKpiTarget?: ApprovedKpiNumericTarget | null;
 };
 
 export function buildDeterministicDecisionId(candidateKey: string): string {

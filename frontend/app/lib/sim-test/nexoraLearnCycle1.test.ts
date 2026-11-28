@@ -1,10 +1,10 @@
 /** NPA-T LEARN-CYCLE:1 — Learning-informed reassessment → Scenario/Decision handoff. */
 
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, test } from "node:test";
+import { join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   createEmptyNexoraExecutiveScenarioSession,
@@ -12,6 +12,7 @@ import {
   withLearningInformedReassessmentProvenance,
 } from "../conversational-control/executiveScenarioResolver.ts";
 import { resetCsvRealDataImportStoreForTests } from "../data-reality/csvRealDataImportStore.ts";
+import { projectPublishedKpiObservedDirection } from "../data-reality/publishedKpiObservedDirection.ts";
 import { resetLiveDataConnectionStoreForTests } from "../data-reality/liveDataConnectionStore.ts";
 import {
   listSupportedGroundedLearningForSubject,
@@ -19,10 +20,18 @@ import {
   resetGroundedLearningForTests,
 } from "../executive-intelligence/nexoraGroundedLearningIntelligence.ts";
 import { projectLiveOutcomeIntelligence } from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
-import { resetOutcomeObservationCaptureForTests } from "../executive-intelligence/nexoraLiveOutcomeObservationCapture.ts";
+import {
+  listCapturedObservations,
+  projectOutcomeObservationCapture,
+  resetOutcomeObservationCaptureForTests,
+  toEvaluatorObservation,
+} from "../executive-intelligence/nexoraLiveOutcomeObservationCapture.ts";
 import { judgeEcaExecutiveLearningClosure } from "../nexora-conversation/ecaExecutiveLearningClosure.ts";
 import { resetDecisionOutcomeCommitmentForTests } from "../nex-mvp/nexoraDecisionOutcomeCommitment.ts";
-import { resetPostDecisionCaptureForTests } from "../nex-mvp/nexoraPostDecisionObservationCapture.ts";
+import {
+  listLiveExecutionCaptureContextsForTests,
+  resetPostDecisionCaptureForTests,
+} from "../nex-mvp/nexoraPostDecisionObservationCapture.ts";
 import { NPS_OUTCOME_LEARNING_BOUNDARY } from "../nexora-problem-solving/npsOutcomeLearning.ts";
 import { speakRmsManagerThroughCc5, type RmsCc5Turn } from "../rms/rmsManagerCc5Adapter.ts";
 import {
@@ -41,8 +50,8 @@ import {
 import { ingestSimulationCsvFile, projectRmsOperatorRecordsToCsv } from "./nexoraSimulationCsvIngestion.ts";
 import { SIM_TEST_10_CORE_JOURNEYS } from "./nexoraSimulationOutcomeLearningJourneys.ts";
 import { runNexoraSimulationTestJourney } from "./nexoraSimulationTestHarness.ts";
+import { createIsolatedTestArtifactDirectory } from "./nexoraTestArtifactIsolation.ts";
 
-const ARTIFACT_DIRECTORY = new URL("../../../artifacts/sim-test/LEARN-CYCLE-1/", import.meta.url);
 const FRONTEND_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SEALED = /availableCapacity|machineAvailability|confirmedCausal|\bevt:machine|\bevt:demand|Ground Truth/i;
 const LEARNING_DECISION_EDGE = /LearningDecisionLink|LearningCycleStore|ManagementCycleRegistry|CycleLearningGraph|AdvisorDecisionMemory/;
@@ -141,25 +150,79 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
     assert.match(resolver, /eca-12-reassessment/);
   });
 
+  test("live do-nothing capacity keeps the published change and withholds a lesson", { timeout: 60_000 }, () => {
+    const { session, scenario } = openManufacturing("unevaluated");
+    publishCsv("unevaluated", 0, session, scenario);
+    let turn = speak(null, "Capacity. Details.", "unevaluated-focus");
+    turn = speak(turn, "Options.", "unevaluated-options");
+    turn = speak(turn, "Go with B.", "unevaluated-commit");
+    turn = speak(turn, "Start it.", "unevaluated-start");
+    publishCsv("unevaluated", 15, session, scenario);
+    const worked = speak(turn, "Did it work?", "unevaluated-outcome");
+    const decision = worked.decisionRuntime!.listDecisions().at(-1);
+    assert.equal(decision?.scenarioId, "cc9:scenario:do-nothing:do-nothing:v1");
+    const context = listLiveExecutionCaptureContextsForTests().find((item) =>
+      (item.expectations ?? []).some((entry) =>
+        entry.provenanceRefs.includes("data-reality-kpi:kpi.production.capacity-utilization"),
+      ),
+    );
+    const expectation =
+      context?.expectations?.find((entry) =>
+        entry.provenanceRefs.includes("data-reality-kpi:kpi.production.capacity-utilization"),
+      ) ?? null;
+    assert.equal(expectation?.expectedDirection, null);
+    const published = projectPublishedKpiObservedDirection({
+      kpiId: "kpi.production.capacity-utilization",
+      subjectId: "obj-capacity",
+    });
+    assert.equal(published.observedDirection, "increase");
+    const captured = listCapturedObservations().find(
+      (item) => item.eligibleAsActualOutcome && item.metricId === "kpi.production.capacity-utilization",
+    );
+    const evaluator = captured ? toEvaluatorObservation(captured) : null;
+    assert.equal(evaluator?.observedDirection, "increase");
+    assert.equal(evaluator?.numericValue, published.currentValue);
+    const assessment = projectLiveOutcomeIntelligence({
+      subjectId: "obj-capacity",
+      decisionId: context?.decisionId ?? null,
+      executionId: context?.executionId ?? null,
+      expected: expectation,
+      capture: projectOutcomeObservationCapture({
+        subjectId: "obj-capacity",
+        expected: expectation,
+        window: context?.window ?? null,
+      }),
+    });
+    assert.equal(assessment.comparison.result, "insufficient-comparable-evidence");
+    assert.equal(assessment.comparison.comparable, false);
+    assert.equal(assessment.comparison.incompatibilityReason, "incompatible-evidence-shape");
+    assert.match(worked.response, /not enough Outcome evidence yet to determine whether it worked/i);
+    assert.doesNotMatch(worked.response, /not-met|was not met|expected Outcome was/i);
+    assert.equal(
+      listSupportedGroundedLearningForSubject({ workspaceId: "overview", subjectId: "obj-capacity" }).length,
+      0,
+    );
+    assert.equal(
+      listSupportedGroundedLearningForSubject({ workspaceId: "nexora-mvp", subjectId: "obj-capacity" }).length,
+      0,
+    );
+  });
+
   test("T4/T5/T6/T8/T9/T18/T21/T27 live Capacity R1 → Options → D2", { timeout: 60_000 }, () => {
     const focused = readyLiveCapacity("t4");
     const decisionsBeforeReassess = focused.decisionRuntime!.listDecisions().length;
     const executionsBefore = focused.executionRuntime!.listExecutions().length;
     const r1 = speak(focused, "Is this still a problem?", "t4-reassess");
     const learningIds = [...(r1.ecaLearningClosureJudgment?.coreOut2LearningIds ?? [])];
-    assert.equal(r1.ecaLearningClosureJudgment?.consumedSupportedLearning, true);
-    assert.ok(learningIds.length > 0);
-    assert.equal(r1.nextScenarioSession?.learningInformedReassessment?.subjectId, "obj-capacity");
-    assert.deepEqual([...(r1.nextScenarioSession?.learningInformedReassessment?.coreOut2LearningIds ?? [])], learningIds);
+    assert.equal(r1.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
+    assert.equal(learningIds.length, 0);
+    assert.equal(r1.nextScenarioSession?.learningInformedReassessment ?? null, null);
+    assert.doesNotMatch(r1.response, /not-met|was not met|supported Learning/i);
     assert.equal(r1.decisionRuntime!.listDecisions().length, decisionsBeforeReassess);
     assert.equal(r1.executionRuntime!.listExecutions().length, executionsBefore);
 
     const options = speak(r1, "Options.", "t4-options");
-    assert.deepEqual(
-      [...(options.nextScenarioSession?.learningInformedReassessment?.coreOut2LearningIds ?? [])],
-      learningIds,
-    );
-    assert.equal(options.nextScenarioSession?.learningInformedReassessment?.subjectId, "obj-capacity");
+    assert.equal(options.nextScenarioSession?.learningInformedReassessment ?? null, null);
     assert.equal(options.executionRuntime!.listExecutions().length, executionsBefore);
 
     const goA = speak(options, "Go with A.", "t4-commit");
@@ -170,11 +233,7 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
       ? goA.nextScenarioSession?.scenariosById[d2.scenarioId] ?? null
       : null;
     assert.ok(d2.scenarioId);
-    assert.equal(goA.nextScenarioSession?.learningInformedReassessment?.subjectId, "obj-capacity");
-    assert.deepEqual(
-      [...(goA.nextScenarioSession?.learningInformedReassessment?.coreOut2LearningIds ?? [])],
-      learningIds,
-    );
+    assert.equal(goA.nextScenarioSession?.learningInformedReassessment ?? null, null);
     assert.equal(JSON.stringify(d2).includes("learn:"), false);
     assert.ok(sessionScenario || d2.scenarioId.startsWith("cc9:"));
     const replayOptions = speak(r1, "Options.", "t4-options");
@@ -188,7 +247,7 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
 
   test("T12/T15/T16 Capacity R1 does not follow Delivery work or return", { timeout: 60_000 }, () => {
     const r1 = speak(readyLiveCapacity("t12"), "Is this still a problem?", "t12-reassess");
-    assert.equal(r1.nextScenarioSession?.learningInformedReassessment?.subjectId, "obj-capacity");
+    assert.equal(r1.nextScenarioSession?.learningInformedReassessment ?? null, null);
     const delivery = speak(r1, "Delivery. Details.", "t12-delivery");
     const deliveryOptions = speak(delivery, "Options.", "t12-d-options");
     assert.notEqual(deliveryOptions.nextScenarioSession?.learningInformedReassessment?.subjectId, "obj-capacity");
@@ -219,7 +278,7 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
     const journey = SIM_TEST_10_CORE_JOURNEYS.find((item) => item.journeyId === "sim-test-10-k_learning_assumption")!;
     const report = runNexoraSimulationTestJourney({ journey, runId: "learn-cycle-1-k" });
     const reconsider = report.journeyObservations.find((row) => row.utterance === "What should we reconsider?");
-    assert.equal(reconsider?.consumedSupportedLearning, true);
+    assert.equal(reconsider?.consumedSupportedLearning, false);
     const after = report.journeyObservations.slice(
       report.journeyObservations.findIndex((row) => row.utterance === "What should we reconsider?") + 1,
     );
@@ -234,12 +293,11 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
     const r1 = first.journeyObservations.find((row) => row.utterance === "Is this still a problem?");
     const options = first.journeyObservations.find((row) => row.turn === (r1?.turn ?? 0) + 1 && row.utterance === "Options.");
     const goA = first.journeyObservations.find((row) => row.utterance === "Go with A.");
-    assert.equal(r1?.consumedSupportedLearning, true);
-    assert.ok((r1?.coreOut2LearningIds?.length ?? 0) > 0);
-    assert.equal(r1?.scenarioLearningInformedSubjectId, "obj-capacity");
-    assert.deepEqual([...(r1?.scenarioLearningInformedIds ?? [])], [...(r1?.coreOut2LearningIds ?? [])]);
-    assert.deepEqual([...(options?.scenarioLearningInformedIds ?? [])], [...(r1?.coreOut2LearningIds ?? [])]);
-    assert.deepEqual([...(goA?.scenarioLearningInformedIds ?? [])], [...(r1?.coreOut2LearningIds ?? [])]);
+    assert.equal(r1?.consumedSupportedLearning, false);
+    assert.equal(r1?.coreOut2LearningIds?.length ?? 0, 0);
+    assert.equal(r1?.scenarioLearningInformedSubjectId ?? null, null);
+    assert.equal(options?.scenarioLearningInformedIds?.length ?? 0, 0);
+    assert.equal(goA?.scenarioLearningInformedIds?.length ?? 0, 0);
     assert.ok((goA?.decisionCount ?? 0) >= 2);
     assert.doesNotMatch(JSON.stringify(goA?.decisionLedger ?? []), /"learn:/);
   });
@@ -276,7 +334,7 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
         source: "data-reality",
         numericValue: 100,
         unit: "%",
-        observedDirection: "increase",
+        observedDirection: "worsened",
         observedAt: "2026-02-01T00:00:00.000Z",
         freshness: "current",
         validationStatus: "validated",
@@ -305,7 +363,9 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
     assert.equal(assessment.status, "comparison-ready");
     assert.equal(assessment.comparison.result, "not-met");
     assert.equal(assessment.expectedOutcome?.expectedDirection, "maintain");
-    assert.equal(assessment.actualOutcome?.observedDirection, "increase");
+    assert.equal(assessment.actualOutcome?.numericValue, 100);
+    assert.equal(assessment.baseline?.numericValue, 90.91);
+    assert.equal(assessment.actualOutcome?.observedDirection, "worsened");
     assert.equal(assessment.establishesCausation, false);
     projectGroundedLearningIntelligence({
       workspaceId: "nexora-mvp",
@@ -343,7 +403,10 @@ describe("NPA-T LEARN-CYCLE:1", { concurrency: false }, () => {
   });
 });
 
-test("LEARN-CYCLE:1 artifact directory exists", () => {
-  mkdirSync(ARTIFACT_DIRECTORY, { recursive: true });
-  writeFileSync(new URL("SOURCE-INTEGRITY.md", ARTIFACT_DIRECTORY), "# LEARN-CYCLE:1\nSee CERTIFICATION.md.\n");
+test("LEARN-CYCLE:1 evidence note stays outside the repository", () => {
+  const expected = "# LEARN-CYCLE:1\nSee CERTIFICATION.md.\n";
+  const note = join(createIsolatedTestArtifactDirectory("learn-cycle-1"), "SOURCE-INTEGRITY.md");
+  assert.equal(note.includes(`${sep}artifacts${sep}sim-test${sep}`), false);
+  writeFileSync(note, expected);
+  assert.equal(readFileSync(note, "utf8"), expected);
 });

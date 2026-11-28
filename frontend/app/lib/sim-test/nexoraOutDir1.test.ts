@@ -1,8 +1,9 @@
 /** NPA-T OUT-DIR:1 — discovery of live observedDirection. No inference. */
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, test } from "node:test";
+import { join, sep } from "node:path";
 
 import { NEXORA_EXECUTIVE_STATES, type NexoraKPIResult } from "../data-reality/dataRealityContracts.ts";
 import { EXECUTIVE_SOURCE_INTELLIGENCE_BOUNDARY } from "../data-reality/executiveSourceIntelligence.ts";
@@ -46,8 +47,7 @@ import {
 import { ingestSimulationCsvFile, projectRmsOperatorRecordsToCsv } from "./nexoraSimulationCsvIngestion.ts";
 import { SIM_TEST_10_CORE_JOURNEYS } from "./nexoraSimulationOutcomeLearningJourneys.ts";
 import { runNexoraSimulationTestJourney } from "./nexoraSimulationTestHarness.ts";
-
-const ARTIFACT_DIRECTORY = new URL("../../../artifacts/sim-test/OUT-DIR-1/", import.meta.url);
+import { createIsolatedTestArtifactDirectory } from "./nexoraTestArtifactIsolation.ts";
 
 function resetLive(): void {
   resetCsvRealDataImportStoreForTests();
@@ -246,9 +246,10 @@ test("T82 R4 Family A replay now receives RDI increase through CORE-OUT:1A", { t
     runId: "out-dir-1-family-a",
   });
   const assessed = assessSubject("obj-capacity");
-  mkdirSync(ARTIFACT_DIRECTORY, { recursive: true });
+  const replayFile = join(createIsolatedTestArtifactDirectory("out-dir-1"), "r4-replay.json");
+  assert.equal(replayFile.includes(`${sep}artifacts${sep}sim-test${sep}`), false);
   writeFileSync(
-    new URL("r4-replay.json", ARTIFACT_DIRECTORY),
+    replayFile,
     JSON.stringify({
       journeyId: report.identity.journeyId,
       harnessStatus: report.harnessStatus,
@@ -263,6 +264,9 @@ test("T82 R4 Family A replay now receives RDI increase through CORE-OUT:1A", { t
       productionRepair: "projected-from-rdi-dir-1",
     }, null, 2),
   );
+  const stored = JSON.parse(readFileSync(replayFile, "utf8")) as { observedDirection: string | null; harnessStatus: string };
+  assert.equal(stored.harnessStatus, "PASS");
+  assert.equal(stored.observedDirection, "increase");
   assert.equal(report.harnessStatus, "PASS");
   assert.ok(assessed.capture.baseline);
   assert.ok(assessed.assessment.actualOutcome);

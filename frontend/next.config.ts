@@ -16,6 +16,9 @@ export default async function nexoraNextConfig(): Promise<NextConfig> {
   }
   return {
   agentRules: false,
+  // The dev server allows localhost. Browsers that open 127.0.0.1 are otherwise
+  // refused the HMR socket, so the Executive client never mounts.
+  allowedDevOrigins: ["127.0.0.1"],
   serverExternalPackages: ["@electric-sql/pglite", "pg"],
   async headers() {
     return [
@@ -30,9 +33,7 @@ export default async function nexoraNextConfig(): Promise<NextConfig> {
       },
     ];
   },
-  ...(process.env.NEXORA_NEXT_DIST_DIR
-    ? { distDir: process.env.NEXORA_NEXT_DIST_DIR }
-    : {}),
+  ...relativeNextDistDir(),
   turbopack: {
     root: frontendRoot,
   },
@@ -40,6 +41,15 @@ export default async function nexoraNextConfig(): Promise<NextConfig> {
     ignoreBuildErrors: decision.ignoreBuildErrors,
   },
   };
+}
+
+function relativeNextDistDir(): { distDir: string } | Record<string, never> {
+  const requested = process.env.NEXORA_NEXT_DIST_DIR;
+  if (!requested) return {};
+  if (path.isAbsolute(requested)) {
+    throw new Error("NEXORA_NEXT_DIST_DIR must be a repository-relative path.");
+  }
+  return { distDir: requested };
 }
 
 async function renderBuildDecision() {

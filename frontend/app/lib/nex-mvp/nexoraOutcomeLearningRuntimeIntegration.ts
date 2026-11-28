@@ -142,6 +142,8 @@ export type IntegrateNexoraOutcomeLearningRuntimeInput = Readonly<{
     readonly numericValue: number | null;
   } | null;
   readonly expected?: ExecutiveOutcomeExpectation | null;
+  /** Every KPI expectation for this execution. Omitted means keep any already stored. */
+  readonly expectations?: readonly ExecutiveOutcomeExpectation[];
   readonly collectLiveExpected?: boolean;
   readonly decision?: OutcomeLearningDecisionRef | null;
   readonly execution?: OutcomeLearningExecutionRef | null;
@@ -343,6 +345,12 @@ export function integrateNexoraOutcomeLearningRuntime(
     execution?.startedAt ??
     input.expectedStartAt ??
     null;
+  const expectationIds = [
+    ...new Set([
+      ...(input.expectations ?? []).map((item) => item.expectationId),
+      ...(expected ? [expected.expectationId] : []),
+    ]),
+  ];
   const window =
     input.window ??
     (subjectId != null &&
@@ -358,7 +366,7 @@ export function integrateNexoraOutcomeLearningRuntime(
           expectedStartAt: input.expectedStartAt ?? timingAt,
           expectedEndAt: input.expectedEndAt ?? null,
           baselineObservationId: input.baselineObservationId ?? null,
-          expectedOutcomeIds: expected ? [expected.expectationId] : [],
+          expectedOutcomeIds: expectationIds,
         })
       : null);
 
@@ -368,6 +376,7 @@ export function integrateNexoraOutcomeLearningRuntime(
       executionId: execution?.executionId ?? null,
       subjectId,
       expected,
+      ...(input.expectations !== undefined ? { expectations: input.expectations } : {}),
       window,
       binding: expectedBinding,
       linkBasis: input.linkBasis ?? (expectedBinding.status === "bound" ? "metric-binding" : null),
@@ -476,7 +485,13 @@ export function integrateNexoraOutcomeLearningRuntime(
     coordinatorVersion: nexoraOutcomeLearningRuntimeCoordinatorVersion,
     decision,
     execution,
-    expectedOutcomes: Object.freeze(expected ? [expected] : []),
+    expectedOutcomes: Object.freeze(
+      input.expectations && input.expectations.length > 0
+        ? [...input.expectations]
+        : expected
+          ? [expected]
+          : [],
+    ),
     expectedBinding,
     outcomeCommitment,
     observationWindow: window,
@@ -562,6 +577,7 @@ export type LiveExecutionOutcomeEvaluationSyncInput = Readonly<{
     readonly decisionId: string;
     readonly title: string;
     readonly status: string;
+    readonly startedAt?: string | null;
   }[];
   readonly decisions: readonly {
     readonly decisionId: string;
@@ -569,6 +585,7 @@ export type LiveExecutionOutcomeEvaluationSyncInput = Readonly<{
     readonly scenarioId?: string | null;
     readonly committedAt?: string | null;
     readonly status?: string;
+    readonly approvedKpiTarget?: import("../conversational-control/approvedKpiNumericTarget.ts").ApprovedKpiNumericTarget | null;
   }[];
   readonly scenarioSourceById?: Readonly<Record<string, string | null | undefined>>;
   readonly scenarioImpactsById?: Parameters<typeof syncLiveExecutionCaptureContexts>[0]["scenarioImpactsById"];
@@ -616,6 +633,7 @@ export function synchronizeLiveExecutionOutcomeEvaluation(
       subjectId: context.subjectId,
       subjectKind: "object",
       expected: context.expected,
+      expectations: context.expectations,
       collectLiveExpected: false,
       window: context.window,
       linkBasis: context.linkBasis,

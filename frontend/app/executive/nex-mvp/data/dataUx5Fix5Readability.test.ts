@@ -63,9 +63,9 @@ test("DATA-UX:5-FIX5 about this data is grounded and weak copy is honest", () =>
 
 test("DATA-UX:5-FIX5 needs attention uses manager language for missing required data", () => {
   const diagnostic = 'KPI "kpi.production.utilization" is missing required metric "production.usedCapacity".';
-  assert.equal(describeCsvNeedsAttentionForManager(diagnostic), "Nexora needs Used Capacity before this data can be used for Production.");
+  assert.equal(describeCsvNeedsAttentionForManager(diagnostic), "Validation failed. Missing required field: Used Capacity. Expected meaning: Used Capacity for Production. Affected contract: kpi.production.utilization. Map a source column to that meaning, or ignore the other columns for this object.");
   assert.match(flow, /nexora-csv-needs-attention/);
-  assert.match(flow, /required business field is not in this source/);
+  assert.doesNotMatch(flow, /required business field is not in this source/);
   assert.doesNotMatch(describeCsvNeedsAttentionForManager(diagnostic), /broken|Likely Bkl/i);
 });
 
@@ -104,9 +104,14 @@ test("DATA-UX:5-FIX5 collapse is presentation-only; correction uses existing map
   assert.match(flow, /onSemanticClarificationRequest/);
   assert.match(flow, /commitPreparedCsvRealDataImport/);
   assert.match(flow, /discardCsvImportCandidate/);
-  assert.match(explorer, /nexora-csv-change-meaning-review/);
+  assert.match(explorer, /data-testid="nexora-csv-change-meaning-editor"/);
+  assert.match(explorer, /data-testid="nexora-csv-meaning-review"/);
+  assert.match(explorer, /proposeCsvMeaningRevision/);
+  assert.match(explorer, /commitPreparedCsvRealDataImport/);
+  assert.match(explorer, /disabled=\{!meaningPrepared\?\.ready\}/);
   assert.match(explorer, /analyzeCsvSourceRemovalImpact/);
-  assert.match(explorer, /onUpdate\(\)/);
+  assert.match(explorer, /onClick=\{onUpdate\}/);
+  assert.doesNotMatch(explorer, /onUpdate\(\)/);
   assert.doesNotMatch(flow, /localStorage|IndexedDB/);
   assert.match(explorer, /setCsvIntake\("new"\)/);
   assert.match(explorer, /aria-label="Connected sources"/);

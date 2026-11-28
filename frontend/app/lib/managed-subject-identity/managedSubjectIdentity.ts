@@ -146,9 +146,15 @@ export const CANONICAL_MANAGED_SUBJECT_BINDINGS = Object.freeze([
     "nexora.executive-operations.object.production",
     "kpi.production.capacity-utilization",
   ),
+  binding(
+    "cmsi:cost:kpi.cost.monthly-operating-cost",
+    "obj-operating-cost",
+    "nexora.executive-operations.object.cost",
+    "kpi.cost.monthly-operating-cost",
+  ),
 ]);
 
-export const CANONICAL_MANAGED_SUBJECTS = Object.freeze(["obj-capacity"]);
+export const CANONICAL_MANAGED_SUBJECTS = Object.freeze(["obj-capacity", "obj-operating-cost"]);
 
 export const CANONICAL_MANAGED_SUBJECT_CATALOG: CanonicalManagedSubjectCatalog =
   Object.freeze({

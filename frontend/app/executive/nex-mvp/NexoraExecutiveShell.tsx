@@ -30,17 +30,29 @@ import {
   projectNexoraMVPFlowExecutionsFromCanonicalRuntime,
   resolveNexoraMVPFlowPresentationActions,
 } from "@/app/lib/nex-mvp/nexoraMVPExecutiveFlow";
-import type { NexoraMVPIntelligenceAction } from "@/app/lib/nex-mvp/nexoraMVPExecutiveIntelligence";
+import {
+  advisorMessagesForScope,
+  replaceAdvisorMessagesForScope,
+  type NexoraMVPIntelligenceAction,
+  type ScopedAdvisorRecord,
+} from "@/app/lib/nex-mvp/nexoraMVPExecutiveIntelligence";
 import { projectNexoraExecutiveDataStatus } from "@/app/lib/nex-mvp/nexoraMVPExecutiveDataStatus";
 import { nexoraManagerMvpReleaseBaselineIdentity } from "@/app/lib/nex-mvp/nexoraManagerMvpReleaseBaseline";
+import { classifyDeckStageParticipant, type StageInventoryMember } from "@/app/lib/nex-mvp/nexoraMvpComposedPopulation";
 import type { NexoraMVPDataRealityDatasetScenario } from "@/app/lib/nex-mvp/nexoraMVPDataRealityStageBridge";
 import {
   getCsvRealDataImportVersion,
+  listCsvImportCandidates,
   listCsvRealDataImports,
   releaseWorkspaceCsvAuthority,
   subscribeCsvRealDataImports,
   type CsvCommittedImport,
 } from "@/app/lib/data-reality/csvRealDataImportStore";
+import {
+  catalogWithVisibleManagementSubjects,
+  getWorkspaceManagementSubjectRevision,
+  subscribeWorkspaceManagementSubjects,
+} from "@/app/lib/managed-subject-identity/workspaceManagementSubject";
 import {
   bindCsvRealDataImportDurabilityPersistence,
   getCsvDurabilityHealth,
@@ -141,12 +153,13 @@ import {
   mapNexoraMVPInteractionStateToApplicationSubjects,
   openNexoraMVPExecutiveChangeCollection,
   openNexoraMVPExecutiveQueueCollection,
-  executiveSubjectRemainsInCatalog,
+  alignExecutiveInteractionToCatalog,
   resetNexoraMVPObjectInteractionOverview,
   resolveNexoraMVPInteractionSubject,
   acknowledgeNexoraMVPExecutiveChanges,
   beginNexoraMVPDailyPreparation,
   beginNexoraMVPMeetingPreparation,
+  focusSuppliedInteractionSubject,
   selectNexoraMVPInteractionSubject,
   stepBackNexoraMVPObjectInteraction,
   stepForwardNexoraMVPObjectInteraction,
@@ -290,6 +303,7 @@ import {
   emptyNexoraVisualViewRuntime,
   type NexoraVisualViewRuntime,
 } from "@/app/lib/director/nexoraVisualIntelligence";
+import { commitNexoCausePresentation } from "@/app/lib/director/nexoraSemanticPresentationDirector";
 import type {
   NexoraConversationalAdvisorGrounding,
   NexoraConversationalExperienceTrace,
@@ -300,6 +314,11 @@ import type { NexoraExecutiveContextSnapshot } from "@/app/lib/conversational-co
 import { toNexoraConversationContextSnapshot } from "@/app/lib/conversational-control/executiveContextProjection";
 import { syncNexoraExecutiveContextFromRuntimeState } from "@/app/lib/nex-mvp/nexoraMVPExecutiveContextAwareness";
 import { projectManagerObjectConversationalSubjects } from "@/app/lib/manager-object/managerObjectCatalog";
+import {
+  followUpSubjectReference,
+  stageParticipantFocusId,
+  type NexoraRuntimeSubjectReference,
+} from "@/app/lib/manager-object/nexoraSubjectReference";
 import {
   activateManagerObjectFromClick,
   createEmptyManagerObjectSession,
@@ -392,11 +411,13 @@ import {
   projectNexoraDecisionTheatreDataObjectsToStage,
 } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectStageProjection.ts";
 import { answerNexoraDecisionTheatreDataObjectInquiry } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectAdvisor.ts";
+import { isStageMembershipQuestion } from "@/app/lib/manager-object/nexoraNxa5Fix4StageContextIntelligence.ts";
 import { analyzeCsvSourceRemovalImpact } from "@/app/lib/data-reality/csvSourceRemovalImpact.ts";
 import { answerCsvSourceRemovalInquiry } from "@/app/lib/data-reality/csvSourceRemovalAdvisor.ts";
 import { listCapturedObservations } from "@/app/lib/executive-intelligence/nexoraLiveOutcomeObservationCapture.ts";
 import { NexoraWorkspaceDialMount } from "./NexoraWorkspaceDialMount";
 import { NexoraExecutiveDataExplorer } from "./data/NexoraExecutiveDataExplorer";
+import { workspaceDataRailSelectableIds } from "./data/nexoraDataRailPresentation";
 import { NexoraStageDataControl } from "./stage/NexoraStageDataControl";
 import { NexoraAutomaticMonitoringCoordinator } from "./data/NexoraAutomaticMonitoringCoordinator";
 import { NexoraExecutiveQueueOverlay } from "./stage/NexoraExecutiveQueueOverlay";
@@ -501,11 +522,11 @@ import {
   describeTopologyMembership,
   mergePresentationPositions,
 } from "@/app/lib/scene-org/canonicalTopologyPresentation";
-import { NexoraTopologyInspection } from "./stage/NexoraTopologyInspection";
 import { NexoraOrganizationalObjectControls } from "./stage/NexoraOrganizationalObjectControls";
 import { NexoraDecisionDomainControls } from "./stage/NexoraDecisionDomainControls";
 import {
   canonicalObjectRevision,
+  getCanonicalObject,
   listDeckCanonicalObjects,
   presentCanonicalObjectForStage,
   recoverCanonicalMutations,
@@ -634,6 +655,11 @@ export function NexoraExecutiveShell({
   const csvImportStoreVersion = useSyncExternalStore(
     subscribeCsvRealDataImports,
     getCsvRealDataImportVersion,
+    () => 0,
+  );
+  const managementSubjectRevision = useSyncExternalStore(
+    subscribeWorkspaceManagementSubjects,
+    getWorkspaceManagementSubjectRevision,
     () => 0,
   );
   const liveDataStoreVersion = useSyncExternalStore(
@@ -849,6 +875,13 @@ export function NexoraExecutiveShell({
     () => committedCsvImports.map(projectCsvImportAsDecisionTheatreDataObject),
     [committedCsvImports],
   );
+  const stageCommittedDatasets = useMemo(
+    () => committedCsvImports.map((dataset) => ({
+      sourceContextId: dataset.sourceContextId,
+      fileName: dataset.prepared.fileName,
+    })),
+    [committedCsvImports],
+  );
   const deckStageProjection = useMemo(() => {
     if (!managerDecksEligible || activeDeckId == null) {
       return resolveDeckStageProjection({
@@ -1002,10 +1035,15 @@ export function NexoraExecutiveShell({
           catalog: stabilizeEntranceCatalog(result.catalog),
         })
       : result;
-    if (!deckStageUnassigned) return stageResult;
+    const stageCatalog = deckStageUnassigned
+      ? createEmptyNexoraMVPObjectInteractionCatalog()
+      : stageResult.catalog;
+    const catalog = permitProductFixtures || modernDemoActive || dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID || !activeDeckId
+      ? stageCatalog
+      : catalogWithVisibleManagementSubjects(stageCatalog, dataWorkspaceId, activeDeckId);
     return Object.freeze({
       ...stageResult,
-      catalog: createEmptyNexoraMVPObjectInteractionCatalog(),
+      catalog,
     });
   }, [
     datasetScenario,
@@ -1020,6 +1058,8 @@ export function NexoraExecutiveShell({
     dataWorkspaceId,
     csvImportStoreVersion,
     deckStageUnassigned,
+    activeDeckId,
+    managementSubjectRevision,
   ]);
 
   const observedWorkspaceId = useRef<string | null>(null);
@@ -1028,15 +1068,10 @@ export function NexoraExecutiveShell({
     const previousWorkspaceId = observedWorkspaceId.current;
     observedWorkspaceId.current = dataWorkspaceId;
     if (previousWorkspaceId == null || previousWorkspaceId === dataWorkspaceId) return;
-    setInteraction((current) => {
-      const subjectId = current.focusedSubject?.id ?? current.selectedSubject?.id ?? null;
-      const stillAuthorized = executiveSubjectRemainsInCatalog(
-        subjectId,
-        dataRealityExperience.catalog.objects.map((object) => object.id),
-      );
-      return stillAuthorized ? current : resetNexoraMVPObjectInteractionOverview(current);
-    });
-  }, [workspaceAuthorityReady, dataWorkspaceId, dataRealityExperience.catalog.objects]);
+    setInteraction((current) =>
+      alignExecutiveInteractionToCatalog(current, dataRealityExperience.catalog),
+    );
+  }, [workspaceAuthorityReady, dataWorkspaceId, dataRealityExperience.catalog]);
 
   const observedDemoProfile = useRef<string | null>(null);
   useEffect(() => {
@@ -1048,13 +1083,12 @@ export function NexoraExecutiveShell({
       dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID
         ? resolveBusinessDemoStageMaterials()
         : resolveActiveDemoProfileStageMaterials();
-    const catalogIds = (materials?.catalog.objects ?? []).map((object) => object.id);
-    setInteraction((current) => {
-      const subjectId = current.focusedSubject?.id ?? current.selectedSubject?.id ?? null;
-      return executiveSubjectRemainsInCatalog(subjectId, catalogIds)
-        ? current
-        : resetNexoraMVPObjectInteractionOverview(current);
-    });
+    setInteraction((current) =>
+      alignExecutiveInteractionToCatalog(
+        current,
+        materials?.catalog ?? createEmptyNexoraMVPObjectInteractionCatalog(),
+      ),
+    );
   }, [workspaceAuthorityReady, storedDemoProfile, dataWorkspaceId]);
 
   const stageCatalogKey = [
@@ -1372,10 +1406,11 @@ export function NexoraExecutiveShell({
       }),
     );
     setInteraction((current) => {
-      const subjectId = current.focusedSubject?.id ?? current.selectedSubject?.id ?? null;
-      return executiveSubjectRemainsInCatalog(subjectId, catalogIds)
-        ? current
-        : resetNexoraMVPObjectInteractionOverview(current);
+      const next = alignExecutiveInteractionToCatalog(current, dataRealityExperience.catalog);
+      if (next !== current) {
+        setApplication((app) => applyInteractionToApplication(app, next));
+      }
+      return next;
     });
     setSourceAdvisorContext((current) => {
       if (current == null || current.workspaceId !== dataWorkspaceId) {
@@ -1391,7 +1426,7 @@ export function NexoraExecutiveShell({
       }
       return current;
     });
-  }, [workspaceAuthorityReady, dataWorkspaceId, storedDemoProfile, activeDeckId, stageCatalogKey, committedCsvImports]);
+  }, [workspaceAuthorityReady, dataWorkspaceId, storedDemoProfile, activeDeckId, stageCatalogKey, committedCsvImports, dataRealityExperience.catalog]);
   useEffect(() => {
     if (!managerDecksEligible || activeDeckId == null) return;
     const allowed = new Set(listManagerDeckDatasetIds(dataWorkspaceId, activeDeckId));
@@ -1418,11 +1453,15 @@ export function NexoraExecutiveShell({
   const [floatingKind, setFloatingKind] =
     useState<ExecutiveFloatingPanelKind>(null);
   const [selectedDataObjectId, setSelectedDataObjectId] = useState<string | null>(null);
+  const [objectKpiFocus, setObjectKpiFocus] = useState<Readonly<{ canonicalObjectId: string; request: number }> | null>(null);
   const [stagedDataObjectIds, setStagedDataObjectIds] = useState<readonly string[]>(Object.freeze([]));
   const [csvRemovalReviewSourceId, setCsvRemovalReviewSourceId] = useState<string | null>(null);
   const [dataRailSelectedSourceId, setDataRailSelectedSourceId] = useState<string | null>(null);
   useEffect(() => {
-    const sourceIds = committedCsvImports.map((entry) => entry.sourceContextId);
+    const sourceIds = workspaceDataRailSelectableIds({
+      committedSourceIds: committedCsvImports.map((entry) => entry.sourceContextId),
+      pendingCandidateIds: listCsvImportCandidates(dataWorkspaceId).map((entry) => entry.candidateId),
+    });
     const catalogIds = stageCatalogKey.length === 0 ? [] : stageCatalogKey.split("\0");
     setDataRailSelectedSourceId((current) => retainDeckStageSelection(current, sourceIds));
     setActiveLiveObservation((current) =>
@@ -1436,10 +1475,37 @@ export function NexoraExecutiveShell({
     });
   }, [committedCsvImports, csvHydrated, dataWorkspaceId, deckStageProjection.status, managerDecksEligible, stageCatalogKey]);
 
-  // CC:5/CC:7 — short-lived conversational session + structured executive context.
-  const [conversationalMessages, setConversationalMessages] = useState<
-    readonly NexoraConversationalMessage[]
+  // CC:5/CC:7 — conversational history stays inside the management scope that produced it.
+  const advisorManagementScopeRef = useRef("");
+  const latestAskedSubjectRef = useRef<NexoraRuntimeSubjectReference | null>(null);
+  const [advisorMessageLog, setAdvisorMessageLog] = useState<
+    readonly ScopedAdvisorRecord<NexoraConversationalMessage>[]
   >(Object.freeze([]));
+  const writeAdvisorMessages = useCallback(
+    (
+      scope: string,
+      update:
+        | readonly NexoraConversationalMessage[]
+        | ((current: readonly NexoraConversationalMessage[]) => readonly NexoraConversationalMessage[]),
+    ) => {
+      setAdvisorMessageLog((log) => {
+        const visible = advisorMessagesForScope(log, scope);
+        const next = typeof update === "function" ? update(visible) : update;
+        return replaceAdvisorMessagesForScope(log, scope, next);
+      });
+    },
+    [],
+  );
+  const setConversationalMessages = useCallback(
+    (
+      update:
+        | readonly NexoraConversationalMessage[]
+        | ((current: readonly NexoraConversationalMessage[]) => readonly NexoraConversationalMessage[]),
+    ) => {
+      writeAdvisorMessages(advisorManagementScopeRef.current, update);
+    },
+    [writeAdvisorMessages],
+  );
   const guidedIntroSeededRef = useRef(false);
   useEffect(() => {
     if (guidedIntroSeededRef.current) return;
@@ -2216,7 +2282,11 @@ export function NexoraExecutiveShell({
         return impactRole ? { ...object, impactRole } : object;
       }),
       visibleDataObjectIds: managerDecksEligible
-        ? [...authorizedCanonicalObjectIds, ...decisionStageObjects.map((object) => object.id)]
+        ? [
+            ...authorizedCanonicalObjectIds,
+            ...decisionStageObjects.map((object) => object.id),
+            ...stagedDataObjectIds.filter((id) => csvDataObjects.some((object) => object.id === id)),
+          ]
         : stagedDataObjectIds,
       selectedDataObjectId,
       businessFocusId: interaction.focusedSubject?.id ?? null,
@@ -2501,6 +2571,20 @@ export function NexoraExecutiveShell({
     );
   }, [dataRealityExperience, executiveActionContext, focusedSubject, flowDomain, interaction]);
 
+  const advisorManagementScope = [
+    dataWorkspaceId,
+    dataWorkspaceId === DEMO_WORKSPACE_ID && isDemoProfileId(storedDemoProfile)
+      ? storedDemoProfile
+      : "",
+    activeDeckId ?? "",
+    String(csvImportStoreVersion),
+  ].join("|");
+  advisorManagementScopeRef.current = advisorManagementScope;
+  const conversationalMessages = useMemo(
+    () => advisorMessagesForScope(advisorMessageLog, advisorManagementScope),
+    [advisorMessageLog, advisorManagementScope],
+  );
+
   const advisorBridge = useMemo(
     () =>
       buildNexoraMVPAdvisorContextBridge(interaction, stageInteraction),
@@ -2536,8 +2620,9 @@ export function NexoraExecutiveShell({
         presentationState: interaction.presentationState,
         focusedSubject: interaction.focusedSubject,
         selectedSubject: interaction.selectedSubject,
+        catalog: stageCatalog,
       }),
-    [interaction],
+    [interaction, stageCatalog],
   );
   const workflowPresentation = useMemo(() => {
     const focusedId = interaction.focusedSubject?.id ?? null;
@@ -2799,6 +2884,7 @@ export function NexoraExecutiveShell({
 
   const onSelectSubject = useCallback(
     (subjectId: string | null) => {
+      latestAskedSubjectRef.current = null;
       setSelectedDataObjectId(null);
       setInteraction((previous) => {
         const selected = selectNexoraMVPInteractionSubject(
@@ -2954,6 +3040,9 @@ export function NexoraExecutiveShell({
     topologyPresentation: selectedTopology,
     topologyHierarchy: selectedTopologyHierarchy,
   };
+  const stageDataObjectsRef = useRef<readonly StageInventoryMember[]>([]);
+  stageDataObjectsRef.current = dataObjectStage.participants.map((participant) =>
+    classifyDeckStageParticipant(participant.dataObject));
   const placeStageObject = useCallback((id: string, x: number, y: number) => {
     const position = parseStagePlanePosition({ x, y, z: 0 });
     const context = sceneDeckContextRef.current;
@@ -3583,9 +3672,24 @@ export function NexoraExecutiveShell({
   );
 
   const onSubmitConversationalUtterance = useCallback(
-    async (utterance: string) => {
+    async (utterance: string, subjectReference?: NexoraRuntimeSubjectReference | null) => {
+      const requestScope = advisorManagementScopeRef.current;
+      const setConversationalMessages = (
+        update:
+          | readonly NexoraConversationalMessage[]
+          | ((current: readonly NexoraConversationalMessage[]) => readonly NexoraConversationalMessage[]),
+      ) => {
+        writeAdvisorMessages(requestScope, update);
+      };
       const trimmed = utterance.trim();
       if (!trimmed || conversationalProcessingRef.current) return;
+      const carriedSubject = subjectReference ?? followUpSubjectReference({
+        utterance: trimmed,
+        remembered: latestAskedSubjectRef.current,
+        workspaceId: dataWorkspaceIdRef.current,
+        deckId: sceneDeckContextRef.current.activeDeckId,
+      });
+      if (subjectReference) latestAskedSubjectRef.current = subjectReference;
       conversationalProcessingRef.current = true;
       setConversationalProcessing(true);
       conversationalMessageSeqRef.current += 1;
@@ -3607,6 +3711,8 @@ export function NexoraExecutiveShell({
           "analytical-capability",
           "evidence-relevance",
           "bounded-interpretation",
+          "production-performance",
+          "production-unavailable",
           "inventory",
           "csv-availability",
           "explain-all-csv",
@@ -3692,9 +3798,11 @@ export function NexoraExecutiveShell({
             "analytical-capability",
             "evidence-relevance",
             "bounded-interpretation",
+            "production-performance",
+            "production-unavailable",
             "specific-source",
           ].includes(classifyAdvisorDataConversation(trimmed) ?? "");
-          if (dataObjectAnswer && !libraryOwns) {
+          if (dataObjectAnswer && !libraryOwns && !isStageMembershipQuestion(trimmed)) {
             setConversationalMessages((messages) => Object.freeze([...messages, Object.freeze({
               id: `${seed}-nexora`,
               role: "nexora" as const,
@@ -3772,6 +3880,9 @@ export function NexoraExecutiveShell({
           executionRuntime,
           decisionCommittedAt: turnNow,
           historicalAnchorIso: turnNow,
+          selectedPeriod: historicalLensRange(timelineLens, turnNow),
+          advisorDataWorkspaceId: dataWorkspaceIdRef.current,
+          subjectReference: carriedSubject,
           historicalRead: ({ subjectId, subjectLabel, range }) => {
             const decisions = decisionRuntime.adapter.listDecisions();
             const executions = executionRuntime.listExecutions();
@@ -3820,6 +3931,7 @@ export function NexoraExecutiveShell({
           theatreDecisionReviewOpen: decisionReviewOpen,
           theatreProposedCandidateId: proposedCandidateId,
           nmiAdvisorBundle: nmiLiveRef.current.advisorBundle,
+          stageDataObjects: stageDataObjectsRef.current,
         });
         const presented = await completeNexoraLlmManagerPresentation(result, {
           deploymentMode,
@@ -3899,6 +4011,33 @@ export function NexoraExecutiveShell({
         setDecisionRevision((value) => value + 1);
         setExecutionRevision((value) => value + 1);
         setConversationalLastTrace(result.trace);
+        const shownInvestigation = result.directorPlan?.investigation;
+        if (shownInvestigation && result.directorPlan) {
+          const workspaceId = dataWorkspaceId;
+          const plan = result.directorPlan;
+          void coordinateWorkspaceMutation({ workspaceId }, () =>
+            commitNexoCausePresentation(workspaceId, plan),
+          ).then((opened) => {
+            if (!opened) return;
+            const destinationScope = [
+              workspaceId,
+              dataWorkspaceId === DEMO_WORKSPACE_ID && isDemoProfileId(storedDemoProfile) ? storedDemoProfile : "",
+              shownInvestigation.deckId,
+              String(csvImportStoreVersion),
+            ].join("|");
+            setAdvisorMessageLog((log) => replaceAdvisorMessagesForScope(
+              log,
+              destinationScope,
+              advisorMessagesForScope(log, requestScope),
+            ));
+            setStageViewSession({
+              workspaceId,
+              deckId: shownInvestigation.deckId,
+              demoProfileId: null,
+              view: CAUSAL_INVESTIGATION_VIEW,
+            });
+          }).catch(() => undefined);
+        }
         setEcaActionPlan(result.ecaActionPlan ?? null);
         setEcaInitiativeJudgment(result.ecaInitiativeJudgment ?? null);
         setEcaInformationNeedJudgment(result.ecaInformationNeedJudgment ?? null);
@@ -3915,6 +4054,7 @@ export function NexoraExecutiveShell({
           dialogue: result.managerObjectTurn.session.advisorDataDialogue ?? advisorDataDialogueRef.current,
           focusedObjectLabel: previous.focusedSubject?.label ?? null,
           conversationContinuity: result.managerObjectTurn.session.conversationContinuity ?? null,
+          selectedPeriod: historicalLensRange(timelineLens, turnNow),
         });
         setDataAdvDiagnostics(dataInquiryAfter?.diagnostics ?? null);
         if (result.managerObjectTurn.session.advisorDataDialogue) {
@@ -4043,6 +4183,7 @@ export function NexoraExecutiveShell({
       applyWorkspacePresentationAction,
       dataWorkspaceId,
       permitProductFixtures,
+      writeAdvisorMessages,
     ],
   );
 
@@ -4359,9 +4500,24 @@ export function NexoraExecutiveShell({
 
   const onSelectStageDataObject = useCallback((dataObjectId: string) => {
     setSelectedDataObjectId(dataObjectId);
-  }, []);
+    const participant = dataObjectStage.participants.find((entry) => entry.dataObject.id === dataObjectId)?.dataObject;
+    if (!participant) return;
+    const focusId = stageParticipantFocusId(participant);
+    setInteraction((current) => {
+      const next = focusSuppliedInteractionSubject(current, {
+        id: focusId,
+        kind: "object",
+        label: participant.label,
+      });
+      setApplication((app) => applyInteractionToApplication(app, next));
+      return next;
+    });
+    setManagerObjectSession((session) => activateManagerObjectFromClick(session, focusId));
+  }, [dataObjectStage.participants]);
 
   const onRemoveDataObjectFromStage = useCallback((dataObjectId: string) => {
+    const participant = dataObjectStage.participants.find((entry) => entry.dataObject.id === dataObjectId)?.dataObject;
+    const focusId = participant ? stageParticipantFocusId(participant) : dataObjectId;
     if (dataObjectId.startsWith("org:") && managerDecksEligible && activeDeckId != null) {
       removeCanonicalObjectFromDeck({
         workspaceId: dataWorkspaceId,
@@ -4371,30 +4527,87 @@ export function NexoraExecutiveShell({
     }
     setStagedDataObjectIds((current) => Object.freeze(current.filter((id) => id !== dataObjectId)));
     setSelectedDataObjectId((current) => current === dataObjectId ? null : current);
-  }, [activeDeckId, dataWorkspaceId, managerDecksEligible]);
+    setInteraction((current) => {
+      if (current.focusedSubject?.id !== focusId) return current;
+      const next = resetNexoraMVPObjectInteractionOverview(current);
+      setApplication((app) => applyInteractionToApplication(app, next));
+      return next;
+    });
+    setManagerObjectSession((session) => session.activeObjectId === focusId
+      ? activateManagerObjectFromClick(session, null)
+      : session);
+  }, [activeDeckId, dataObjectStage.participants, dataRealityExperience.catalog, dataWorkspaceId, managerDecksEligible]);
 
   const onCsvSourceRemoved = useCallback((sourceContextId: string) => {
     const dataObjectId = deriveNexoraDecisionTheatreDataObjectId(dataWorkspaceId, sourceContextId);
     setStagedDataObjectIds((current) => Object.freeze(current.filter((id) => id !== dataObjectId)));
     setSelectedDataObjectId((current) => current === dataObjectId ? null : current);
     setActiveCsvImport((current) => current?.sourceContextId === sourceContextId ? null : current);
+    setInteraction((current) => current.focusedSubject?.id === sourceContextId
+      ? resetNexoraMVPObjectInteractionOverview(current)
+      : current);
     setCsvRemovalReviewSourceId((current) => current === sourceContextId ? null : current);
     setDataRailSelectedSourceId((current) => current === sourceContextId ? null : current);
     if (managerObjectSessionRef.current.ncaConversationState?.activeTopic?.id === csvSemanticClarificationTopicId(sourceContextId)) {
       csvSemanticResolverRef.current = null;
     }
-    const nextSession = endNcaCsvSemanticClarification(managerObjectSessionRef.current, sourceContextId);
+    const ended = endNcaCsvSemanticClarification(managerObjectSessionRef.current, sourceContextId);
+    const nextSession = ended.activeObjectId === sourceContextId
+      ? activateManagerObjectFromClick(ended, null)
+      : ended;
     managerObjectSessionRef.current = nextSession;
     setManagerObjectSession(nextSession);
-  }, [dataWorkspaceId]);
+  }, [dataRealityExperience.catalog, dataWorkspaceId]);
+
+  useEffect(() => {
+    setInteraction((current) => {
+      const id = current.focusedSubject?.id;
+      if (!id || id === "executive-overview") return current;
+      let next = current;
+      if (id.startsWith("org:")) {
+        const object = getCanonicalObject(dataWorkspaceId, id);
+        if (object?.lifecycleStatus !== "ACTIVE") next = resetNexoraMVPObjectInteractionOverview(current);
+      } else if (id.startsWith("csv:") && !committedCsvImports.some((item) => item.sourceContextId === id)) {
+        next = resetNexoraMVPObjectInteractionOverview(current);
+      }
+      if (next !== current) {
+        setApplication((app) => applyInteractionToApplication(app, next));
+      }
+      return next;
+    });
+    setManagerObjectSession((session) => {
+      const id = session.activeObjectId;
+      if (!id) return session;
+      if (id.startsWith("org:")) {
+        const object = getCanonicalObject(dataWorkspaceId, id);
+        if (object?.lifecycleStatus === "ACTIVE") return session;
+        return activateManagerObjectFromClick(session, null);
+      }
+      if (id.startsWith("csv:") && !committedCsvImports.some((item) => item.sourceContextId === id)) {
+        return activateManagerObjectFromClick(session, null);
+      }
+      return session;
+    });
+  }, [canonicalObjectRevisionValue, committedCsvImports, dataRealityExperience.catalog, dataWorkspaceId]);
 
   const onSourceAdvisorContext = useCallback((context: ExecutiveSourceAdvisorContext) => {
     setSourceAdvisorContext(context);
     selectAdvisorTab("Assist");
     setActiveNav("Home");
-    const focusId = context.affectedStageObjectIds[0];
-    if (focusId) onSelectSubject(focusId);
-  }, [onSelectSubject]);
+    const sourceId = context.contextKind === "selected-source" ? context.sourceIds[0] ?? null : null;
+    if (!sourceId) return;
+    const reference: NexoraRuntimeSubjectReference = Object.freeze({
+      workspaceId: context.workspaceId,
+      deckId: sceneDeckContextRef.current.activeDeckId,
+      kind: "data-source",
+      canonicalObjectId: null,
+      sourceId,
+      label: context.title,
+      intent: "explain",
+    });
+    latestAskedSubjectRef.current = reference;
+    void onSubmitConversationalUtterance(`Explain ${context.title}.`, reference);
+  }, [onSubmitConversationalUtterance]);
 
   const onCsvSemanticClarificationRequest = useCallback((
     need: CsvSemanticClarification,
@@ -4497,6 +4710,7 @@ export function NexoraExecutiveShell({
   const dataDetailContent = (
     <NexoraExecutiveDataExplorer
       workspaceId={dataWorkspaceId}
+      deckId={activeDeckId}
       activeImport={activeCsvImport}
       activeLiveObservation={activeLiveObservation}
       onImportCommitted={onCsvImportCommitted}
@@ -4526,6 +4740,7 @@ export function NexoraExecutiveShell({
   );
 
   const managementExplorerKind = detailWorkspaceOpen ? null : explorerKind;
+  const activeDeckName = deckRegistry.workspaces[dataWorkspaceId]?.decks.find((entry) => entry.deckId === activeDeckId)?.name;
   const explorerContent =
     explorerKind === "journal" ? (
       <NexoraFlowJournalExplorer
@@ -4542,6 +4757,24 @@ export function NexoraExecutiveShell({
         historySubjectId={canonicalHistorySubjectId}
         historySource="canonical-projection"
       />
+    ) : explorerKind === "objects" && managerDecksEligible && activeDeckId != null ? (
+      <NexoraOrganizationalObjectControls
+        workspaceId={dataWorkspaceId}
+        deckId={activeDeckId}
+        deckName={activeDeckName}
+        committedDatasets={stageCommittedDatasets}
+        onInspect={setSelectedDataObjectId}
+        kpiFocus={objectKpiFocus}
+      />
+    ) : explorerKind === "objects" ? (
+      <div data-testid="nexora-explorer-content" style={{ padding: "0.85rem" }}>
+        <ExecutiveEmptyState
+          title="Object Explorer"
+          body="Organizational objects belong to a Company or Project workspace."
+          actionHint="Open that workspace, then choose Objects."
+          testId="nexora-org-workspace-required"
+        />
+      </div>
     ) : (
       <div
         data-testid="nexora-explorer-content"
@@ -5820,28 +6053,12 @@ export function NexoraExecutiveShell({
                     </span>
                   ) : null}
                   {managerDecksEligible && activeDeckId != null ? (
-                    <NexoraOrganizationalObjectControls
-                      workspaceId={dataWorkspaceId}
-                      deckId={activeDeckId}
-                      onInspect={setSelectedDataObjectId}
-                    />
-                  ) : null}
-                  {managerDecksEligible && activeDeckId != null ? (
                     <NexoraDecisionDomainControls
                       workspaceId={dataWorkspaceId}
                       deckId={activeDeckId}
                       focusRecordId={activeDomainFocus?.recordId ?? null}
+                      csvImportVersion={csvImportStoreVersion}
                       onInspect={setSelectedDataObjectId}
-                    />
-                  ) : null}
-                  {managerDecksEligible ? (
-                    <NexoraTopologyInspection
-                      analysis={topologyAnalysis}
-                      selectedType={selectedTopology}
-                      selectedHierarchy={selectedTopologyHierarchy}
-                      revalidation={topologyRevalidation}
-                      onSelect={selectTopologyPresentation}
-                      onClear={() => setStagePresentationView(STAGE_PRESENTATION_VIEW)}
                     />
                   ) : null}
                   <NexoraStageDataControl open={detailWorkspaceOpen} attention={false} guidedAttentionCue={
@@ -5886,11 +6103,26 @@ export function NexoraExecutiveShell({
               solarLayout={solarLayout}
               decisionSolarLayout={stageView === DECISION_SOLAR_VIEW ? decisionSolar : null}
               relationshipInspection={relationshipInspection}
+              topologyInspection={managerDecksEligible ? {
+                analysis: topologyAnalysis,
+                selectedType: selectedTopology,
+                selectedHierarchy: selectedTopologyHierarchy,
+                revalidation: topologyRevalidation,
+                onSelect: selectTopologyPresentation,
+                onClear: () => setStagePresentationView(STAGE_PRESENTATION_VIEW),
+              } : null}
               impactAnalysis={stageView === DECISION_SOLAR_VIEW ? impactAnalysis : null}
               onAnalyzeImpact={(decisionId) => setImpactRequest({ decisionId, depth: 1 })}
               onIncreaseImpactDepth={() => setImpactRequest((current) => current ? { ...current, depth: Math.min(3, current.depth + 1) } : current)}
               onRemoveDataObjectFromStage={onRemoveDataObjectFromStage}
-              onOpenDataRail={() => setActiveNav("Data")}
+              onOpenDataRail={(sourceId) => {
+                if (sourceId) setDataRailSelectedSourceId(sourceId);
+                setActiveNav("Data");
+              }}
+              onViewObjectKpis={(canonicalObjectId) => {
+                setObjectKpiFocus((current) => ({ canonicalObjectId, request: (current?.request ?? 0) + 1 }));
+                setActiveNav("Objects");
+              }}
               onAskDataObject={onSubmitConversationalUtterance}
               backGuidedAttentionCue={
                 guidedAttention.presentation?.target === "BACK_CONTROL"
@@ -5955,6 +6187,7 @@ export function NexoraExecutiveShell({
                 <NexoraCausalInvestigationView
                   workspaceId={dataWorkspaceId}
                   deckId={managerDecksEligible ? activeDeckId : null}
+                  committedDatasets={stageCommittedDatasets}
                   onInspectObject={setSelectedDataObjectId}
                   onOpenDecision={() => setStagePresentationView(DECISION_SOLAR_VIEW)}
                 />
@@ -6009,6 +6242,7 @@ export function NexoraExecutiveShell({
             onInvestigationLevelChange={setInvestigationLevel}
             onAskObjectCard={onSubmitConversationalUtterance}
             learningWorkspaceId={dataWorkspaceId}
+            managementScope={advisorManagementScope}
             productFixturesPermitted={permitProductFixtures}
             advisorBridge={advisorBridge}
             stageCatalogObjects={

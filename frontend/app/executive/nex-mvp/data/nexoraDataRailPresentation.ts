@@ -76,17 +76,33 @@ export function describeCsvSourceForManager(input: Readonly<{
   return `Nexora understands this source as ${list.toLowerCase()} information.${relatedClause}`;
 }
 
-export function describeCsvNeedsAttentionForManager(error: string): string {
-  const missing = error.match(/KPI "[^"]+" is missing required metric "([^.]+)\.([^"]+)"\./);
-  if (!missing) return error;
-  const objectLabel = missing[1]!
-    .replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-  const metricLabel = missing[2]!
+function managerTokenLabel(value: string): string {
+  return value
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
-  return `Nexora needs ${metricLabel} before this data can be used for ${objectLabel}.`;
+}
+
+export function describeCsvNeedsAttentionForManager(error: string): string {
+  const missing = error.match(/KPI "([^"]+)" is missing required metric "([^.]+)\.([^"]+)"\./);
+  if (missing) {
+    const objectLabel = managerTokenLabel(missing[2]!);
+    const metricLabel = managerTokenLabel(missing[3]!);
+    return `Validation failed. Missing required field: ${metricLabel}. Expected meaning: ${metricLabel} for ${objectLabel}. Affected contract: ${missing[1]}. Map a source column to that meaning, or ignore the other columns for this object.`;
+  }
+  const duplicate = error.match(/Duplicate record identity ([^.]+)\.([^.]+)\./);
+  if (duplicate) {
+    return `Validation failed. Mapping conflict: ${managerTokenLabel(duplicate[2]!)} for ${managerTokenLabel(duplicate[1]!)} is assigned more than once. Affected contract: dataset record identity. Keep one column for that meaning or ignore the other.`;
+  }
+  return error;
+}
+
+/** Committed datasets and this workspace's pending reviews are selectable. A foreign id is not. */
+export function workspaceDataRailSelectableIds(input: Readonly<{
+  committedSourceIds: readonly string[];
+  pendingCandidateIds: readonly string[];
+}>): readonly string[] {
+  return Object.freeze([...new Set([...input.committedSourceIds, ...input.pendingCandidateIds])]);
 }
 
 export function csvUncertainMeaningCopy(mapping: CsvColumnMapping): string {

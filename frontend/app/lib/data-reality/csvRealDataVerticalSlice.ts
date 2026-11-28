@@ -25,6 +25,7 @@ import type {
   NexoraDataset,
   NexoraDatasetRecord,
   NexoraDatasetScenario,
+  NexoraKPIResult,
 } from "./dataRealityContracts.ts";
 import {
   buildDataRealitySnapshot,
@@ -36,7 +37,10 @@ import {
 import {
   getExecutiveOperationsResolvedObjectBindings,
 } from "./demo/executiveOperationsObjectBindings.ts";
-import { getExecutiveOperationsKpiDefinitions } from "./demo/executiveOperationsKPIDefinitions.ts";
+import {
+  getExecutiveOperationsKpiDefinitions,
+  MONTHLY_OPERATING_COST_KPI_ID,
+} from "./demo/executiveOperationsKPIDefinitions.ts";
 import { getExecutiveOperationsExecutiveStateRules } from "./demo/executiveOperationsExecutiveStateRules.ts";
 import {
   projectDataRealityToExecutiveRuntime,
@@ -129,6 +133,8 @@ export type CsvColumnMapping = Readonly<{
   reason: string;
   /** DATA-UX:3 enrichment on the authoritative RDI field mapping; never Evidence. */
   semantic?: CsvFieldSemanticUnderstanding;
+  /** Manager choice for a production quantity. Absent means period unless the header says cumulative. */
+  quantitySemantics?: "period" | "cumulative" | "unknown";
 }>;
 
 export const CSV_SEMANTIC_STATES = Object.freeze([
@@ -342,6 +348,9 @@ export const CSV_MAPPING_TARGETS: readonly CsvMappingTarget[] = Object.freeze([
   Object.freeze({ targetId: "cost.operating", label: "Operating Cost", objectKey: "cost", metricKey: "operatingCost", unit: "USD", aggregation: "sum" as const, aliases: Object.freeze(["operating cost", "cost", "costs", "operating expense"]) }),
   Object.freeze({ targetId: "production.used", label: "Production Used Capacity", objectKey: "production", metricKey: "usedCapacity", unit: "units", aggregation: "last" as const, aliases: Object.freeze(["production used capacity", "production rate", "used capacity", "production used"]) }),
   Object.freeze({ targetId: "production.total", label: "Production Total Capacity", objectKey: "production", metricKey: "totalCapacity", unit: "units", aggregation: "last" as const, aliases: Object.freeze(["production total capacity", "production capacity", "total capacity"]) }),
+  Object.freeze({ targetId: "production.planned", label: "Planned Production", objectKey: "production", metricKey: "plannedProduction", unit: null, aggregation: "sum" as const, aliases: Object.freeze(["planned production", "production plan", "target production", "planned output"]) }),
+  Object.freeze({ targetId: "production.actual", label: "Actual Production", objectKey: "production", metricKey: "actualProduction", unit: null, aggregation: "sum" as const, aliases: Object.freeze(["actual production", "production actual", "produced quantity"]) }),
+  Object.freeze({ targetId: "production.defective", label: "Defective Units", objectKey: "production", metricKey: "defectiveUnits", unit: null, aggregation: "sum" as const, aliases: Object.freeze(["defective units", "defects"]) }),
   Object.freeze({ targetId: "warehouse.used", label: "Warehouse Used Capacity", objectKey: "warehouse", metricKey: "usedCapacity", unit: "units", aggregation: "last" as const, aliases: Object.freeze(["warehouse used capacity", "inventory used", "warehouse used"]) }),
   Object.freeze({ targetId: "warehouse.total", label: "Warehouse Total Capacity", objectKey: "warehouse", metricKey: "totalCapacity", unit: "units", aggregation: "last" as const, aliases: Object.freeze(["warehouse total capacity", "warehouse capacity", "inventory capacity"]) }),
   Object.freeze({ targetId: "shipping.on-time", label: "On-Time Deliveries", objectKey: "shipping", metricKey: "onTimeDeliveries", unit: "deliveries", aggregation: "sum" as const, aliases: Object.freeze(["on time deliveries", "ontime deliveries", "on time orders"]) }),
@@ -358,6 +367,18 @@ export const CSV_MAPPING_TARGETS: readonly CsvMappingTarget[] = Object.freeze([
   Object.freeze({ targetId: "project.resource-load", label: "Resource Load", objectKey: "project-control", metricKey: "resourceLoad", unit: "people", aggregation: "last" as const, aliases: Object.freeze(["resource load", "resource usage"]) }),
   Object.freeze({ targetId: "project.schedule-variance", label: "Schedule Variance Days", objectKey: "project-control", metricKey: "scheduleVarianceDays", unit: "days", aggregation: "last" as const, aliases: Object.freeze(["schedule variance days", "schedule observation"]) }),
   Object.freeze({ targetId: "service.staff-available", label: "Staff Available", objectKey: "service", metricKey: "staffAvailable", unit: "people", aggregation: "last" as const, aliases: Object.freeze(["staff available"]) }),
+  // Row-level accounts payable fields. They stay metadata so the generic
+  // executive aggregate does not publish an invoice KPI from a column sum.
+  Object.freeze({ targetId: "accounts-payable.invoice-id", label: "Invoice Id", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["invoice id", "invoice identifier"]) }),
+  Object.freeze({ targetId: "accounts-payable.account", label: "Payable Account", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["payable account", "ap account"]) }),
+  Object.freeze({ targetId: "accounts-payable.due-date", label: "Due Date", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["due date", "invoice due date"]) }),
+  Object.freeze({ targetId: "accounts-payable.settlement-date", label: "Full Settlement Date", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["full settlement date", "settlement date"]) }),
+  Object.freeze({ targetId: "accounts-payable.invoice-amount", label: "Invoice Amount", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["invoice amount"]) }),
+  Object.freeze({ targetId: "accounts-payable.amount-paid", label: "Amount Paid", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["amount paid"]) }),
+  Object.freeze({ targetId: "accounts-payable.payment-date", label: "Payment Date", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["payment date"]) }),
+  Object.freeze({ targetId: "accounts-payable.currency", label: "Currency", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["currency"]) }),
+  Object.freeze({ targetId: "accounts-payable.payable-balance", label: "Payable Balance", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["payable balance", "unpaid balance"]) }),
+  Object.freeze({ targetId: "accounts-payable.balance-date", label: "Payable Balance Date", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, aliases: Object.freeze(["payable balance date", "balance date"]) }),
 ]);
 
 function canonicalMetricName(target: CsvMappingTarget): string {
@@ -428,7 +449,70 @@ export function updateCsvColumnMapping(
   return buildCsvMappingReview(review.mappingId, mappings);
 }
 
-function provenance(input: CsvVerticalSliceInput, recordId: string | null, fieldKey: string | null, transformationRef: string | null): NexoraDataSourceProvenance {
+export function updateCsvQuantitySemantics(
+  review: CsvMappingReview,
+  columnIndex: number,
+  quantitySemantics: "period" | "cumulative" | "unknown",
+): CsvMappingReview {
+  return buildCsvMappingReview(review.mappingId, review.mappings.map((entry) =>
+    entry.columnIndex === columnIndex ? Object.freeze({ ...entry, quantitySemantics }) : entry,
+  ));
+}
+
+function csvCellText(value: CsvCellValue): string {
+  if (value === null) return "";
+  const text = String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, "\"\"")}"` : text;
+}
+
+/** Rebuild parser input from the committed row store. Returns null when a row is incomplete. */
+export function csvTextFromStoredParse(parse: CsvParseResult): string | null {
+  if (!parse.valid || parse.columns.length === 0 || parse.records.length === 0) return null;
+  const rows = parse.records.map((record) => {
+    if (record.values.length !== parse.columns.length) return null;
+    return parse.columns.map((column) => csvCellText(record.values[column.index] ?? null)).join(",");
+  });
+  if (rows.some((row) => row === null)) return null;
+  return [parse.columns.map((column) => csvCellText(column.name)).join(","), ...rows].join("\n");
+}
+
+export function proposeCsvMeaningRevision(input: Readonly<{
+  workspaceId: WorkspaceId;
+  fileName: string;
+  sourceContextId: string;
+  parse: CsvParseResult;
+  mapping: CsvMappingReview;
+  revisedAt: string;
+  storedCsvText?: unknown;
+}>): CsvPreparedImport | null {
+  const stored = typeof input.storedCsvText === "string" && input.storedCsvText.trim().length > 0
+    ? input.storedCsvText
+    : null;
+  const csvText = stored ?? csvTextFromStoredParse(input.parse);
+  if (!csvText) return null;
+  return prepareCsvRealDataImport(Object.freeze({
+    workspaceId: input.workspaceId,
+    fileName: input.fileName,
+    fileSize: csvText.length,
+    csvText,
+    importId: `${input.sourceContextId}:meaning:${input.revisedAt}`,
+    importedAt: input.revisedAt,
+    sourceContextId: input.sourceContextId,
+  }), input.mapping);
+}
+
+function provenance(
+  input: CsvVerticalSliceInput,
+  recordId: string | null,
+  fieldKey: string | null,
+  transformationRef: string | null,
+  evidence?: Readonly<{
+    contributingSourceRecordIds?: readonly string[];
+    productScope?: string | null;
+    reportingPeriod?: string | null;
+    unitStatus?: "unknown" | "confirmed";
+  }>,
+): NexoraDataSourceProvenance {
   return Object.freeze({
     sourceId: csvCanonicalSourceContextId(input.workspaceId, input.fileName, input.sourceContextId),
     sourceType: "csv",
@@ -440,6 +524,12 @@ function provenance(input: CsvVerticalSliceInput, recordId: string | null, field
     transformationRef,
     confidenceState: "verified" as const,
     confidence: 1,
+    ...(evidence?.contributingSourceRecordIds
+      ? { contributingSourceRecordIds: Object.freeze([...evidence.contributingSourceRecordIds]) }
+      : {}),
+    ...(evidence && "productScope" in evidence ? { productScope: evidence.productScope ?? null } : {}),
+    ...(evidence?.reportingPeriod ? { reportingPeriod: evidence.reportingPeriod } : {}),
+    ...(evidence?.unitStatus ? { unitStatus: evidence.unitStatus } : {}),
   });
 }
 
@@ -485,6 +575,104 @@ function numericValues(parsed: CsvParseResult, columnIndex: number): readonly Re
   }));
 }
 
+const PRODUCTION_QUANTITY_TARGET_IDS = new Set([
+  "production.planned",
+  "production.actual",
+  "production.defective",
+]);
+
+export function productionQuantityAggregate(
+  parsed: CsvParseResult,
+  mapping: CsvMappingReview,
+  columnIndex: number,
+  sourceColumn: string,
+  quantitySemantics?: "period" | "cumulative" | "unknown",
+): Readonly<{
+  ok: true;
+  value: number;
+  operation: "sum" | "last";
+  recordIds: readonly string[];
+  reportingPeriod: string;
+  productScope: string | null;
+}> | Readonly<{ ok: false; message: string }> {
+  if (quantitySemantics === "unknown") {
+    return Object.freeze({
+      ok: false,
+      message: `${sourceColumn} has no confirmed period or cumulative meaning, so no total was published.`,
+    });
+  }
+  const columnWords = sourceColumn.replace(/[^a-z0-9]+/gi, " ");
+  const labeledCumulative = /\b(?:cumulative|running total|year to date|ytd)\b/i.test(columnWords);
+  const dateColumn = mapping.mappings.find((entry) =>
+    entry.confirmed && !entry.ignored && entry.targetId === "date",
+  );
+  if (!dateColumn) {
+    return Object.freeze({
+      ok: false,
+      message: `${sourceColumn} needs a confirmed date before its quantities can be added.`,
+    });
+  }
+  const productColumn = parsed.columns.find((column) => column.normalizedName === "product") ?? null;
+  const seen = new Set<string>();
+  const products = new Set<string>();
+  const numbers: number[] = [];
+  const recordIds: string[] = [];
+  const dates: string[] = [];
+  for (const record of parsed.records) {
+    const rawDate = record.values[dateColumn.columnIndex];
+    const date = typeof rawDate === "string" ? rawDate.trim() : "";
+    if (!/^\d{4}-\d{2}-\d{2}/.test(date)) {
+      return Object.freeze({
+        ok: false,
+        message: `${sourceColumn} needs a readable date on every row before its quantities can be added.`,
+      });
+    }
+    const rawProduct = productColumn ? record.values[productColumn.index] : null;
+    const product = typeof rawProduct === "string" ? rawProduct.trim() : "";
+    if (productColumn && !product) {
+      return Object.freeze({
+        ok: false,
+        message: `${sourceColumn} is missing a product on at least one row, so the quantities were not added.`,
+      });
+    }
+    if (product) products.add(product);
+    const identity = `${date}\0${product}`;
+    if (seen.has(identity)) {
+      return Object.freeze({
+        ok: false,
+        message: `${sourceColumn} has more than one row for the same date and product, so the rows were not added.`,
+      });
+    }
+    seen.add(identity);
+    const value = record.values[columnIndex];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return Object.freeze({
+        ok: false,
+        message: `${sourceColumn} has a missing or invalid value. It was not treated as zero, and no total was published.`,
+      });
+    }
+    numbers.push(value);
+    recordIds.push(record.recordId);
+    dates.push(date.slice(0, 10));
+  }
+  if (products.size > 1) {
+    return Object.freeze({
+      ok: false,
+      message: `${sourceColumn} includes more than one product, so those quantities were not added together.`,
+    });
+  }
+  const ordered = [...dates].sort();
+  const cumulative = quantitySemantics === "cumulative" || (quantitySemantics !== "period" && labeledCumulative);
+  return Object.freeze({
+    ok: true,
+    operation: cumulative ? "last" as const : "sum" as const,
+    value: cumulative ? numbers[numbers.length - 1]! : numbers.reduce((sum, value) => sum + value, 0),
+    recordIds: Object.freeze(recordIds),
+    reportingPeriod: ordered.length === 1 ? ordered[0]! : `${ordered[0]} through ${ordered[ordered.length - 1]}`,
+    productScope: products.size === 1 ? [...products][0]! : null,
+  });
+}
+
 function buildMapper(input: CsvVerticalSliceInput, parsed: CsvParseResult, mapping: CsvMappingReview): NexoraDataRealityMapper {
   return Object.freeze({
     mappingId: mapping.mappingId,
@@ -492,10 +680,41 @@ function buildMapper(input: CsvVerticalSliceInput, parsed: CsvParseResult, mappi
     map: () => {
       const datasetRecords: NexoraDatasetRecord[] = [];
       const factProvenance: NexoraDataRealityFactProvenance[] = [];
+      const limitations: string[] = [];
       for (const entry of mapping.mappings) {
         if (entry.ignored || !entry.confirmed || !entry.targetId) continue;
         const target = CSV_MAPPING_TARGETS.find((candidate) => candidate.targetId === entry.targetId);
         if (!target || !target.objectKey || !target.metricKey || target.aggregation === "metadata") continue;
+        if (PRODUCTION_QUANTITY_TARGET_IDS.has(target.targetId)) {
+          const aggregate = productionQuantityAggregate(parsed, mapping, entry.columnIndex, entry.sourceColumn, entry.quantitySemantics);
+          if (!aggregate.ok) {
+            limitations.push(aggregate.message);
+            continue;
+          }
+          datasetRecords.push(Object.freeze({
+            objectKey: target.objectKey,
+            metricKey: target.metricKey,
+            value: aggregate.value,
+            observedAt: input.importedAt,
+          }));
+          factProvenance.push(Object.freeze({
+            objectKey: target.objectKey,
+            metricKey: target.metricKey,
+            provenance: provenance(
+              input,
+              aggregate.operation === "last" || aggregate.recordIds.length === 1 ? aggregate.recordIds[aggregate.recordIds.length - 1]! : null,
+              entry.sourceColumn,
+              `${mapping.mappingId}:aggregate:${aggregate.operation}`,
+              {
+                contributingSourceRecordIds: aggregate.recordIds,
+                productScope: aggregate.productScope,
+                reportingPeriod: aggregate.reportingPeriod,
+                unitStatus: "unknown",
+              },
+            ),
+          }));
+          continue;
+        }
         const values = numericValues(parsed, entry.columnIndex);
         if (values.length === 0) continue;
         const value = target.aggregation === "sum" ? values.reduce((sum, item) => sum + item.value, 0) : values[values.length - 1]!.value;
@@ -513,7 +732,11 @@ function buildMapper(input: CsvVerticalSliceInput, parsed: CsvParseResult, mappi
         scenario: input.scenario ?? "baseline",
         records: Object.freeze(datasetRecords.sort((a, b) => `${a.objectKey}.${a.metricKey}`.localeCompare(`${b.objectKey}.${b.metricKey}`))),
       });
-      return Object.freeze({ dataset, factProvenance: Object.freeze(factProvenance) });
+      return Object.freeze({
+        dataset,
+        factProvenance: Object.freeze(factProvenance),
+        ...(limitations.length > 0 ? { limitations: Object.freeze(limitations) } : {}),
+      });
     },
   });
 }
@@ -522,10 +745,84 @@ function failure(input: CsvVerticalSliceInput, parse: CsvParseResult, mapping: C
   return Object.freeze({ ready: false, workspaceId: input.workspaceId, sourceContextId: csvCanonicalSourceContextId(input.workspaceId, input.fileName, input.sourceContextId), importId: input.importId, fileName: input.fileName, fileSize: input.fileSize, parse, mapping, snapshot, handoff: null, dataReality: null, runtime: null, advisor: null, summary: null, errors: Object.freeze([...errors]) });
 }
 
+function daysInCalendarMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * A complete monthly operating-cost actual is one confirmed USD-or-stated
+ * currency value for every calendar day of a single month. The row sum is
+ * not enough: a partial month does not publish the KPI.
+ */
+function completeMonthlyOperatingCost(
+  parsed: CsvParseResult,
+  mapping: CsvMappingReview,
+): { readonly value: number; readonly reportingMonth: string; readonly unit: string } | null {
+  const cost = mapping.mappings.find((entry) => entry.confirmed && !entry.ignored && entry.targetId === "cost.operating");
+  const date = mapping.mappings.find((entry) => entry.confirmed && !entry.ignored && entry.targetId === "date");
+  const target = CSV_MAPPING_TARGETS.find((entry) => entry.targetId === "cost.operating");
+  if (!cost || !date || !target) return null;
+  const unit = cost.semantic?.unit?.trim() || target.unit;
+  if (!unit) return null;
+  const dated = new Map<string, number>();
+  for (const record of parsed.records) {
+    const rawDate = record.values[date.columnIndex];
+    const day = typeof rawDate === "string" ? rawDate.trim().slice(0, 10) : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    const amount = record.values[cost.columnIndex];
+    if (typeof amount !== "number" || !Number.isFinite(amount)) return null;
+    if (dated.has(day)) return null;
+    dated.set(day, amount);
+  }
+  const months = new Set([...dated.keys()].map((day) => day.slice(0, 7)));
+  if (months.size !== 1) return null;
+  const reportingMonth = [...months][0]!;
+  const [yearText, monthText] = reportingMonth.split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  if (dated.size !== daysInCalendarMonth(year, month)) return null;
+  for (let day = 1; day <= dated.size; day += 1) {
+    const key = `${reportingMonth}-${String(day).padStart(2, "0")}`;
+    if (!dated.has(key)) return null;
+  }
+  let value = 0;
+  for (const amount of dated.values()) value += amount;
+  return Object.freeze({ value, reportingMonth, unit });
+}
+
+function withMonthlyOperatingCost(
+  result: NexoraDatasetExecutiveRealityResult,
+  parsed: CsvParseResult,
+  mapping: CsvMappingReview,
+  createdAt: string,
+): NexoraDatasetExecutiveRealityResult {
+  const actual = completeMonthlyOperatingCost(parsed, mapping);
+  if (!actual) return result;
+  const kpi: NexoraKPIResult = Object.freeze({
+    kpiId: MONTHLY_OPERATING_COST_KPI_ID,
+    objectKey: "cost",
+    nexoraObjectId: "nexora.executive-operations.object.cost",
+    value: actual.value,
+    unit: actual.unit,
+    calculatedAt: createdAt,
+    reportingMonth: actual.reportingMonth,
+  });
+  return Object.freeze({
+    ...result,
+    kpis: Object.freeze([...result.kpis, kpi]),
+    snapshot: Object.freeze({
+      ...result.snapshot,
+      kpis: Object.freeze([...result.snapshot.kpis, kpi]),
+    }),
+  });
+}
+
 function resolveSourceScopedExecutiveReality(
   dataset: NexoraDataset,
   mapping: CsvMappingReview,
   createdAt: string,
+  parsed: CsvParseResult,
 ): NexoraDatasetExecutiveRealityResult {
   const objectKeys = new Set(
     mapping.mappings.flatMap((entry) => {
@@ -535,7 +832,7 @@ function resolveSourceScopedExecutiveReality(
     }),
   );
   const definitions = getExecutiveOperationsKpiDefinitions().filter((definition) =>
-    objectKeys.has(definition.objectKey),
+    objectKeys.has(definition.objectKey) && definition.id !== MONTHLY_OPERATING_COST_KPI_ID,
   );
   const bindings = getExecutiveOperationsResolvedObjectBindings().filter((binding) =>
     objectKeys.has(binding.objectKey),
@@ -546,12 +843,12 @@ function resolveSourceScopedExecutiveReality(
   );
 
   if (definitions.length > 0) {
-    return resolveDatasetExecutiveReality(dataset, {
+    return withMonthlyOperatingCost(resolveDatasetExecutiveReality(dataset, {
       bindings,
       definitions,
       rules,
       createdAt,
-    });
+    }), parsed, mapping, createdAt);
   }
 
   const facts = normalizeDatasetToBusinessFacts(dataset);
@@ -567,7 +864,7 @@ function resolveSourceScopedExecutiveReality(
     objectStates: Object.freeze([]),
     createdAt,
   });
-  return Object.freeze({
+  return withMonthlyOperatingCost(Object.freeze({
     status: "partial" as const,
     datasetId: dataset.id,
     facts,
@@ -578,7 +875,7 @@ function resolveSourceScopedExecutiveReality(
     kpiIssues: Object.freeze([]),
     stateIssues: Object.freeze([]),
     snapshot,
-  });
+  }), parsed, mapping, createdAt);
 }
 
 export function prepareCsvRealDataImport(input: CsvVerticalSliceInput, mappingOverride?: CsvMappingReview): CsvPreparedImport {
@@ -601,7 +898,7 @@ export function prepareCsvRealDataImport(input: CsvVerticalSliceInput, mappingOv
   const handoffResult = createNexoraDataRealityHandoff(adapterResult.snapshot, buildMapper(input, parse, mapping), input.workspaceId);
   if (!handoffResult.ready) return failure(input, parse, mapping, handoffResult.validation.issues.map((entry) => entry.message), adapterResult.snapshot);
   const handoff = handoffResult.handoff;
-  const dataReality = resolveSourceScopedExecutiveReality(handoff.dataset, mapping, input.importedAt);
+  const dataReality = resolveSourceScopedExecutiveReality(handoff.dataset, mapping, input.importedAt, parse);
   if (dataReality.status === "invalid") {
     const issues = [...dataReality.bindingIssues, ...dataReality.kpiIssues, ...dataReality.stateIssues];
     return failure(input, parse, mapping, issues.length ? issues.map((entry) => entry.message) : ["The mapped columns do not yet produce an executive KPI."], adapterResult.snapshot);

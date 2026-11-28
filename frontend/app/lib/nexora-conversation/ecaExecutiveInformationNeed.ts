@@ -1471,6 +1471,7 @@ export function applyEcaInformationNeedToPresentedResponse(input: {
   readonly nca3ShouldAsk?: boolean;
 }): string {
   if (input.locked) return input.source;
+  if (/approved target /i.test(input.source) || /no validated actual outcome is available yet\./i.test(input.source)) return input.source;
   if (isEcaInformationRequirementRequest(input.utterance) && input.judgment.advisorConsumedInformationNeed && input.judgment.explanation) {
     return input.judgment.explanation;
   }

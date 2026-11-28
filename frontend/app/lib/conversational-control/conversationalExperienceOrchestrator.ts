@@ -22,6 +22,7 @@ import {
   EXECUTION_CLASS_BY_INTENT_KIND,
   type NexoraConversationalIntentInput,
 } from "./conversationalIntent.ts";
+import { isActiveWorkspaceManagementSubject } from "../managed-subject-identity/workspaceManagementSubject.ts";
 import { resolveNexoraExecutiveConversationalContext } from "./conversationalContextResolver.ts";
 import {
   isInvestigateNowUtterance,
@@ -73,6 +74,7 @@ import type {
 } from "./conversationalContext.ts";
 import {
   deriveNexoraMVPStageInteractionPresentation,
+  focusSuppliedInteractionSubject,
   selectNexoraMVPInteractionSubject,
   type NexoraMVPObjectInteractionCatalog,
   type NexoraMVPObjectInteractionState,
@@ -218,10 +220,20 @@ import {
 } from "@/app/lib/manager-object/nexoraNcaPost3SemanticScopeMultiEntityCanonicalCollectionWorkspaceIntelligence.ts";
 import {
   answerAdvisorDataInquiry,
+  nexoCauseEvidenceQuestion,
+  nexoCauseShowQuestion,
+  nexoCauseShowTarget,
   assistantIntroducedDataSourceIds,
   composeGovernedSubjectEvidenceGap,
   emptyAdvisorDataDialogue,
 } from "../manager-object/nexoraAdvisorDataInquiry.ts";
+import {
+  answerCanonicalSubjectTurn,
+  canonicalObjectsAsConversationalSubjects,
+  canonicalShowTarget,
+  publishCanonicalSubjectsForUtterance,
+  type NexoraRuntimeSubjectReference,
+} from "../manager-object/nexoraSubjectReference.ts";
 import {
   applyDirectorPlanToStage,
   directNexoraPresentation,
@@ -492,6 +504,12 @@ export type NexoraConversationalExperienceInput = {
   readonly decisionCommittedAt?: string;
   /** Existing host clock sampled once for deterministic Executive Time resolution. */
   readonly historicalAnchorIso?: string;
+  /** Selected Executive timeline lens, using historicalLensRange boundaries. */
+  readonly selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  /** Active manager Workspace for data questions. Stage mode is not a Workspace. */
+  readonly advisorDataWorkspaceId?: string | null;
+  /** Stage or manager subject for this turn. Canonical identity, not a second store. */
+  readonly subjectReference?: NexoraRuntimeSubjectReference | null;
   /** Read-only adapter to the certified Historical Presentation boundary. */
   readonly historicalRead?: HistoricalConversationRead | null;
   /** Read-only projection of the existing UX:3 Advisor narrative. */
@@ -527,6 +545,16 @@ export type NexoraConversationalExperienceInput = {
   readonly previousVai8PromotionSession?: import("@/app/lib/vai/vaiExperimentDecisionContract.ts").Vai8PromotionSession | null;
   /** NPA-T NMI:7 read-only management intelligence for existing Advisor composition. Optional. */
   readonly nmiAdvisorBundle?: import("@/app/lib/nmi/nmiAdvisorContract.ts").NmiAdvisorBundle | null;
+  /**
+   * Visible Data Objects from the active Deck Stage projection.
+   * Canonical ids already assigned by that projection. Not a second inventory.
+   */
+  readonly stageDataObjects?: readonly Readonly<{
+    id: string;
+    label: string;
+    canonicalKind?: string;
+    role?: "data-source" | "organizational-object" | "management-subject";
+  }>[];
   /**
    * LLM-MVP:1 optional post-resolution language participant.
    * Injected by the host. Absent = certified deterministic CC:5 behavior.
@@ -1220,6 +1248,8 @@ function resolveDecisionCommitmentForTurn(input: {
     commandId: input.commandId,
     utterance: input.utterance,
     hasCompoundExecutionRequest: payload?.hasCompoundExecutionRequest === true,
+    proposedKpiTarget: payload?.proposedKpiTarget ?? null,
+    proposedKpiTargetRejection: payload?.proposedKpiTargetRejection ?? null,
     committedAt: input.committedAt,
     catalogScenarioSubjects: input.catalogScenarioSubjects ?? null,
   });
@@ -1596,6 +1626,7 @@ function synchronizeLiveCc5OutcomeEvaluation(input: {
     readonly decisionId: string;
     readonly title: string;
     readonly status: string;
+    readonly startedAt?: string | null;
   }[] } | null;
   readonly decisionRuntime?: { listDecisions(): readonly {
     readonly decisionId: string;
@@ -1603,6 +1634,7 @@ function synchronizeLiveCc5OutcomeEvaluation(input: {
     readonly scenarioId?: string | null;
     readonly committedAt?: string;
     readonly status: string;
+    readonly approvedKpiTarget?: import("./approvedKpiNumericTarget.ts").ApprovedKpiNumericTarget | null;
   }[] } | null;
   readonly scenarioSession?: NexoraExecutiveScenarioSession | null;
   readonly focusedSubjectId?: string | null;
@@ -1610,13 +1642,17 @@ function synchronizeLiveCc5OutcomeEvaluation(input: {
 }) {
   return synchronizeLiveExecutionOutcomeEvaluation({
     workspaceId: managerLearningWorkspaceId(input.managerWorkspaceId),
-    executions: input.executionRuntime?.listExecutions() ?? [],
+    executions: (input.executionRuntime?.listExecutions() ?? []).map((execution) => ({
+      ...execution,
+      startedAt: execution.startedAt ?? null,
+    })),
     decisions: (input.decisionRuntime?.listDecisions() ?? []).map((decision) => ({
       decisionId: decision.decisionId,
       subjectIds: decision.subjectIds,
       scenarioId: decision.scenarioId ?? null,
       committedAt: decision.committedAt ?? null,
       status: decision.status,
+      approvedKpiTarget: decision.approvedKpiTarget ?? null,
     })),
     scenarioSourceById: Object.fromEntries(
       Object.entries(input.scenarioSession?.scenariosById ?? {}).map(([id, scenario]) => [
@@ -1634,14 +1670,30 @@ function synchronizeLiveCc5OutcomeEvaluation(input: {
   });
 }
 
+function withCanonicalConversationSubjects(
+  supplied: NexoraConversationalExperienceInput,
+): NexoraConversationalExperienceInput {
+  const utterance = typeof supplied.utterance === "string" ? supplied.utterance : "";
+  if (!publishCanonicalSubjectsForUtterance(utterance, supplied.subjectReference)) return supplied;
+  const workspaceId = supplied.advisorDataWorkspaceId || supplied.runtimeState.workspace;
+  const extra = canonicalObjectsAsConversationalSubjects(workspaceId)
+    .filter((item) => !supplied.executiveSubjects.some((subject) => subject.subjectId === item.subjectId));
+  if (extra.length === 0) return supplied;
+  return {
+    ...supplied,
+    executiveSubjects: Object.freeze([...supplied.executiveSubjects, ...extra]),
+  };
+}
+
 /**
  * Primary CC:5 API — execute one executive utterance through CC:1–7–4.
  */
 export function executeNexoraConversationalExperience(
-  input: NexoraConversationalExperienceInput,
+  supplied: NexoraConversationalExperienceInput,
 ): NexoraConversationalExperienceResult & {
   readonly nextRuntimeState: NexoraMVPObjectInteractionState;
 } {
+  const input = withCanonicalConversationSubjects(supplied);
   const utterance = typeof input.utterance === "string" ? input.utterance : "";
   const savedSceneIntentContext: Omit<NexoraConversationalIntentInput, "utterance"> =
     Object.freeze({
@@ -1668,12 +1720,21 @@ export function executeNexoraConversationalExperience(
       : boundDecisionRuntime
         ? createNexoraCanonicalExecutionRuntime({ decisionRuntime: boundDecisionRuntime })
         : null;
-  const dataLibraryAnswer = answerAdvisorDataInquiry({
-    workspaceId: input.runtimeState.workspace,
+  const canonicalSubjectAnswer = answerCanonicalSubjectTurn({
+    utterance,
+    advisorDataWorkspaceId: input.advisorDataWorkspaceId,
+    runtimeWorkspace: input.runtimeState.workspace,
+    focusedSubjectId: input.runtimeState.focusedSubject?.id ?? null,
+    activeObjectId: input.previousManagerObjectSession?.activeObjectId ?? null,
+    subjectReference: input.subjectReference,
+  });
+  const dataLibraryAnswer = canonicalSubjectAnswer ?? answerAdvisorDataInquiry({
+    workspaceId: input.advisorDataWorkspaceId || input.runtimeState.workspace,
     utterance,
     dialogue: input.previousManagerObjectSession?.advisorDataDialogue ?? emptyAdvisorDataDialogue,
     focusedObjectLabel: input.runtimeState.focusedSubject?.label ?? null,
     conversationContinuity: input.previousManagerObjectSession?.conversationContinuity ?? null,
+    selectedPeriod: input.selectedPeriod ?? null,
   });
   const ids = deriveMessageIds(input.messageIdSeed);
   const persistEntranceSession = input.previousEntranceSession ?? null;
@@ -1701,9 +1762,17 @@ export function executeNexoraConversationalExperience(
     });
     return finalize({
       ...args,
+      dataLibraryResponse: args.dataLibraryResponse ?? canonicalSubjectAnswer?.text ?? null,
+      dataLibraryDialogue: args.dataLibraryDialogue ?? canonicalSubjectAnswer?.dialogue ?? null,
+      canonicalSubjectOwnsResponse: Boolean(args.canonicalSubjectOwnsResponse) || Boolean(canonicalSubjectAnswer),
+      lockPresentedResponse: Boolean(args.lockPresentedResponse) || Boolean(canonicalSubjectAnswer),
+      preservePresentedResponse: Boolean(args.preservePresentedResponse) || Boolean(canonicalSubjectAnswer),
+      stageDataObjects: input.stageDataObjects,
       previousScenarioSession: input.scenarioSession ?? null,
       previousUtterance: input.previousUtterance ?? args.previousUtterance ?? null,
       runtimeStateBeforeTurn: input.runtimeState,
+      advisorDataWorkspaceId: input.advisorDataWorkspaceId ?? null,
+      selectedPeriod: input.selectedPeriod ?? null,
       nextEntranceSession:
         args.nextEntranceSession !== undefined
           ? args.nextEntranceSession
@@ -2105,12 +2174,19 @@ export function executeNexoraConversationalExperience(
     // Named/current Scenario follow-up stays on CC:9. EXI may present
     // Scenario intelligence later, but must not intercept How-sure / risk
     // while conversational Scenario identity is active.
+    const approvedNumericJudgment =
+      liveOutcomeKey === "didItWork" &&
+      typeof exiAnswer === "string" &&
+      (exiAnswer.includes("Approved target ") ||
+        (exiAnswer.includes("No validated actual outcome is available yet.") &&
+          (exiAnswer.includes("reporting month") || exiAnswer.includes("first valid reading"))));
     if (
       exiAnswer &&
-      !hasActiveScenarioAssessment(
-        previousExecutiveContext,
-        input.scenarioSession ?? null,
-      )
+      (approvedNumericJudgment ||
+        !hasActiveScenarioAssessment(
+          previousExecutiveContext,
+          input.scenarioSession ?? null,
+        ))
     ) {
       const intentResult = resolveUtteranceIntent(utterance);
       const contextResult = resolveNexoraExecutiveConversationalContext({
@@ -2204,6 +2280,7 @@ export function executeNexoraConversationalExperience(
         resolveExecutiveExperienceContext(input.previousEntranceSession) === "GUIDED_ENTRANCE"
           ? { overviewOccupancy: "current-catalog" }
           : undefined,
+      stageDataObjects: input.stageDataObjects,
     });
     const pendingCriterion =
       input.previousManagerObjectSession?.ncaConversationState?.pendingQuestion?.expectedInformation ===
@@ -3609,9 +3686,12 @@ function finalize(args: {
   readonly canonicalExecutionRuntimeProvided?: boolean;
   readonly historicalAnchorIso?: string;
   readonly historicalRead?: HistoricalConversationRead | null;
+  readonly advisorDataWorkspaceId?: string | null;
+  readonly selectedPeriod?: Readonly<{ from: string; to: string }> | null;
   readonly preservePresentedResponse?: boolean;
   readonly lockPresentedResponse?: boolean;
   readonly dataLibraryResponse?: string | null;
+  readonly canonicalSubjectOwnsResponse?: boolean;
   readonly dataLibraryDialogue?: import("@/app/lib/manager-object/nexoraAdvisorDataInquiry.ts").AdvisorDataDialogue | null;
   readonly preserveConversationContinuity?: boolean;
   readonly pendingClarification?: PendingClarification | null;
@@ -3629,6 +3709,12 @@ function finalize(args: {
   readonly vaiWhatIfRequestedScope?: { readonly businessContext?: string | null };
   readonly previousVai8PromotionSession?: import("@/app/lib/vai/vaiExperimentDecisionContract.ts").Vai8PromotionSession | null;
   readonly nmiAdvisorBundle?: import("@/app/lib/nmi/nmiAdvisorContract.ts").NmiAdvisorBundle | null;
+  readonly stageDataObjects?: readonly Readonly<{
+    id: string;
+    label: string;
+    canonicalKind?: string;
+    role?: "data-source" | "organizational-object" | "management-subject";
+  }>[];
   readonly llmParticipant?: NexoraLlmConversationParticipant | null;
   readonly suggestedActions?: readonly {
     readonly id: string;
@@ -4523,6 +4609,7 @@ function finalize(args: {
       resolveExecutiveExperienceContext(args.nextEntranceSession) === "GUIDED_ENTRANCE"
         ? { overviewOccupancy: "current-catalog" }
         : undefined,
+    stageDataObjects: args.stageDataObjects,
   });
   const stageRelationship = classifyRequestStageRelationship({
     utterance: args.utterance,
@@ -4667,14 +4754,34 @@ function finalize(args: {
     args.nextEntranceSession?.workspaceResolution === "first-time" ||
     args.nextEntranceSession?.issueDiscovery,
   );
-  const dataLibraryTurn = answerAdvisorDataInquiry({
-    workspaceId: args.nextRuntimeState.workspace,
+  const dataLibraryInquiry = answerAdvisorDataInquiry({
+    workspaceId: args.advisorDataWorkspaceId || args.nextRuntimeState.workspace,
     utterance: args.utterance,
     dialogue: args.previousManagerObjectSession?.advisorDataDialogue ?? args.dataLibraryDialogue ?? emptyAdvisorDataDialogue,
     focusedObjectLabel: (args.runtimeStateBeforeTurn ?? args.nextRuntimeState).focusedSubject?.label ?? null,
     conversationContinuity:
       args.previousManagerObjectSession?.conversationContinuity ?? null,
+    selectedPeriod: args.selectedPeriod ?? null,
   });
+  const dataLibraryTurn = args.canonicalSubjectOwnsResponse && args.dataLibraryResponse
+    ? Object.freeze({
+      text: args.dataLibraryResponse,
+      dialogue: args.dataLibraryDialogue ?? emptyAdvisorDataDialogue,
+      clarification: null,
+      mutatesStage: false as const,
+      mutatesDataReality: false as const,
+    })
+    : dataLibraryInquiry?.text
+    ? dataLibraryInquiry
+    : args.dataLibraryResponse
+      ? Object.freeze({
+        text: args.dataLibraryResponse,
+        dialogue: args.dataLibraryDialogue ?? emptyAdvisorDataDialogue,
+        clarification: null,
+        mutatesStage: false as const,
+        mutatesDataReality: false as const,
+      })
+      : dataLibraryInquiry;
   const dataLibraryOwnsResponse = Boolean(dataLibraryTurn?.text);
   const informationRequirementRequest = isEcaInformationRequirementRequest(args.utterance);
   let presentedResponse =
@@ -4884,14 +4991,22 @@ function finalize(args: {
             null,
         })
       : null);
+  const causalInvestigation = nexoCauseShowTarget({
+    workspaceId: args.advisorDataWorkspaceId || args.nextRuntimeState.workspace,
+    utterance: args.utterance,
+    selectedPeriod: args.selectedPeriod ?? null,
+    focusedObjectLabel: (args.runtimeStateBeforeTurn ?? args.nextRuntimeState).focusedSubject?.label ?? null,
+  });
   const directorPlan = directNexoraPresentation({
     owner: semanticTurn.owner,
-    presentationRequest:
-      explicitSingularFocus
+    presentationRequest: causalInvestigation
+      ? "INVESTIGATION"
+      : explicitSingularFocus
         ? "FOCUS"
         : collectionPresentationRequested
           ? "COLLECTION"
           : "NONE",
+    investigation: causalInvestigation,
     primaryReference: directorPrimaryReference,
     references: semanticTurn.references.references,
     collectionKind,
@@ -4914,6 +5029,23 @@ function finalize(args: {
     state: presentationStage,
     catalog: args.catalog,
   });
+  const shownCanonicalObject = canonicalShowTarget(
+    args.advisorDataWorkspaceId || args.nextRuntimeState.workspace,
+    args.utterance,
+  );
+  let canonicalShowFocused = false;
+  if (
+    shownCanonicalObject &&
+    !args.lockPresentedResponse &&
+    directorRuntimeState.focusedSubject?.id !== shownCanonicalObject.id
+  ) {
+    directorRuntimeState = focusSuppliedInteractionSubject(directorRuntimeState, {
+      id: shownCanonicalObject.id,
+      kind: "object",
+      label: shownCanonicalObject.label,
+    });
+    canonicalShowFocused = true;
+  }
   if (
     !args.lockPresentedResponse &&
     !comparisonMeaning.active &&
@@ -6451,13 +6583,15 @@ function finalize(args: {
   const focusedScenario = focusedId
     ? args.previousScenarioSession?.scenariosById[focusedId] ?? null
     : null;
+  const managementSubject = (subjectId: string | null | undefined) =>
+    Boolean(subjectId && (subjectId.startsWith("obj-") || isActiveWorkspaceManagementSubject(subjectId)));
   const reassessmentObjectSubjectId =
-    focusedId?.startsWith("obj-")
+    managementSubject(focusedId)
       ? focusedId
-      : focusedScenario?.sourceSubjectId?.startsWith("obj-")
-        ? focusedScenario.sourceSubjectId
-        : focusedScenario?.interventions[0]?.subjectId?.startsWith("obj-")
-          ? focusedScenario.interventions[0]?.subjectId ?? null
+      : managementSubject(focusedScenario?.sourceSubjectId)
+        ? focusedScenario?.sourceSubjectId ?? null
+        : managementSubject(focusedScenario?.interventions[0]?.subjectId)
+          ? focusedScenario?.interventions[0]?.subjectId ?? null
           : null;
   const reassessmentTurn =
     isCurrentSubjectReassessmentUtterance(
@@ -6826,6 +6960,7 @@ function finalize(args: {
     managerExperience.lane === "next-action" ||
     decisionRelativeChangeRequest ||
     explicitAdvisoryPurpose != null;
+  const nexoCauseOwnsFinalAnswer = (nexoCauseEvidenceQuestion(args.utterance) || nexoCauseShowQuestion(args.utterance)) && Boolean(dataLibraryTurn?.text);
   presentedResponse = applyEcaInformationNeedToPresentedResponse({
     source: presentedResponse,
     utterance: args.utterance,
@@ -7101,6 +7236,7 @@ function finalize(args: {
       : null,
     locked:
       explicitManagerIntentOwnsFinalAnswer ||
+      nexoCauseOwnsFinalAnswer ||
       ecaWorkingContext.interactionMode === "PROPOSE_MUTATION",
   });
   presentedResponse = vaiAdvisorOverlay.source;
@@ -7122,6 +7258,7 @@ function finalize(args: {
         vaiAdvisorOverlay.composition.intent === "FOLLOWUP_CAUSE"),
     locked:
       explicitManagerIntentOwnsFinalAnswer ||
+      nexoCauseOwnsFinalAnswer ||
       ecaWorkingContext.interactionMode === "PROPOSE_MUTATION",
   });
   presentedResponse = nmiAdvisorOverlay.source;
@@ -7365,7 +7502,7 @@ function finalize(args: {
     managerMessage,
     nexoraMessage: governedNexoraMessage,
     trace: finalTrace,
-    shouldCommitRuntime: args.lockPresentedResponse
+    shouldCommitRuntime: canonicalShowFocused || (args.lockPresentedResponse
       ? args.shouldCommitRuntime
       : comparisonMeaning.active
       ? false
@@ -7375,7 +7512,7 @@ function finalize(args: {
           ? true
           : ((stageRelationship === "STAGE_META" || stageRelationship === "STAGE_COMPATIBLE") && !explicitSingularFocus) || isCollectionConfirmation(args.utterance)
             ? false
-            : args.shouldCommitRuntime || directorPlan.mutationRequired,
+            : args.shouldCommitRuntime || directorPlan.mutationRequired),
     nextRuntimeState: directorRuntimeState,
     decisionTheatre,
     managerObjectTurn,

@@ -93,7 +93,7 @@ function legacyProductFixturesPermitted(): boolean {
  * An explicit snapshot wins over live browser stores.
  * SSR and the first client render must share that snapshot.
  */
-function productFixturesArePermitted(explicit: boolean | undefined): boolean {
+export function productFixturesArePermitted(explicit: boolean | undefined): boolean {
   if (typeof explicit === "boolean") return explicit;
   return legacyProductFixturesPermitted();
 }
@@ -580,7 +580,9 @@ function resolveSharedTradeoffScope(
 
 export function collectNexoraLiveTradeoffSources(
   subjectId: string | null,
+  productFixturesPermitted?: boolean,
 ): readonly ExecutiveTradeoffOptionSource[] {
+  if (!productFixturesArePermitted(productFixturesPermitted)) return Object.freeze([]);
   const optionIds = collectNexoraLiveComparableScenarioIds(subjectId);
   const scopeId = resolveSharedTradeoffScope(optionIds, subjectId);
   return Object.freeze(
@@ -600,13 +602,14 @@ export function collectNexoraLiveTradeoffSources(
 export function projectNexoraLiveExecutiveTradeoffIntelligence(input: {
   readonly narrative: NexoraProfessionalAdvisorNarrative;
   readonly presentationMode?: string | null;
+  readonly productFixturesPermitted?: boolean;
 }): ExecutiveTradeoffAssessment {
   const isCollection = input.presentationMode === "collection";
   const overview = isCollection || input.narrative.isOverview;
   const subjectId = overview ? null : input.narrative.currentSubjectId;
   return projectExecutiveTradeoffIntelligence({
     subjectId,
-    sources: collectNexoraLiveTradeoffSources(subjectId),
+    sources: collectNexoraLiveTradeoffSources(subjectId, input.productFixturesPermitted),
     overview,
     alignedOptionId: null,
     preferenceAuthority: "none",

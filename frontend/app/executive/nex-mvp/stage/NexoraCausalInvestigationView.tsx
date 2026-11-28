@@ -9,11 +9,6 @@ import {
 } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { NEXORA_EXECUTIVE_DECK_ID } from "@/app/lib/deck/nexoraDeckIdentityContract";
 import { listWorkspaceDecks } from "@/app/lib/deck/nexoraDeckRegistry";
-import {
-  getCsvRealDataImportVersion,
-  listCsvRealDataImports,
-  subscribeCsvRealDataImports,
-} from "@/app/lib/data-reality/csvRealDataImportStore";
 import { readCommittedDatasetSnapshot } from "@/app/lib/scene-org/canonicalDatasetEntityPipeline";
 import {
   canonicalObjectRevision,
@@ -82,6 +77,8 @@ import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
 type Props = Readonly<{
   workspaceId: string;
   deckId: string | null;
+  /** Workspace-scoped committed files already read by the shell. The view filters them to the active Deck. */
+  committedDatasets?: readonly { sourceContextId: string; fileName: string }[];
   onInspectObject?: (canonicalObjectId: string) => void;
   onOpenDecision?: () => void;
 }>;
@@ -157,10 +154,15 @@ export function causalHandoffDraftForBoundary(draft: CausalHandoffDraft, boundar
   return draft.boundary === boundary ? draft : emptyCausalHandoffDraft(boundary);
 }
 
-export function NexoraCausalInvestigationView({ workspaceId, deckId, onInspectObject, onOpenDecision }: Props) {
+export function NexoraCausalInvestigationView({
+  workspaceId,
+  deckId,
+  committedDatasets = [],
+  onInspectObject,
+  onOpenDecision,
+}: Props) {
   const investigationRevision = useSyncExternalStore(subscribeCausalInvestigations, causalInvestigationRevision, () => 0);
   const objectRevision = useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
-  const datasetVersion = useSyncExternalStore(subscribeCsvRealDataImports, getCsvRealDataImportVersion, () => 0);
   const referenceVersion = useSyncExternalStore(
     subscribeDeckDatasetReferences,
     () => getDeckDatasetReferenceSnapshot().references.length,
@@ -173,7 +175,6 @@ export function NexoraCausalInvestigationView({ workspaceId, deckId, onInspectOb
   );
   void investigationRevision;
   void objectRevision;
-  void datasetVersion;
   void referenceVersion;
   void selectionMap;
 
@@ -202,7 +203,7 @@ export function NexoraCausalInvestigationView({ workspaceId, deckId, onInspectOb
   const objects = !blocked && deckId ? listDeckCanonicalObjects(workspaceId, deckId) : [];
   const deck = deckId ? listWorkspaceDecks(workspaceId).find((entry) => entry.deckId === deckId) ?? null : null;
   const datasets = !blocked && deckId
-    ? listCsvRealDataImports(workspaceId).filter((dataset) => listManagerDeckDatasetIds(workspaceId, deckId).includes(dataset.sourceContextId))
+    ? committedDatasets.filter((dataset) => listManagerDeckDatasetIds(workspaceId, deckId).includes(dataset.sourceContextId))
     : [];
   const editable = investigation != null && investigation.lifecycleStatus !== "ARCHIVED" && investigation.lifecycleStatus !== "DELETED";
   const [note, setNote] = useState("");
@@ -395,7 +396,7 @@ export function NexoraCausalInvestigationView({ workspaceId, deckId, onInspectOb
             const snapshot = readCommittedDatasetSnapshot(workspaceId, dataset.sourceContextId);
             return {
               datasetId: dataset.sourceContextId,
-              fileName: dataset.prepared.fileName,
+              fileName: dataset.fileName,
               importId: snapshot.ok ? snapshot.value.importId : "",
             };
           })}
@@ -863,8 +864,8 @@ function Inspection(props: {
                 </thead>
                 <tbody>
                   {evidence.items.map((item) => (
-                    <tr key={item.observationId} data-testid={`nexora-causal-evidence-${item.observationId}`} data-availability={item.availability}>
-                      <td>{item.statement}</td>
+                    <tr key={item.observationId} data-testid={`nexora-causal-evidence-${item.observationId}`} data-availability={item.availability} data-record-id={item.recordId ?? "none"}>
+                      <td>{item.statement}{item.recordId ? ` · ${item.recordId}` : ""}{item.selectionNote ? ` · ${item.selectionNote}` : ""}</td>
                       <td>{item.datasetId ?? "none"}</td>
                       <td>{item.storedImportId ?? "none"}{item.availability === "STALE_IMPORT" ? ` · current import ${item.currentImportId ?? "none"} is not substituted` : ""}</td>
                       <td>{item.measurementId ?? item.fieldName ?? "none"}{item.fieldName && item.measurementId && item.fieldName !== item.measurementId ? ` · field ${item.fieldName}` : ""}</td>

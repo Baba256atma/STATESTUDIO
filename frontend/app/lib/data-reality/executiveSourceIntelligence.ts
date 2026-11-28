@@ -169,8 +169,18 @@ const OBJECT_PRESENTATION = Object.freeze({
   revenue: Object.freeze({ label: "Revenue", stageObjectId: "obj-revenue", order: 5 }),
 } as const);
 
-function presentationFor(objectKey: string): Readonly<{ label: string; stageObjectId: string | null; order: number }> {
+function presentationFor(
+  objectKey: string,
+  metricKeys: readonly string[] = [],
+): Readonly<{ label: string; stageObjectId: string | null; order: number }> {
   const known = OBJECT_PRESENTATION[objectKey as keyof typeof OBJECT_PRESENTATION];
+  if (objectKey === "production") {
+    const quantity = metricKeys.some((key) => key === "plannedProduction" || key === "actualProduction" || key === "defectiveUnits");
+    const capacity = metricKeys.some((key) => key === "usedCapacity" || key === "totalCapacity");
+    if (quantity && !capacity) {
+      return Object.freeze({ label: "Production", stageObjectId: known.stageObjectId, order: known.order });
+    }
+  }
   return known ?? Object.freeze({
     label: objectKey ? `${objectKey[0]!.toUpperCase()}${objectKey.slice(1)}` : "Unknown",
     stageObjectId: null,
@@ -239,11 +249,14 @@ export function projectExecutiveSourceIntelligence(
 ): ExecutiveSourceIntelligence {
   const source = normalizeSource(sourceInput);
   const reality = source.dataReality;
+  const metricKeysFor = (objectKey: string) => source.handoff.dataset.records
+    .filter((record) => record.objectKey === objectKey)
+    .map((record) => record.metricKey);
   const affected = Object.freeze(
     [...reality.objectStates]
-      .sort((a, b) => presentationFor(a.objectKey).order - presentationFor(b.objectKey).order)
+      .sort((a, b) => presentationFor(a.objectKey, metricKeysFor(a.objectKey)).order - presentationFor(b.objectKey, metricKeysFor(b.objectKey)).order)
       .map((objectState): ExecutiveSourceAffectedObject => {
-        const presentation = presentationFor(objectState.objectKey);
+        const presentation = presentationFor(objectState.objectKey, metricKeysFor(objectState.objectKey));
         return Object.freeze({
           objectKey: objectState.objectKey,
           objectLabel: presentation.label,
@@ -367,7 +380,7 @@ export function compareExecutiveSources(
   const metricDeltas = Object.freeze(base.dataReality.kpis.flatMap((baseKpi) => {
     const next = comparisonKpis.get(baseKpi.kpiId);
     if (!next || next.unit !== baseKpi.unit) return [];
-    const presentation = presentationFor(baseKpi.objectKey);
+    const presentation = presentationFor(baseKpi.objectKey, base.handoff.dataset.records.filter((record) => record.objectKey === baseKpi.objectKey).map((record) => record.metricKey));
     const transition = transitionByObject.get(baseKpi.objectKey);
     return [Object.freeze({
       kpiId: baseKpi.kpiId,

@@ -73,21 +73,42 @@ test("P0:3 identity and boundary", () => {
 
 test("Test 1 — KPI Registry has exactly five meaningful definitions", () => {
   const definitions = getExecutiveOperationsKpiDefinitions();
-  assert.equal(countExecutiveOperationsKpiDefinitions(), 5);
-  assert.equal(definitions.length, 5);
+  assert.equal(countExecutiveOperationsKpiDefinitions(), 11);
+  assert.equal(definitions.length, 11);
+  for (const id of [
+    "kpi.revenue.growth",
+    "kpi.production.capacity-utilization",
+    "kpi.warehouse.capacity-utilization",
+    "kpi.shipping.on-time-rate",
+    "kpi.customer.satisfaction-index",
+    "kpi.production.variance",
+    "kpi.production.plan-attainment",
+    "kpi.cost.monthly-operating-cost",
+    "kpi.finance.on-time-invoice-payment-rate",
+    "kpi.finance.outstanding-payables",
+    "kpi.finance.overdue-payables",
+  ]) {
+    assert.equal(definitions.some((definition) => definition.id === id), true, id);
+  }
   assert.deepEqual(
     definitions.map((d) => d.id),
     [
       "kpi.revenue.growth",
       "kpi.production.capacity-utilization",
+      "kpi.production.variance",
+      "kpi.production.plan-attainment",
       "kpi.warehouse.capacity-utilization",
       "kpi.shipping.on-time-rate",
       "kpi.customer.satisfaction-index",
+      "kpi.cost.monthly-operating-cost",
+      "kpi.finance.on-time-invoice-payment-rate",
+      "kpi.finance.outstanding-payables",
+      "kpi.finance.overdue-payables",
     ],
   );
   assert.equal(
-    definitions.some((d) => d.objectKey === "cost"),
-    false,
+    definitions.filter((definition) => definition.objectKey === "cost").map((definition) => definition.id).join(","),
+    "kpi.cost.monthly-operating-cost",
   );
 });
 

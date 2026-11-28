@@ -18,7 +18,6 @@ import {
 import { listDeckCanonicalObjects, subscribeCanonicalObjects, canonicalObjectRevision } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { assessScenarioEvidenceCurrency } from "@/app/lib/scene-org/causalScenarioHandoff";
 import { subscribeCausalInvestigations, causalInvestigationRevision } from "@/app/lib/scene-org/canonicalCausalInvestigationDomain";
-import { subscribeCsvRealDataImports, getCsvRealDataImportVersion } from "@/app/lib/data-reality/csvRealDataImportStore";
 import { subscribeDeckDatasetReferences, getDeckDatasetReferenceSnapshot } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { coordinateWorkspaceMutation, WORKSPACE_UNAVAILABLE_MESSAGE } from "@/app/lib/workspace/workspaceAuthorityFence";
 
@@ -28,6 +27,8 @@ type Props = Readonly<{
   onInspect: (id: string) => void;
   /** Navigation focus. Display only; approval stays on the explicit submit buttons. */
   focusRecordId?: string | null;
+  /** Shell CSV revision. Evidence currency refreshes with the parent that already reads the import store. */
+  csvImportVersion?: number;
 }>;
 
 export type DecisionSelectionDraft = {
@@ -51,12 +52,12 @@ export function decisionSelectionForBoundary(selection: DecisionSelectionDraft, 
 }
 
 /** Manager authoring for the decision domain. Selection does not write records. */
-export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, focusRecordId = null }: Props) {
+export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, focusRecordId = null, csvImportVersion = 0 }: Props) {
   useSyncExternalStore(subscribeDecisionDomain, decisionDomainRevision, () => 0);
   useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
   useSyncExternalStore(subscribeCausalInvestigations, causalInvestigationRevision, () => 0);
-  useSyncExternalStore(subscribeCsvRealDataImports, getCsvRealDataImportVersion, () => 0);
   useSyncExternalStore(subscribeDeckDatasetReferences, () => getDeckDatasetReferenceSnapshot().references.length, () => 0);
+  void csvImportVersion;
   const boundary = decisionSelectionBoundary(workspaceId, deckId);
   const [selection, setSelection] = useState(() => emptyDecisionSelection(boundary));
   const activeSelection = decisionSelectionForBoundary(selection, boundary);
@@ -137,13 +138,16 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
       <form onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        const result = createManagerDecision({
-          workspaceId,
-          deckId,
-          name: String(data.get("decision") ?? ""),
-          scenarioId: String(data.get("scenarioId") ?? ""),
+        write(() => {
+          const result = createManagerDecision({
+            workspaceId,
+            deckId,
+            name: String(data.get("decision") ?? ""),
+            scenarioId: String(data.get("scenarioId") ?? ""),
+          });
+          report(result, "Decision proposed");
+          if (result.ok) onInspect(result.value.decisionId);
         });
-        report(result, "Decision proposed");
       }}>
         <input name="decision" data-testid="nexora-decision-name" placeholder="Decision name" />
         <select name="scenarioId" data-testid="nexora-decision-scenario" defaultValue="">

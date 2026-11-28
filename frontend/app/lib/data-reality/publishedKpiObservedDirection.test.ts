@@ -1,8 +1,9 @@
 /** NPA-T RDI-DIR:1 — canonical published KPI observed direction. */
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, test } from "node:test";
+import { join, sep } from "node:path";
 
 import {
   CORE_OUT_OBSERVED_DIRECTION_VOCABULARY,
@@ -15,6 +16,7 @@ import {
   type PublishedKpiObservation,
 } from "../data-reality/publishedKpiObservedDirection.ts";
 import { NEXORA_PUBLISHED_KPI_OBSERVED_DIRECTIONS } from "../data-reality/dataRealityContracts.ts";
+import { createIsolatedTestArtifactDirectory } from "../sim-test/nexoraTestArtifactIsolation.ts";
 import {
   commitPreparedCsvRealDataImport,
   listCsvPublishedKpiObservations,
@@ -25,9 +27,12 @@ import { EXECUTIVE_SOURCE_INTELLIGENCE_BOUNDARY } from "../data-reality/executiv
 import { resetLiveDataConnectionStoreForTests } from "../data-reality/liveDataConnectionStore.ts";
 import {
   listCapturedObservations,
+  projectOutcomeObservationCapture,
   toEvaluatorObservation,
   resetOutcomeObservationCaptureForTests,
 } from "../executive-intelligence/nexoraLiveOutcomeObservationCapture.ts";
+import { projectLiveOutcomeIntelligence } from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
+import { listLiveExecutionCaptureContextsForTests } from "../nex-mvp/nexoraPostDecisionObservationCapture.ts";
 import { resetGroundedLearningForTests } from "../executive-intelligence/nexoraGroundedLearningIntelligence.ts";
 import { resetDecisionOutcomeCommitmentForTests } from "../nex-mvp/nexoraDecisionOutcomeCommitment.ts";
 import { resetPostDecisionCaptureForTests } from "../nex-mvp/nexoraPostDecisionObservationCapture.ts";
@@ -47,7 +52,6 @@ import {
 } from "../rms/rmsSession.ts";
 import { ingestSimulationCsvFile, projectRmsOperatorRecordsToCsv } from "../sim-test/nexoraSimulationCsvIngestion.ts";
 
-const ARTIFACT_DIRECTORY = new URL("../../../artifacts/sim-test/RDI-DIR-1/", import.meta.url);
 const CAPACITY_KPI = "kpi.production.capacity-utilization";
 const CAPACITY_SUBJECT = "obj-capacity";
 const T1 = "2026-09-16T00:00:00.000Z";
@@ -429,9 +433,10 @@ describe("NPA-T RDI-DIR:1 live RMS publication funnel", { concurrency: false }, 
     speak(turn, "Delivery. Details.", "switch");
     const projected = projectPublishedKpiObservedDirection({ kpiId: CAPACITY_KPI, subjectId: CAPACITY_SUBJECT });
     assert.equal(projected.observedDirection, "increase");
-    mkdirSync(ARTIFACT_DIRECTORY, { recursive: true });
+    const funnelFile = join(createIsolatedTestArtifactDirectory("rdi-dir-1"), "capacity-live-funnel.json");
+    assert.equal(funnelFile.includes(`${sep}artifacts${sep}sim-test${sep}`), false);
     writeFileSync(
-      new URL("capacity-live-funnel.json", ARTIFACT_DIRECTORY),
+      funnelFile,
       JSON.stringify({
         subject: CAPACITY_SUBJECT,
         metric: CAPACITY_KPI,
@@ -445,6 +450,14 @@ describe("NPA-T RDI-DIR:1 live RMS publication funnel", { concurrency: false }, 
         expectedDirectionNotUsed: true,
       }, null, 2),
     );
+    const stored = JSON.parse(readFileSync(funnelFile, "utf8")) as {
+      subject: string;
+      observedDirection: string;
+      expectedDirectionNotUsed: boolean;
+    };
+    assert.equal(stored.subject, CAPACITY_SUBJECT);
+    assert.equal(stored.observedDirection, "increase");
+    assert.equal(stored.expectedDirectionNotUsed, true);
   });
 
   test("T26 CORE-OUT:1A forwards RDI increase without mapping it to improved", () => {
@@ -463,6 +476,35 @@ describe("NPA-T RDI-DIR:1 live RMS publication funnel", { concurrency: false }, 
     assert.equal(evaluator?.observedDirection, "increase");
     assert.equal(PUBLISHED_KPI_TO_CORE_OUT_DIRECTION_COMPATIBILITY.automaticProjection, false);
     assert.equal(PUBLISHED_KPI_TO_CORE_OUT_DIRECTION_COMPATIBILITY.representationalNotes.increase, "not equivalent to improved");
+    const context = listLiveExecutionCaptureContextsForTests().find((item) =>
+      (item.expectations ?? (item.expected ? [item.expected] : [])).some((entry) =>
+        entry.provenanceRefs.includes(`data-reality-kpi:${CAPACITY_KPI}`),
+      ),
+    );
+    const expectation =
+      context?.expectations?.find((entry) => entry.provenanceRefs.includes(`data-reality-kpi:${CAPACITY_KPI}`)) ??
+      context?.expected ??
+      null;
+    assert.equal(expectation?.provenanceRefs.includes(`data-reality-kpi:${CAPACITY_KPI}`), true);
+    assert.equal(expectation?.expectedDirection, null);
+    assert.equal(eligible[0]?.outcomeLink?.expectedOutcomeId, expectation?.expectationId);
+    const assessment = projectLiveOutcomeIntelligence({
+      subjectId: CAPACITY_SUBJECT,
+      decisionId: context?.decisionId ?? null,
+      executionId: context?.executionId ?? null,
+      expected: expectation,
+      capture: projectOutcomeObservationCapture({
+        subjectId: CAPACITY_SUBJECT,
+        expected: expectation,
+        window: context?.window ?? null,
+      }),
+    });
+    assert.equal(assessment.expectedOutcome?.expectedDirection, null);
+    assert.equal(assessment.actualOutcome?.observedDirection, "increase");
+    assert.equal(assessment.actualOutcome?.numericValue, rdi.currentValue);
+    assert.equal(assessment.comparison.comparable, false);
+    assert.equal(assessment.comparison.result, "insufficient-comparable-evidence");
+    assert.equal(assessment.comparison.incompatibilityReason, "incompatible-evidence-shape");
   });
 
   test("T26 determinism: same publications replay to increase", () => {

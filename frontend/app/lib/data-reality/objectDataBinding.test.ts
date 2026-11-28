@@ -70,7 +70,7 @@ test("Test 2 — Every demo metric has one owner", () => {
 
   assert.equal(result.status, "bound", JSON.stringify(result.issues));
   assert.equal(result.boundFacts.length, dataset.records.length);
-  assert.equal(countExecutiveOperationsOwnedMetrics(), 11);
+  assert.equal(countExecutiveOperationsOwnedMetrics(), 14);
 
   const owned = new Set<string>();
   for (const binding of bindings) {

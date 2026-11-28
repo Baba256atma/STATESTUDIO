@@ -5,6 +5,7 @@
  * for unmodeled variables. Preserves baseline (side-effect free).
  */
 
+import { carriesCapacityUtilizationEvidence } from "../managed-subject-identity/workspaceManagementSubject.ts";
 import type { NexoraExecutiveEvidenceReference } from "./executiveRecommendation.ts";
 import type { NexoraExecutiveTradeoff } from "./executiveRecommendation.ts";
 import type { NexoraExecutiveUncertainty } from "./executiveRecommendation.ts";
@@ -22,6 +23,7 @@ import {
 } from "./executiveScenarioPolicy.ts";
 import { assessGroundedScenarioImpact } from "./groundedScenarioImpactAssessment.ts";
 import type { GroundedScenarioImpactAssessment } from "./groundedScenarioImpactAssessment.ts";
+import { EXECUTIVE_OPERATIONS_KPI_DEFINITIONS } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
 
 export const NEXORA_SCENARIO_EVALUATION_STATUSES = Object.freeze([
   "evaluated",
@@ -48,7 +50,13 @@ export type NexoraScenarioImpactDirection =
 
 export type NexoraScenarioImpact = {
   readonly subjectId: string;
+  /** Modeled effect label. Not a KPI id. Comparison still matches `capacity-pressure`. */
   readonly metricKey?: string;
+  /**
+   * Canonical id from EXECUTIVE_OPERATIONS_KPI_DEFINITIONS.
+   * Absent on legacy impacts, including `metricKey: "capacity-pressure"`.
+   */
+  readonly kpiId?: string;
   readonly direction: NexoraScenarioImpactDirection;
   readonly magnitude?: number;
   readonly unit?: string;
@@ -113,6 +121,21 @@ export type NexoraEvaluateExecutiveScenarioInput = {
   readonly relatedSubjectIds?: readonly string[];
   readonly requireHorizonForDoNothing?: boolean;
 };
+
+const CAPACITY_UTILIZATION_KPI_ID = "kpi.production.capacity-utilization";
+
+/**
+ * The modeled capacity intervention changes capacity pressure.
+ * That pressure is the capacity-utilization KPI, not variance or plan attainment.
+ * The reference is attached only when the registry contains that one definition
+ * on the production object. The pressure label stays in metricKey.
+ */
+function capacityUtilizationKpiId(): string | undefined {
+  const matches = EXECUTIVE_OPERATIONS_KPI_DEFINITIONS.filter(
+    (item) => item.id === CAPACITY_UTILIZATION_KPI_ID && item.objectKey === "production",
+  );
+  return matches.length === 1 ? matches[0]!.id : undefined;
+}
 
 function ref(subjectId: string, factKey: string): NexoraExecutiveEvidenceReference {
   return Object.freeze({
@@ -189,10 +212,12 @@ export function evaluateNexoraExecutiveScenario(
         attention === "elevated";
       const e = ref(subjectId, "baseline-continuation");
       evidenceRefs.push(e);
+      const capacityKpiId = carriesCapacityUtilizationEvidence(subjectId) ? capacityUtilizationKpiId() : undefined;
       impacts.push(
         Object.freeze({
           subjectId,
           metricKey: "executive-pressure",
+          ...(capacityKpiId ? { kpiId: capacityKpiId } : {}),
           direction: pressureContinues ? ("stable" as const) : ("stable" as const),
           confidence: clampConfidence(0.7),
           evidenceRefs: Object.freeze([e]),
@@ -282,7 +307,7 @@ export function evaluateNexoraExecutiveScenario(
     evidenceRefs.push(e);
 
     if (
-      intervention.subjectId === "obj-capacity" &&
+      carriesCapacityUtilizationEvidence(intervention.subjectId) &&
       (intervention.actionKind === "increase-by" ||
         intervention.actionKind === "decrease-by")
     ) {
@@ -290,10 +315,12 @@ export function evaluateNexoraExecutiveScenario(
         intervention.actionKind === "increase-by"
           ? ("decrease" as const)
           : ("increase" as const);
+      const capacityKpiId = capacityUtilizationKpiId();
       impacts.push(
         Object.freeze({
-          subjectId: "obj-capacity",
+          subjectId: intervention.subjectId,
           metricKey: "capacity-pressure",
+          ...(capacityKpiId ? { kpiId: capacityKpiId } : {}),
           direction,
           // Magnitude of pressure change is not a certified numeric model — omit.
           confidence: clampConfidence(0.72),
@@ -324,7 +351,7 @@ export function evaluateNexoraExecutiveScenario(
 
       // Related subjects: relevance only — no invented numeric outcomes.
       for (const relatedId of input.relatedSubjectIds ?? []) {
-        if (relatedId === "obj-capacity") continue;
+        if (carriesCapacityUtilizationEvidence(relatedId)) continue;
         const er = ref(relatedId, "relationship-relevance");
         evidenceRefs.push(er);
         impacts.push(

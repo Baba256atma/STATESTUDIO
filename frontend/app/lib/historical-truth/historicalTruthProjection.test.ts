@@ -649,7 +649,7 @@ test("CMSI Proof F/G/I — throughput, missing scope, and unknown evidence stay 
 test("CMSI Proof H/J — ambiguous CMSI fails closed and the source observation is unchanged", () => {
   const before = JSON.stringify(LIVE_CAPACITY);
   const catalog = createManagedSubjectCatalogForTests({
-    subjects: ["obj-capacity", "obj-test-a"],
+    subjects: ["obj-capacity", "obj-operating-cost", "obj-test-a"],
     bindings: [
       ...CANONICAL_MANAGED_SUBJECT_BINDINGS,
       Object.freeze({

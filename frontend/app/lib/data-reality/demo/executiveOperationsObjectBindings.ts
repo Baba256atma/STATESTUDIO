@@ -118,7 +118,13 @@ export const EXECUTIVE_OPERATIONS_RESOLVED_OBJECT_BINDINGS: readonly NexoraResol
     Object.freeze({
       objectKey: "production",
       nexoraObjectId: "nexora.executive-operations.object.production",
-      metricKeys: Object.freeze(["usedCapacity", "totalCapacity"]),
+      metricKeys: Object.freeze([
+        "usedCapacity",
+        "totalCapacity",
+        "plannedProduction",
+        "actualProduction",
+        "defectiveUnits",
+      ]),
     }),
     Object.freeze({
       objectKey: "warehouse",

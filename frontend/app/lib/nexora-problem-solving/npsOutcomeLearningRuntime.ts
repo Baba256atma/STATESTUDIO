@@ -66,7 +66,11 @@ export function applyNpsOutcomeLearningToPresentedResponse(input: {
         : facing;
     if (
       input.source.toLowerCase().includes("not enough outcome evidence") ||
-      input.source.toLowerCase().includes("execution is complete, but")
+      input.source.toLowerCase().includes("no validated actual outcome is available yet") ||
+      input.source.toLowerCase().includes("execution is complete, but") ||
+      /expected outcome was (?:not )?met|expected outcome was exceeded|expected outcome was partially met/i.test(
+        input.source,
+      )
     ) {
       return input.source;
     }

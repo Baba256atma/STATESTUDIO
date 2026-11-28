@@ -16,7 +16,15 @@ import {
 import { archiveDecisionNode } from "@/app/lib/scene-org/canonicalDecisionDomain";
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
 import type { DecisionImpactAnalysis } from "@/app/lib/scene-org/decisionImpactPreview";
+import { stageAskNexoraRequest } from "@/app/lib/manager-object/nexoraSubjectReference";
+import type { NexoraRuntimeSubjectReference } from "@/app/lib/manager-object/nexoraSubjectReference";
+import { getExecutiveOperationsKpiDefinitions } from "@/app/lib/data-reality/demo/executiveOperationsKPIDefinitions";
+import { getCanonicalObject, subscribeCanonicalObjects } from "@/app/lib/scene-org/canonicalObjectRegistry";
+import { getCanonicalObjectKpiSelection, subscribeCanonicalObjectKpiSelections } from "@/app/lib/scene-org/canonicalObjectKpiSelection";
+import { useEffect, useState, type ReactNode } from "react";
 import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
+import { NexoraTopologyInspection } from "./NexoraTopologyInspection";
+import type { CanonicalTopologyAnalysis, CanonicalTopologyType } from "@/app/lib/scene-org/canonicalTopologyEngine";
 
 export type CanonicalRelationshipInspection = Readonly<{
   authorityStatus: "ready" | "empty" | "corrupt" | "unsupported-version";
@@ -38,13 +46,24 @@ export type CanonicalRelationshipInspection = Readonly<{
 type Props = Readonly<{
   dataObject: NexoraDecisionTheatreDataObject;
   onRemoveFromStage: (dataObjectId: string) => void;
-  onOpenDataRail: () => void;
-  onAskNexora: (question: string) => void;
+  onOpenDataRail: (sourceId?: string) => void;
+  onViewObjectKpis?: (canonicalObjectId: string) => void;
+  onAskNexora: (question: string, reference?: NexoraRuntimeSubjectReference) => void;
   relationshipInspection?: CanonicalRelationshipInspection | null;
   impactAnalysis?: DecisionImpactAnalysis | null;
   onAnalyzeImpact?: (decisionId: string) => void;
   onIncreaseImpactDepth?: () => void;
   onInspectImpactObject?: (objectId: string) => void;
+  topologyInspection?: NexoraStageTopologyInspection | null;
+}>;
+
+export type NexoraStageTopologyInspection = Readonly<{
+  analysis: CanonicalTopologyAnalysis | null;
+  selectedType: CanonicalTopologyType | null;
+  selectedHierarchy: boolean;
+  revalidation: "match" | "fallback" | "none";
+  onSelect: (topologyType: CanonicalTopologyType, hierarchy: boolean) => void;
+  onClear: () => void;
 }>;
 
 function relationshipPhrase(relationship: CanonicalRelationship, selectedId: string): string {
@@ -62,13 +81,30 @@ export function NexoraStageDataObjectInspection({
   dataObject,
   onRemoveFromStage,
   onOpenDataRail,
+  onViewObjectKpis,
   onAskNexora,
   relationshipInspection = null,
   impactAnalysis = null,
   onAnalyzeImpact,
   onIncreaseImpactDepth,
   onInspectImpactObject,
+  topologyInspection = null,
 }: Props) {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const stopObject = subscribeCanonicalObjects(() => refresh((value) => value + 1));
+    const stopKpi = subscribeCanonicalObjectKpiSelections(() => refresh((value) => value + 1));
+    return () => {
+      stopObject();
+      stopKpi();
+    };
+  }, []);
+  const canonical = dataObject.sourceType === "organizational-object"
+    ? getCanonicalObject(dataObject.workspaceId, dataObject.id)
+    : null;
+  const approvedKpis = canonical
+    ? getCanonicalObjectKpiSelection(canonical.workspaceId, canonical.canonicalObjectId)
+    : null;
   const unresolved = dataObject.unresolvedFieldCount > 0;
   const actionStyle = {
     border: `1px solid ${cockpit.border}`,
@@ -80,31 +116,40 @@ export function NexoraStageDataObjectInspection({
     fontSize: "0.56rem",
     fontWeight: 650,
     padding: "0.34rem 0.44rem",
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
+    flex: "1 1 7.5rem",
+    minWidth: 0,
+    textAlign: "left",
+    lineHeight: 1.3,
   } as const;
+  const kpiNames = approvedKpis == null
+    ? null
+    : approvedKpis.kpiIds.map((kpiId) => getExecutiveOperationsKpiDefinitions().find((definition) => definition.id === kpiId)?.name ?? kpiId);
+  const summary = organizationalCardSummary(dataObject, canonical, kpiNames);
   return (
     <aside
       data-testid="nexora-stage-data-object-inspection"
       data-data-object-id={dataObject.id}
       data-source-id={dataObject.sourceId}
+      data-source-type={dataObject.sourceType}
       data-remove-from-stage-deletes-source="false"
       aria-label={`Data source ${dataObject.label}`}
       style={{
-        position: "absolute",
-        left: "0.85rem",
-        bottom: "3.45rem",
-        zIndex: 12,
-        width: "min(18rem, calc(100% - 1.7rem))",
+        position: "relative",
+        width: "100%",
         display: "grid",
         gap: "0.48rem",
-        padding: "0.7rem 0.78rem",
-        border: `1px solid ${cockpit.borderStrong}`,
-        borderRadius: cockpit.radius.md,
-        background: "rgba(9, 15, 23, 0.94)",
-        boxShadow: "0 16px 44px rgba(0,0,0,0.34)",
-        backdropFilter: "blur(10px)",
+        padding: "0.35rem 0.55rem 0.55rem",
         color: cockpit.text,
+        minWidth: 0,
+        overflowWrap: "anywhere",
       }}
     >
+      {summary}
+      <details data-testid="nexora-stage-card-details" style={{ minWidth: 0 }}>
+        <summary style={{ cursor: "pointer", color: cockpit.muted, fontSize: "0.62rem" }}>Details</summary>
+        <div style={{ display: "grid", gap: "0.48rem", minWidth: 0, overflowWrap: "anywhere", paddingTop: "0.4rem" }}>
       {dataObject.decisionDomain ? (
         <section
           data-testid="nexora-decision-inspection"
@@ -195,23 +240,16 @@ export function NexoraStageDataObjectInspection({
           <button type="button" data-testid="nexora-org-delete" onClick={() => { void coordinateWorkspaceMutation({ workspaceId: dataObject.workspaceId }, () => { deleteCanonicalObject({ workspaceId: dataObject.workspaceId, canonicalObjectId: dataObject.id }); }); }}>Delete</button>
         </section>
       ) : null}
-      <header style={{ display: "flex", justifyContent: "space-between", gap: "0.7rem", alignItems: "start" }}>
-        <span style={{ display: "grid", gap: "0.16rem", minWidth: 0 }}>
-          <span style={{ color: cockpit.lowMuted, fontSize: "0.52rem", letterSpacing: "0.13em", textTransform: "uppercase" }}>{dataObject.organizational ? dataObject.organizational.objectType : "Data source · CSV"}</span>
-          <strong style={{ fontSize: "0.76rem", overflowWrap: "anywhere" }}>{dataObject.label}</strong>
-        </span>
-        <span style={{ color: unresolved ? cockpit.warning : cockpit.success, fontSize: "0.56rem", textTransform: "uppercase" }}>
-          {unresolved ? "Needs clarification" : "Ready"}
-        </span>
-      </header>
-      <span style={{ color: cockpit.muted, fontSize: "0.6rem" }}>
-        {dataObject.recordCount} rows · {dataObject.columnCount} fields · {dataObject.confirmedFieldCount} understood
-      </span>
-      <span style={{ color: cockpit.textSoft, fontSize: "0.61rem", lineHeight: 1.42 }}>
-        {dataObject.relationships.length > 0
-          ? `Supplies mapped data to ${dataObject.relationships.length} visible executive ${dataObject.relationships.length === 1 ? "object" : "objects"}. These links are provenance, not causality.`
-          : "No supported executive relationship is claimed for this source."}
-      </span>
+      {topologyInspection ? (
+        <NexoraTopologyInspection
+          analysis={topologyInspection.analysis}
+          selectedType={topologyInspection.selectedType}
+          selectedHierarchy={topologyInspection.selectedHierarchy}
+          revalidation={topologyInspection.revalidation}
+          onSelect={topologyInspection.onSelect}
+          onClear={topologyInspection.onClear}
+        />
+      ) : null}
       {relationshipInspection ? (
         <section data-testid="nexora-relationship-panel" style={{ display: "grid", gap: "0.35rem" }}>
           <strong style={{ fontSize: "0.62rem" }}>Relationships</strong>
@@ -231,7 +269,7 @@ export function NexoraStageDataObjectInspection({
                   data-topology-role={relationshipInspection.topologyMembership.role}
                   data-topology-hierarchy-claim={relationshipInspection.topologyMembership.hierarchyClaim ? "true" : "false"}
                 >
-                  Topology: {relationshipInspection.topologyMembership.presentation ?? "none"}. Role: {relationshipInspection.topologyMembership.role}. {relationshipInspection.topologyMembership.explanation}
+                  Configured layout: {relationshipInspection.topologyMembership.presentation ?? "none"}. Role: {relationshipInspection.topologyMembership.role}. {relationshipInspection.topologyMembership.explanation}
                   {relationshipInspection.topologyMembership.hierarchyClaim ? "" : " Organizational hierarchy is not claimed from this presentation."}
                 </span>
               ) : null}
@@ -294,9 +332,40 @@ export function NexoraStageDataObjectInspection({
           )}
         </section>
       ) : null}
+      {dataObject.sourceType === "csv" ? (
+        <span data-testid="nexora-stage-card-csv-provenance" style={{ color: cockpit.textSoft, fontSize: "0.61rem", lineHeight: 1.42, overflowWrap: "anywhere" }}>
+          {unresolved ? "Needs clarification. " : "Ready. "}
+          {dataObject.relationships.length > 0
+            ? `Supplies mapped data to ${dataObject.relationships.length} visible executive ${dataObject.relationships.length === 1 ? "object" : "objects"}. These links are provenance, not causality.`
+            : "No supported executive relationship is claimed for this source."}
+          {` ${dataObject.confirmedFieldCount} understood.`}
+        </span>
+      ) : null}
+        </div>
+      </details>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
-        <button type="button" style={actionStyle} onClick={onOpenDataRail}>Open Data</button>
-        <button type="button" style={actionStyle} onClick={() => onAskNexora("Explain this data source.")}>Ask Nexora</button>
+        {dataObject.sourceType === "organizational-object" ? (
+          <button
+            type="button"
+            data-testid="nexora-stage-object-view-kpis"
+            data-canonical-object-id={dataObject.id}
+            style={actionStyle}
+            onClick={() => onViewObjectKpis?.(dataObject.id)}
+          >
+            View KPIs
+          </button>
+        ) : (
+          <button type="button" data-testid="nexora-stage-data-object-open-data" style={actionStyle} onClick={() => onOpenDataRail(dataObject.sourceId)}>Open Data</button>
+        )}
+        <button
+          type="button"
+          data-testid="nexora-stage-data-object-ask"
+          style={actionStyle}
+          onClick={() => {
+            const request = stageAskNexoraRequest(dataObject);
+            onAskNexora(request.utterance, request.reference);
+          }}
+        >Ask Nexora</button>
         <button
           type="button"
           data-testid="nexora-stage-data-object-remove-from-stage"
@@ -308,5 +377,55 @@ export function NexoraStageDataObjectInspection({
         </button>
       </div>
     </aside>
+  );
+}
+
+function organizationalCardSummary(
+  dataObject: NexoraDecisionTheatreDataObject,
+  canonical: ReturnType<typeof getCanonicalObject>,
+  kpiNames: readonly string[] | null,
+): ReactNode {
+  const line = {
+    margin: 0,
+    display: "grid",
+    gap: "0.18rem",
+    minWidth: 0,
+  } as const;
+  if (dataObject.sourceType === "csv") {
+    return (
+      <p data-testid="nexora-stage-card-summary" style={line}>
+        <span style={{ color: cockpit.lowMuted, fontSize: "0.52rem", letterSpacing: "0.13em", textTransform: "uppercase" }}>CSV</span>
+        <span data-testid="nexora-stage-card-csv-counts" style={{ color: cockpit.text, fontSize: "0.72rem", overflowWrap: "anywhere" }}>
+          {dataObject.recordCount} rows · {dataObject.columnCount} fields
+        </span>
+      </p>
+    );
+  }
+  if (dataObject.sourceType === "organizational-object") {
+    const responsibility = canonical?.responsibility?.trim();
+    const links = canonical?.sourceLinks ?? [];
+    const linkStatus = links.length === 0
+      ? "No confirmed data link"
+      : `Confirmed data link · ${links.map((link) => link.sourceKey).join(", ")}`;
+    const kpiStatus = kpiNames == null
+      ? "KPI selection not reviewed"
+      : kpiNames.length === 0
+        ? "No approved KPIs"
+        : `Approved KPIs · ${kpiNames.join(", ")}`;
+    return (
+      <p data-testid="nexora-stage-card-summary" style={line}>
+        <span style={{ color: cockpit.lowMuted, fontSize: "0.52rem", letterSpacing: "0.13em", textTransform: "uppercase" }}>{dataObject.organizational?.objectType ?? "Object"}</span>
+        <span data-testid="nexora-stage-card-responsibility" style={{ color: cockpit.text, fontSize: "0.72rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>
+          {responsibility ? `Responsibility · ${responsibility}` : "Responsibility · Not recorded"}
+        </span>
+        <span data-testid="nexora-stage-card-kpis" style={{ color: cockpit.textSoft, fontSize: "0.66rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{kpiStatus}</span>
+        <span data-testid="nexora-stage-card-data-link" style={{ color: cockpit.textSoft, fontSize: "0.66rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{linkStatus}</span>
+      </p>
+    );
+  }
+  return (
+    <p data-testid="nexora-stage-card-summary" style={line}>
+      <span style={{ color: cockpit.lowMuted, fontSize: "0.52rem", letterSpacing: "0.13em", textTransform: "uppercase" }}>{dataObject.decisionDomain?.kind ?? dataObject.sourceType}</span>
+    </p>
   );
 }

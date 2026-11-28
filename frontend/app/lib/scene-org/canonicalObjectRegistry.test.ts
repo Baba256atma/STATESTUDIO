@@ -20,9 +20,11 @@ import {
   canonicalObjectAuthorityStatus,
   createCanonicalObject,
   deleteCanonicalObject,
+  getCanonicalObject,
   forgetWorkspaceCanonicalObjects,
   listCanonicalObjects,
   listDeckCanonicalObjects,
+  presentCanonicalObjectForStage,
   previewDatasetEntities,
   proposeCanonicalObject,
   rejectCanonicalObjectProposal,
@@ -32,6 +34,7 @@ import {
   restoreCanonicalObject,
   recoverCanonicalMutations,
   updateCanonicalObjectAttributes,
+  updateCanonicalObjectResponsibility,
 } from "./canonicalObjectRegistry.ts";
 import { resetWorkspaceRegistryForTests, upsertWorkspace } from "../workspace/workspaceRegistryStore.ts";
 
@@ -248,6 +251,47 @@ test("corrupt registry storage is not treated as empty and a failed write leaves
   assert.equal(canonicalObjectAuthorityStatus(), "empty");
 });
 
+test("repeated membership and rename keep one object and one Deck reference", () => {
+  resetCanonicalObjectsForTests(memory());
+  const created = createCanonicalObject({ workspaceId, objectType: "PRODUCT", displayName: "Draft Product" });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const canonicalObjectId = created.value.canonicalObjectId;
+  assert.equal(assignCanonicalObjectToDeck({ workspaceId, canonicalObjectId, deckId: "executive" }).ok, true);
+  assert.equal(assignCanonicalObjectToDeck({ workspaceId, canonicalObjectId, deckId: "executive" }).ok, true);
+  assert.deepEqual(listCanonicalObjects(workspaceId).map((object) => object.canonicalObjectId), [canonicalObjectId]);
+  assert.deepEqual(listDeckCanonicalObjects(workspaceId, "executive").map((object) => object.canonicalObjectId), [canonicalObjectId]);
+  assert.deepEqual(listCanonicalObjects(workspaceId)[0]?.deckIds, ["executive"]);
+  const renamed = renameCanonicalObject({ workspaceId, canonicalObjectId, displayName: "Finished Product" });
+  assert.equal(renamed.ok, true);
+  if (!renamed.ok) return;
+  assert.equal(renamed.value.canonicalObjectId, canonicalObjectId);
+  assert.equal(renamed.value.displayName, "Finished Product");
+  assert.equal(listCanonicalObjects(workspaceId).length, 1);
+  assert.equal(removeCanonicalObjectFromDeck({ workspaceId, canonicalObjectId, deckId: "executive" }).ok, true);
+  assert.equal(removeCanonicalObjectFromDeck({ workspaceId, canonicalObjectId, deckId: "executive" }).ok, true);
+  assert.equal(listCanonicalObjects(workspaceId).length, 1);
+  assert.deepEqual(listCanonicalObjects(workspaceId)[0]?.deckIds, []);
+  assert.equal(listCanonicalObjects(workspaceId)[0]?.displayName, "Finished Product");
+  assert.equal(listDeckCanonicalObjects(workspaceId, "executive").length, 0);
+});
+
+test("hand creation without a Deck leaves the object in the workspace and off the Deck", () => {
+  resetCanonicalObjectsForTests(memory());
+  const held = createCanonicalObject({ workspaceId, objectType: "MACHINE", displayName: "Packaging Machine 1" });
+  assert.equal(held.ok, true);
+  if (!held.ok) return;
+  assert.equal(held.value.deckIds.length, 0);
+  assert.equal(listCanonicalObjects(workspaceId).some((object) => object.canonicalObjectId === held.value.canonicalObjectId), true);
+  assert.equal(listDeckCanonicalObjects(workspaceId, "executive").length, 0);
+  const shown = createCanonicalObject({ workspaceId, objectType: "MACHINE", displayName: "Packaging Machine 1", deckId: "executive" });
+  assert.equal(shown.ok, true);
+  if (!shown.ok) return;
+  assert.notEqual(shown.value.canonicalObjectId, held.value.canonicalObjectId);
+  assert.deepEqual(listDeckCanonicalObjects(workspaceId, "executive").map((object) => object.canonicalObjectId), [shown.value.canonicalObjectId]);
+  assert.equal(presentCanonicalObjectForStage(shown.value).id, shown.value.canonicalObjectId);
+});
+
 test("five hundred registry objects stay addressable without raising the topology render limit", () => {
   resetCanonicalObjectsForTests(memory());
   let lastId = "";
@@ -260,4 +304,56 @@ test("five hundred registry objects stay addressable without raising the topolog
   assert.equal(renameCanonicalObject({ workspaceId, canonicalObjectId: lastId, displayName: "Material last" }).ok, true);
   assert.equal(forgetWorkspaceCanonicalObjects(workspaceId).ok, true);
   assert.equal(listDeckCanonicalObjects(workspaceId, "production").length, 0);
+});
+
+test("a responsibility is saved with the object and an older object can receive one later", () => {
+  const store = memory();
+  resetCanonicalObjectsForTests(store);
+  const rejected = createCanonicalObject({
+    workspaceId,
+    objectType: "MACHINE",
+    displayName: "Packaging Line A",
+    responsibility: "   ",
+    deckId: "executive",
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(listCanonicalObjects(workspaceId).length, 0);
+  const created = createCanonicalObject({
+    workspaceId,
+    objectType: "MACHINE",
+    displayName: "Packaging Line A",
+    responsibility: "Meet the daily packaging plan and reduce material waste",
+    deckId: "executive",
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const reopened = getCanonicalObject(workspaceId, created.value.canonicalObjectId);
+  assert.equal(reopened?.canonicalObjectId, created.value.canonicalObjectId);
+  assert.equal(reopened?.responsibility, "Meet the daily packaging plan and reduce material waste");
+  assert.deepEqual(reopened?.deckIds, ["executive"]);
+
+  const older = createCanonicalObject({ workspaceId, objectType: "PRODUCT", displayName: "Packaged Good", deckId: "executive" });
+  assert.equal(older.ok, true);
+  if (!older.ok) return;
+  const raw = JSON.parse(store.getItem(CANONICAL_OBJECT_STORAGE_KEY) ?? "{}") as {
+    workspaces: Record<string, { objects: Array<Record<string, unknown>> }>;
+  };
+  const stored = raw.workspaces[workspaceId]?.objects.find((entry) => entry.canonicalObjectId === older.value.canonicalObjectId);
+  assert.ok(stored);
+  delete stored.responsibility;
+  store.setItem(CANONICAL_OBJECT_STORAGE_KEY, JSON.stringify(raw));
+  resetCanonicalObjectsForTests(store);
+  const opened = getCanonicalObject(workspaceId, older.value.canonicalObjectId);
+  assert.equal(opened?.responsibility, null);
+  assert.deepEqual(opened?.deckIds, ["executive"]);
+  const updated = updateCanonicalObjectResponsibility({
+    workspaceId,
+    canonicalObjectId: older.value.canonicalObjectId,
+    responsibility: "Reach the scheduled output target",
+  });
+  assert.equal(updated.ok, true);
+  if (!updated.ok) return;
+  assert.equal(updated.value.canonicalObjectId, older.value.canonicalObjectId);
+  assert.equal(updated.value.responsibility, "Reach the scheduled output target");
+  assert.deepEqual(updated.value.deckIds, ["executive"]);
 });

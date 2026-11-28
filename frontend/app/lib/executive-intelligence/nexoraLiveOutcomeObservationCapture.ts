@@ -344,7 +344,17 @@ export function openOutcomeObservationWindow(input: {
   );
   const id = `window:${input.decisionId ?? input.executionId ?? input.subjectId}:${input.openedAt ?? input.expectedStartAt ?? "incomplete"}`;
   const existing = store.windows.get(id);
-  if (existing) return existing;
+  if (existing) {
+    if (!existing.baselineObservationId && input.baselineObservationId) {
+      const filled: OutcomeObservationWindowRecord = Object.freeze({
+        ...existing,
+        baselineObservationId: input.baselineObservationId,
+      });
+      store.windows.set(id, filled);
+      return filled;
+    }
+    return existing;
+  }
   const record: OutcomeObservationWindowRecord = Object.freeze({
     id,
     subjectId: input.subjectId,
@@ -365,17 +375,15 @@ export function openOutcomeObservationWindow(input: {
   return record;
 }
 
-export function captureOutcomeObservation(input: {
-  readonly observation: OutcomeObservationInput;
-  readonly expected?: ExecutiveOutcomeExpectation | null;
-  readonly window?: OutcomeObservationWindowRecord | null;
-  readonly linkBasis?: OutcomeLinkBasis | null;
-}): CapturedOutcomeObservation {
-  const observationId = observationIdentity(input.observation);
-  const existing = store.observations.get(observationId);
-  if (existing) {
-    return Object.freeze({ ...existing, duplicateOf: existing.observationId });
-  }
+function persistCapturedOutcome(
+  input: {
+    readonly observation: OutcomeObservationInput;
+    readonly expected?: ExecutiveOutcomeExpectation | null;
+    readonly window?: OutcomeObservationWindowRecord | null;
+    readonly linkBasis?: OutcomeLinkBasis | null;
+  },
+  observationId: string,
+): CapturedOutcomeObservation {
   const link =
     input.linkBasis && input.expected
       ? evaluateOutcomeLink({
@@ -439,6 +447,28 @@ export function captureOutcomeObservation(input: {
   });
   store.observations.set(observationId, captured);
   return captured;
+}
+
+export function captureOutcomeObservation(input: {
+  readonly observation: OutcomeObservationInput;
+  readonly expected?: ExecutiveOutcomeExpectation | null;
+  readonly window?: OutcomeObservationWindowRecord | null;
+  readonly linkBasis?: OutcomeLinkBasis | null;
+}): CapturedOutcomeObservation {
+  const observationId = observationIdentity(input.observation);
+  const incomingExecution = input.observation.executionId ?? null;
+  const existing = store.observations.get(observationId);
+  if (existing) {
+    const existingExecution = existing.executionId ?? null;
+    if (existingExecution && incomingExecution && existingExecution !== incomingExecution) {
+      const scopedId = `${observationId}:${incomingExecution}`;
+      const scoped = store.observations.get(scopedId);
+      if (scoped) return Object.freeze({ ...scoped, duplicateOf: scoped.observationId });
+      return persistCapturedOutcome(input, scopedId);
+    }
+    return Object.freeze({ ...existing, duplicateOf: existing.observationId });
+  }
+  return persistCapturedOutcome(input, observationId);
 }
 
 export function bindOutcomeObservation(input: {

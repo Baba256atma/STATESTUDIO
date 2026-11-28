@@ -9,7 +9,14 @@
 import type { NexoraExecutiveEvidenceReference } from "../conversational-control/executiveRecommendation.ts";
 import type { SemanticConfidence } from "./problemRiskOpportunityIntelligence.ts";
 import type { SharedEpistemicEvidenceStatus } from "./nexoraSharedEpistemicFoundation.ts";
-import type { NexoraPublishedKpiObservedDirection } from "../data-reality/dataRealityContracts.ts";
+import {
+  NEXORA_PUBLISHED_KPI_OBSERVED_DIRECTIONS,
+  type NexoraPublishedKpiObservedDirection,
+} from "../data-reality/dataRealityContracts.ts";
+import {
+  CORE_OUT_OBSERVED_DIRECTION_VOCABULARY,
+  PUBLISHED_KPI_TO_CORE_OUT_DIRECTION_COMPATIBILITY,
+} from "../data-reality/publishedKpiObservedDirection.ts";
 
 export const nexoraLiveOutcomeIntelligenceIdentity =
   "CORE-OUT:1/LiveOutcomeIntelligence" as const;
@@ -79,6 +86,9 @@ export type OutcomeObservedDirection =
   | NexoraPublishedKpiObservedDirection;
 export type OutcomeNumericComparator = "lt" | "lte" | "gt" | "gte" | "eq";
 
+/** Marks an expectation copied from a manager-confirmed numeric bound. */
+export const MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE = "manager-approved-kpi-target" as const;
+
 export type ExecutiveOutcomeExpectation = Readonly<{
   readonly expectationId: string;
   readonly statement: string;
@@ -88,6 +98,8 @@ export type ExecutiveOutcomeExpectation = Readonly<{
   readonly numericTarget: number | null;
   readonly comparator: OutcomeNumericComparator | null;
   readonly unit: string | null;
+  /** Calendar month YYYY-MM for a reporting-month bound. Absent for a first-reading bound. */
+  readonly reportingMonth?: string;
   readonly expectedDirection: OutcomeDirectionExpected | null;
   readonly capturedAt: string | null;
   readonly evidenceRefs: readonly NexoraExecutiveEvidenceReference[];
@@ -222,9 +234,31 @@ function numericPartial(
   return Math.abs(actual - target) <= Math.abs(target) * 0.05;
 }
 
+function qualitativeObservedDirection(
+  actual: OutcomeObservedDirection,
+): OutcomeDirectionActual | null {
+  return (CORE_OUT_OBSERVED_DIRECTION_VOCABULARY as readonly string[]).includes(actual)
+    ? (actual as OutcomeDirectionActual)
+    : null;
+}
+
+/**
+ * A published numeric direction is comparable to improve/reduce/maintain only
+ * when the existing RDI contract supplies that projection. It does not:
+ * automaticProjection is false, and increase/decrease/stable are not
+ * improved/worsened/unchanged.
+ */
+function directionEvidenceComparable(actual: OutcomeObservedDirection): boolean {
+  if (qualitativeObservedDirection(actual) != null) return true;
+  if ((NEXORA_PUBLISHED_KPI_OBSERVED_DIRECTIONS as readonly string[]).includes(actual)) {
+    return PUBLISHED_KPI_TO_CORE_OUT_DIRECTION_COMPATIBILITY.automaticProjection;
+  }
+  return false;
+}
+
 function qualitativeResult(
   expected: OutcomeDirectionExpected,
-  actual: OutcomeObservedDirection,
+  actual: OutcomeDirectionActual,
 ): OutcomeComparisonResult {
   if (expected === "maintain") {
     return actual === "unchanged" ? "met" : "not-met";
@@ -328,18 +362,25 @@ function compareOutcomes(input: {
       expected.numericTarget!,
       expected.comparator!,
     );
+    const approvedBound = expected.provenanceRefs.includes(
+      MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE,
+    );
     const exceeded =
+      !approvedBound &&
       met &&
       (expected.comparator === "lt" || expected.comparator === "lte"
         ? actual.numericValue! < expected.numericTarget! * 0.9
         : expected.comparator === "gt" || expected.comparator === "gte"
           ? actual.numericValue! > expected.numericTarget! * 1.1
           : false);
-    const partial = !met && numericPartial(
-      actual.numericValue!,
-      expected.numericTarget!,
-      expected.comparator!,
-    );
+    const partial =
+      !approvedBound &&
+      !met &&
+      numericPartial(
+        actual.numericValue!,
+        expected.numericTarget!,
+        expected.comparator!,
+      );
     const result: OutcomeComparisonResult = exceeded
       ? "exceeded"
       : met
@@ -363,22 +404,22 @@ function compareOutcomes(input: {
     });
   }
   if (expected.expectedDirection != null && actual.observedDirection != null) {
-    const result = qualitativeResult(
-      expected.expectedDirection,
-      actual.observedDirection,
-    );
-    return Object.freeze({
-      result,
-      comparable: true,
-      numericDelta: null,
-      incompatibilityReason: null,
-      statement:
-        result === "met"
-          ? "Expected result met."
-          : result === "partially-met"
-            ? "Expected result partially observed."
-            : "Expected result not observed.",
-    });
+    const qualitative = qualitativeObservedDirection(actual.observedDirection);
+    if (qualitative != null && directionEvidenceComparable(actual.observedDirection)) {
+      const result = qualitativeResult(expected.expectedDirection, qualitative);
+      return Object.freeze({
+        result,
+        comparable: true,
+        numericDelta: null,
+        incompatibilityReason: null,
+        statement:
+          result === "met"
+            ? "Expected result met."
+            : result === "partially-met"
+              ? "Expected result partially observed."
+              : "Expected result not observed.",
+      });
+    }
   }
   return Object.freeze({
     result: "insufficient-comparable-evidence",
@@ -513,6 +554,50 @@ export function projectLiveOutcomeIntelligence(
     establishesCausation: false,
     createsLearning: false,
   });
+}
+
+export function describeNumericTargetJudgment(
+  assessment: ExecutiveOutcomeAssessment,
+): string | null {
+  const expected = assessment.expectedOutcome;
+  const actual = assessment.actualOutcome;
+  const delta = assessment.comparison.numericDelta;
+  if (
+    expected?.numericTarget == null ||
+    expected.comparator == null ||
+    actual?.numericValue == null ||
+    delta == null ||
+    !assessment.comparison.comparable
+  ) {
+    return null;
+  }
+  const format = (value: number) =>
+    Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
+  const unit = expected.unit ?? actual.unit ?? "";
+  const deviationMagnitude = Math.abs(delta);
+  const deviationUnit =
+    unit === "%"
+      ? deviationMagnitude === 1
+        ? "percentage point"
+        : "percentage points"
+      : unit || "units";
+  const deviation =
+    delta > 0
+      ? `${format(delta)} ${deviationUnit} above the limit`
+      : delta < 0
+        ? `${format(Math.abs(delta))} ${deviationUnit} below the limit`
+        : `0 ${deviationUnit} from the limit`;
+  const operator =
+    expected.comparator === "lte"
+      ? "at most"
+      : expected.comparator === "gte"
+        ? "at least"
+        : expected.comparator === "lt"
+          ? "less than"
+          : expected.comparator === "gt"
+            ? "greater than"
+            : "exactly";
+  return `Approved target ${operator} ${format(expected.numericTarget)}${unit}. Observed ${format(actual.numericValue)}${unit}, ${deviation}.`;
 }
 
 export function presentOutcomeAssessment(

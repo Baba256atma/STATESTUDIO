@@ -694,6 +694,23 @@ export function composeWorkspaceReply(input: {
       }
       return "They are part of the current Stage presentation. Visibility alone does not establish a causal relationship.";
     }
+    const isDataSource = (item: { kind: string; family?: string }) =>
+      item.family === "data-source" || item.kind === "data-source";
+    const isOrganizational = (item: { family?: string }) => item.family === "organizational-object";
+    const dataSources = visible.filter(isDataSource);
+    const organizational = visible.filter(isOrganizational);
+    const typeName = (item: { kind: string; family?: string }) =>
+      isDataSource(item) ? "data source" : item.kind;
+    if (/\bdata (?:objects?|sources?)\b/.test(text)) {
+      if (dataSources.length === 0) return "There are no data sources currently visible on Stage.";
+      if (dataSources.length === 1) return `${dataSources[0]?.label} is the one visible data source on Stage.`;
+      return `${join(dataSources.map((item) => item.label))} are the visible data sources on Stage.`;
+    }
+    if (dataSources.length > 0 || organizational.length > 0) {
+      const named = visible.map((item) => `${item.label} (${typeName(item)})`);
+      if (named.length === 1) return `${named[0]} is on Stage.`;
+      return `${join(named)} are on Stage.`;
+    }
     if (visibleLabels.length > 0) {
       if (snapshot.focused && visibleLabels.some((label) => label !== snapshot.focused?.label)) {
         const others = visible.filter((item) => item.id !== snapshot.focused?.id).map((item) => item.label);
@@ -721,7 +738,7 @@ export type StageSemanticSnapshot = Readonly<{
   mode: string;
   focused: Readonly<{ id: string; label: string; kind: string }> | null;
   collection: Readonly<{ kind: string; label: string; members: readonly Readonly<{ id: string; label: string; kind: string }>[] }> | null;
-  visibleObjects: readonly Readonly<{ id: string; label: string; kind: string }>[];
+  visibleObjects: readonly Readonly<{ id: string; label: string; kind: string; family?: string }>[];
 }>;
 
 export function composeConditionalEvaluationReply(input: {

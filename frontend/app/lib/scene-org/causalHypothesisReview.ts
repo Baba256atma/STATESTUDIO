@@ -145,8 +145,11 @@ function warningsFor(report: CausalEvidenceReport): string[] {
   const warnings: string[] = [];
   if (report.truncated) warnings.push("Evidence reading is truncated and does not cover every observation.");
   if (report.items.some((item) => item.availability === "STALE_IMPORT")) warnings.push("A stale import is not current supporting evidence.");
-  if (report.items.some((item) => item.availability === "MISSING" || item.availability === "MISSING_SOURCE" || item.availability === "MISSING_FIELD" || item.availability === "DELETED")) {
+  if (report.items.some((item) => item.availability === "MISSING" || item.availability === "MISSING_SOURCE" || item.availability === "MISSING_FIELD" || item.availability === "DELETED" || item.availability === "PERIOD_UNMATCHED")) {
     warnings.push("Required evidence is missing or no longer current.");
+  }
+  if (report.items.some((item) => item.availability === "AMBIGUOUS_ROW")) {
+    warnings.push("More than one row matches the evidence reference, so the value is withheld.");
   }
   if (report.items.some((item) => item.availability === "CONFLICTING")) warnings.push("Conflicting measurements are unresolved.");
   if (report.items.some((item) => item.availability === "MANAGER_REPORTED")) warnings.push("A manager statement is not a verified Dataset measurement.");
@@ -190,7 +193,7 @@ function assessmentFrom(report: CausalEvidenceReport): CausalHypothesisReadiness
     if (item.availability === "CORRUPT" || item.availability === "UNSUPPORTED_VERSION") counts.corrupt += 1;
     if (item.availability === "STALE_IMPORT") counts.stale += 1;
     if (item.availability === "UNAUTHORIZED" || item.availability === "DETACHED") counts.unauthorized += 1;
-    if (item.availability === "MISSING" || item.availability === "MISSING_SOURCE" || item.availability === "MISSING_FIELD" || item.availability === "DELETED") counts.missing += 1;
+    if (item.availability === "MISSING" || item.availability === "MISSING_SOURCE" || item.availability === "MISSING_FIELD" || item.availability === "DELETED" || item.availability === "PERIOD_UNMATCHED" || item.availability === "AMBIGUOUS_ROW") counts.missing += 1;
     if (item.availability === "MANAGER_REPORTED") counts.managerReported += 1;
     if (item.availability === "CURRENT" && item.managerRole === "SUPPORTING") counts.supporting += 1;
     if (item.availability === "CONFLICTING" || (item.managerRole === "CONFLICTING" && item.availability === "CURRENT")) counts.conflicting += 1;

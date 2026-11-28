@@ -9,7 +9,11 @@
 import type { CausalAssessment } from "../executive-intelligence/nexoraGroundedCausalConstraintIntelligence.ts";
 import { presentProvenAnswer } from "../executive-intelligence/nexoraGroundedCausalConstraintIntelligence.ts";
 import type { ExecutiveOutcomeAssessment } from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
-import { presentOutcomeAssessment } from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
+import {
+  describeNumericTargetJudgment,
+  MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE,
+  presentOutcomeAssessment,
+} from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
 import type {
   GroundedLearningCandidate,
   GroundedLearningIntelligence,
@@ -234,6 +238,9 @@ function presentDidItWork(
     return "Execution is recorded as complete. The business outcome is still unknown.";
   }
   if (assessment.actualOutcome == null) {
+    if (assessment.expectedOutcome?.provenanceRefs.includes(MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE)) {
+      return `${assessment.expectedOutcome.statement} No validated actual outcome is available yet.`;
+    }
     return "No validated actual outcome is available yet.";
   }
   const comparison = assessment.comparison.result;
@@ -247,15 +254,19 @@ function presentDidItWork(
         : comparison === "partially-met"
           ? "The expected Outcome was partially met."
           : "The expected Outcome was met.";
+    const numeric = describeNumericTargetJudgment(assessment);
+    const clause = numeric ? ` ${numeric}` : "";
     if (causalStatus === "supported") {
-      return `${met} A recorded causal finding supports an explanation in this context.`;
+      return `${met} A recorded causal finding supports an explanation in this context.${clause}`;
     }
-    return `${met} Causal attribution has not been established.`;
+    return `${met} Causal attribution has not been established.${clause}`;
   }
   if (assessment.comparison.comparable && comparison === "not-met") {
-    return "The expected Outcome was not met. That does not by itself mean the Decision was wrong.";
+    const numeric = describeNumericTargetJudgment(assessment);
+    return `The expected Outcome was not met. That does not by itself mean the Decision was wrong.${numeric ? ` ${numeric}` : ""}`;
   }
-  return `${presentOutcomeAssessment(assessment)} Causal attribution has not been established.`;
+  const numeric = describeNumericTargetJudgment(assessment);
+  return `${presentOutcomeAssessment(assessment)} Causal attribution has not been established.${numeric ? ` ${numeric}` : ""}`;
 }
 
 function presentWhy(

@@ -1,9 +1,9 @@
 /** NPA-T OUT-DIR:1-R2 — project canonical RDI observedDirection into CORE-OUT:1A. */
 
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -49,11 +49,11 @@ import {
   runRmsOperatorObservation,
   stepRmsEventSchedule,
 } from "../rms/rmsSession.ts";
+import { createIsolatedTestArtifactDirectory } from "./nexoraTestArtifactIsolation.ts";
 import { ingestSimulationCsvFile, projectRmsOperatorRecordsToCsv } from "./nexoraSimulationCsvIngestion.ts";
 import { SIM_TEST_10_CORE_JOURNEYS } from "./nexoraSimulationOutcomeLearningJourneys.ts";
 import { runNexoraSimulationTestJourney } from "./nexoraSimulationTestHarness.ts";
 
-const ARTIFACT_DIRECTORY = new URL("../../../artifacts/sim-test/OUT-DIR-1-R2/", import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const CAPACITY_KPI = "kpi.production.capacity-utilization";
 const T1 = "2026-09-16T00:00:00.000Z";
@@ -389,12 +389,20 @@ describe("NPA-T OUT-DIR:1-R2 live RMS / CORE-OUT", { concurrency: false }, () =>
     const started = liveCapacity("pos");
     const baseline = assessSubject("obj-capacity").capture.baseline;
     publishOperatorCsv({ runId: "pos", tick: 15, session, scenario });
-    speak(started, "Did it work?", "pos-ask");
+    const asked = speak(started, "Did it work?", "pos-ask");
+    const decision = asked.decisionRuntime?.listDecisions().find((item) => item.scenarioId?.includes("do-nothing")) ?? null;
+    const impact = asked.nextScenarioSession?.evaluationsById[decision?.scenarioId ?? ""]?.impacts.find(
+      (item) => item.subjectId === "obj-capacity",
+    );
     const rdi = projectPublishedKpiObservedDirection({ kpiId: CAPACITY_KPI, subjectId: "obj-capacity" });
     const after = assessSubject("obj-capacity");
+    assert.equal(impact?.metricKey, "executive-pressure");
+    assert.equal(impact?.direction, "stable");
+    assert.equal(impact?.kpiId, CAPACITY_KPI);
+    assert.equal(Object.hasOwn(impact ?? {}, "expectedDirection"), false);
     assert.equal(rdi.observedDirection, "increase");
     assert.equal(after.assessment.actualOutcome?.observedDirection, "increase");
-    assert.equal(after.assessment.expectedOutcome?.expectedDirection, "maintain");
+    assert.equal(after.assessment.expectedOutcome?.expectedDirection ?? null, null);
     assert.equal(after.assessment.expectedOutcome?.numericTarget ?? null, null);
     assert.equal(after.assessment.expectedOutcome?.comparator ?? null, null);
     assert.equal(after.capture.baseline?.numericValue, baseline?.numericValue);
@@ -441,9 +449,10 @@ describe("NPA-T OUT-DIR:1-R2 live RMS / CORE-OUT", { concurrency: false }, () =>
     });
     const rdi = projectPublishedKpiObservedDirection({ kpiId: CAPACITY_KPI, subjectId: "obj-capacity" });
     const assessed = assessSubject("obj-capacity");
-    mkdirSync(ARTIFACT_DIRECTORY, { recursive: true });
+    const replayFile = join(createIsolatedTestArtifactDirectory("out-dir-1-r2"), "r4-replay.json");
+    assert.equal(replayFile.includes(`${sep}artifacts${sep}sim-test${sep}`), false);
     writeFileSync(
-      new URL("r4-replay.json", ARTIFACT_DIRECTORY),
+      replayFile,
       JSON.stringify({
         journeyId: report.identity.journeyId,
         harnessStatus: report.harnessStatus,
@@ -467,10 +476,26 @@ describe("NPA-T OUT-DIR:1-R2 live RMS / CORE-OUT", { concurrency: false }, () =>
         learningRejectionReasons: assessed.learning.rejectionReasons,
       }, null, 2),
     );
+    const stored = JSON.parse(readFileSync(replayFile, "utf8")) as {
+      rdiObservedDirection: string | null;
+      observedDirection: string | null;
+      expectedDirection: string | null;
+      establishesCausation: boolean;
+      harnessStatus: string;
+    };
+    assert.equal(stored.harnessStatus, "PASS");
+    assert.equal(stored.rdiObservedDirection, "increase");
+    assert.equal(stored.observedDirection, "increase");
+    assert.equal(stored.expectedDirection, null);
+    assert.equal(stored.establishesCausation, false);
+    const commit = SIM_TEST_10_CORE_JOURNEYS[0]!.steps.find(
+      (step) => step.kind === "MANAGER_TURN" && step.utterance === "Go with B.",
+    );
+    assert.ok(commit);
     assert.equal(report.harnessStatus, "PASS");
     assert.equal(rdi.observedDirection, "increase");
     assert.equal(assessed.assessment.actualOutcome?.observedDirection, "increase");
-    assert.equal(assessed.assessment.expectedOutcome?.expectedDirection, "maintain");
+    assert.equal(assessed.assessment.expectedOutcome?.expectedDirection ?? null, null);
     assert.equal(assessed.assessment.establishesCausation, false);
   });
 });

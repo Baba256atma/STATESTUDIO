@@ -1,30 +1,63 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import {
-  getCsvRealDataImportVersion,
-  listCsvRealDataImports,
-  subscribeCsvRealDataImports,
-} from "@/app/lib/data-reality/csvRealDataImportStore";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { listManagerDeckDatasetIds } from "@/app/lib/deck/nexoraDeckDatasetReferenceAuthority";
 import {
   getDeckDatasetReferenceSnapshot,
   subscribeDeckDatasetReferences,
 } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import {
+  assignCanonicalObjectToDeck,
   CANONICAL_OBJECT_TYPES,
   canonicalObjectRevision,
   createCanonicalObject,
   getCanonicalObject,
-  listDeckCanonicalObjects,
+  listCanonicalObjects,
+  removeCanonicalObjectFromDeck,
+  renameCanonicalObject,
   subscribeCanonicalObjects,
+  updateCanonicalObjectResponsibility,
+  validCanonicalResponsibility,
   type CanonicalObjectType,
 } from "@/app/lib/scene-org/canonicalObjectRegistry";
+import {
+  adviseCanonicalObjectResponsibility,
+  preselectResponsibilityKpis,
+  readWorkspaceProductionMetricEvidence,
+} from "@/app/lib/data-reality/canonicalObjectKpiGuidance";
+import { getExecutiveOperationsKpiDefinitions } from "@/app/lib/data-reality/demo/executiveOperationsKPIDefinitions";
+import {
+  OVERDUE_PAYABLES_KPI_ID,
+  assessOverduePayablesReadiness,
+  overduePayablesReadinessRevision,
+  subscribeOverduePayablesReadiness,
+} from "@/app/lib/data-reality/accountsPayableKpiFormula";
+import {
+  canonicalObjectKpiSelectionRevision,
+  getCanonicalObjectKpiSelection,
+  saveCanonicalObjectKpiSelection,
+  subscribeCanonicalObjectKpiSelections,
+} from "@/app/lib/scene-org/canonicalObjectKpiSelection";
+import { getWorkspaceById } from "@/app/lib/workspace/workspaceRegistryStore";
+import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
 import {
   runFencedWorkspaceMutation,
   WORKSPACE_UNAVAILABLE_MESSAGE,
   workspaceAuthorityFailureMessage,
 } from "@/app/lib/workspace/workspaceAuthorityFence";
+
+function sourceAssociationMessage(reason: string): string {
+  if (reason === "stale-dataset") return "The dataset changed after the preview. Preview the source link again.";
+  if (reason === "stale-registry") return "The Object changed after the preview. Preview the source link again.";
+  if (reason === "conflict" || reason === "IDENTITY_CONFLICT") return "Another Object already owns that source record.";
+  if (reason === "invalid-attribute" || reason === "INVALID_SOURCE") return "That source record is not in the selected dataset.";
+  if (reason === "wrong-deck" || reason === "UNAUTHORIZED") return "That dataset is not assigned to this Deck.";
+  if (reason === "ALREADY_LINKED") return "This Object is already linked to that source record.";
+  if (reason === "ATTRIBUTE_CONFLICT") return "The source record conflicts with a saved Object attribute. Review the conflict before approving.";
+  if (reason === "READY_TO_LINK") return "Ready to link. Approve the source link to save it.";
+  if (reason === "corrupt" || reason === "unsupported-version") return "The source-link record could not be saved. The Object was not changed.";
+  return workspaceAuthorityFailureMessage(reason) ?? reason;
+}
 import {
   approveCommittedDatasetEntities,
   approveSourceAssociation,
@@ -39,26 +72,46 @@ import { listCanonicalMutations, canonicalMutationJournalStatus } from "@/app/li
 type Props = Readonly<{
   workspaceId: string;
   deckId: string;
+  deckName?: string;
+  /** Workspace-scoped committed files already read by the shell. The control filters them to this Deck. */
+  committedDatasets?: readonly { sourceContextId: string; fileName: string }[];
   onInspect: (canonicalObjectId: string) => void;
+  kpiFocus?: Readonly<{ canonicalObjectId: string; request: number }> | null;
 }>;
 
 /** Manager creation and approved mapping of a committed Dataset. Preview writes nothing. */
-export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInspect }: Props) {
+export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckName, committedDatasets = [], onInspect, kpiFocus = null }: Props) {
   const revision = useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
-  const datasetVersion = useSyncExternalStore(subscribeCsvRealDataImports, getCsvRealDataImportVersion, () => 0);
   const referenceVersion = useSyncExternalStore(
     subscribeDeckDatasetReferences,
     () => getDeckDatasetReferenceSnapshot().references.length,
     () => 0,
   );
-  const objects = listDeckCanonicalObjects(workspaceId, deckId);
+  const objects = listCanonicalObjects(workspaceId).filter((object) => object.lifecycleStatus !== "DELETED");
+  const workspaceLabel = getWorkspaceById(workspaceId)?.workspaceName ?? workspaceId;
+  const deckLabel = deckName?.trim() || deckId;
   const authorizedDatasetIds = new Set(listManagerDeckDatasetIds(workspaceId, deckId));
-  const datasets = listCsvRealDataImports(workspaceId).filter((dataset) => authorizedDatasetIds.has(dataset.sourceContextId));
+  const datasets = committedDatasets.filter((dataset) => authorizedDatasetIds.has(dataset.sourceContextId));
   void referenceVersion;
   void revision;
-  void datasetVersion;
+  const [adding, setAdding] = useState(false);
+  const [showOnDeck, setShowOnDeck] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameName, setRenameName] = useState("");
   const [objectType, setObjectType] = useState<CanonicalObjectType>("MACHINE");
   const [displayName, setDisplayName] = useState("");
+  const [responsibility, setResponsibility] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(kpiFocus?.canonicalObjectId ?? null);
+  useEffect(() => {
+    if (!kpiFocus) return;
+    setSelectedId(kpiFocus.canonicalObjectId);
+  }, [kpiFocus]);
+  useEffect(() => {
+    if (!kpiFocus || selectedId !== kpiFocus.canonicalObjectId || typeof document === "undefined") return;
+    document.getElementById(`nexora-org-kpi-section-${kpiFocus.canonicalObjectId}`)?.scrollIntoView({ block: "nearest" });
+  }, [kpiFocus, selectedId]);
+  const [editingResponsibilityId, setEditingResponsibilityId] = useState<string | null>(null);
+  const [responsibilityDraft, setResponsibilityDraft] = useState("");
   const [sourceContextId, setSourceContextId] = useState("");
   const [sourceKeyColumn, setSourceKeyColumn] = useState("");
   const [displayNameColumn, setDisplayNameColumn] = useState("");
@@ -79,49 +132,249 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInsp
   const recovery = listCanonicalMutations().filter((operation) =>
     operation.status === "PREPARED" || operation.status === "APPLYING" || operation.status === "RECOVERY_REQUIRED").length;
 
+  function report(result: { ok: true; value: { displayName: string } } | { ok: false; reason: string }, success: string) {
+    const unavailable = result.ok ? null : workspaceAuthorityFailureMessage(result.reason);
+    if (unavailable) window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: unavailable }));
+    setMessage(result.ok ? success : unavailable ?? result.reason);
+  }
+
+  function changeExisting(
+    success: string,
+    change: () => { ok: true; value: { displayName: string } } | { ok: false; reason: string },
+    onOk?: () => void,
+  ) {
+    void runFencedWorkspaceMutation(workspaceId, () => {
+      const result = change();
+      report(result, success);
+      if (result.ok) onOk?.();
+    }).catch(() => {
+      window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: WORKSPACE_UNAVAILABLE_MESSAGE }));
+      setMessage(WORKSPACE_UNAVAILABLE_MESSAGE);
+    });
+  }
+
   return (
     <section
       data-testid="nexora-org-panel"
       data-canonical-recovery={canonicalMutationJournalStatus()}
       data-canonical-recovery-pending={recovery}
-      style={{ display: "grid", gap: 8, marginTop: 8 }}
+      data-workspace-id={workspaceId}
+      data-deck-id={deckId}
+      style={{ display: "grid", gap: "0.75rem", padding: "0.85rem", color: cockpit.text }}
     >
-      <strong>Organizational objects</strong>
-      <ul>
-        {objects.map((object) => (
-          <li key={object.canonicalObjectId}>
-            <button type="button" data-testid={`nexora-org-inspect-${object.canonicalObjectId}`} onClick={() => onInspect(object.canonicalObjectId)}>
-              {object.displayName}
+      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem" }}>
+        <strong style={{ fontSize: "0.74rem", letterSpacing: "0.12em", textTransform: "uppercase" }}>Organizational objects</strong>
+        <span data-testid="nexora-org-count" style={{ color: cockpit.muted, fontSize: "0.68rem" }}>{objects.length}</span>
+      </header>
+      <p data-testid="nexora-org-workspace" style={{ margin: 0, color: cockpit.muted, fontSize: "0.66rem" }}>
+        Workspace · {workspaceLabel}
+      </p>
+      {objects.length === 0 ? (
+        <p data-testid="nexora-org-empty" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem", lineHeight: 1.45 }}>
+          No organizational objects in this workspace yet. Add one by name. A file is not required.
+        </p>
+      ) : (
+        <ul data-testid="nexora-org-list" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid" }}>
+          {objects.map((object) => {
+            const onDeck = object.deckIds.includes(deckId);
+            const renaming = renamingId === object.canonicalObjectId;
+            return (
+              <li key={object.canonicalObjectId} data-testid={`nexora-org-row-${object.canonicalObjectId}`} data-on-deck={onDeck ? "true" : "false"} style={{ display: "grid", gap: "0.35rem", borderBottom: `1px solid ${cockpit.border}`, padding: "0.45rem 0" }}>
+                <button
+                  type="button"
+                  data-testid={`nexora-org-inspect-${object.canonicalObjectId}`}
+                  onClick={() => {
+                    setSelectedId(object.canonicalObjectId);
+                    onInspect(object.canonicalObjectId);
+                  }}
+                  style={{ width: "100%", textAlign: "left", background: "transparent", color: cockpit.text, border: 0, font: "inherit", padding: 0, cursor: "pointer" }}
+                >
+                  <span style={{ display: "block" }}>{object.displayName}</span>
+                  <span style={{ display: "block", color: cockpit.muted, fontSize: "0.62rem" }}>
+                    {object.objectType} · {onDeck ? `On ${deckLabel}` : "Not on this Deck"}
+                  </span>
+                </button>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                  {onDeck ? (
+                    <button
+                      type="button"
+                      data-testid={`nexora-org-row-remove-${object.canonicalObjectId}`}
+                      onClick={() => changeExisting(`Removed ${object.displayName} from ${deckLabel}`, () => removeCanonicalObjectFromDeck({
+                        workspaceId,
+                        canonicalObjectId: object.canonicalObjectId,
+                        deckId,
+                      }))}
+                      style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                    >
+                      Remove from {deckLabel}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`nexora-org-row-show-${object.canonicalObjectId}`}
+                      onClick={() => changeExisting(`Showing ${object.displayName} on ${deckLabel}`, () => assignCanonicalObjectToDeck({
+                        workspaceId,
+                        canonicalObjectId: object.canonicalObjectId,
+                        deckId,
+                      }))}
+                      style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                    >
+                      Show on {deckLabel}
+                    </button>
+                  )}
+                  {renaming ? (
+                    <form
+                      data-testid={`nexora-org-row-rename-form-${object.canonicalObjectId}`}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const nextName = renameName.trim();
+                        if (!nextName) return;
+                        changeExisting(`Renamed to ${nextName}`, () => renameCanonicalObject({
+                          workspaceId,
+                          canonicalObjectId: object.canonicalObjectId,
+                          displayName: nextName,
+                        }), () => {
+                          setRenamingId(null);
+                          setRenameName("");
+                        });
+                      }}
+                      style={{ display: "flex", gap: "0.3rem", alignItems: "center" }}
+                    >
+                      <input
+                        data-testid={`nexora-org-row-rename-name-${object.canonicalObjectId}`}
+                        value={renameName}
+                        onChange={(event) => setRenameName(event.target.value)}
+                        aria-label={`New name for ${object.displayName}`}
+                        style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.4rem" }}
+                      />
+                      <button type="submit" data-testid={`nexora-org-row-rename-confirm-${object.canonicalObjectId}`} disabled={!renameName.trim()} style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: cockpit.accentSoft, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}>
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`nexora-org-row-rename-cancel-${object.canonicalObjectId}`}
+                        onClick={() => { setRenamingId(null); setRenameName(""); }}
+                        style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`nexora-org-row-rename-${object.canonicalObjectId}`}
+                      onClick={() => { setRenamingId(object.canonicalObjectId); setRenameName(object.displayName); setMessage(null); }}
+                      style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                    >
+                      Rename
+                    </button>
+                  )}
+                </div>
+                {selectedId === object.canonicalObjectId ? (
+                  <ObjectResponsibilityGuidance
+                    key={`${workspaceId}:${object.canonicalObjectId}`}
+                    workspaceId={workspaceId}
+                    object={object}
+                    editing={editingResponsibilityId === object.canonicalObjectId}
+                    draft={responsibilityDraft}
+                    onEdit={() => {
+                      setEditingResponsibilityId(object.canonicalObjectId);
+                      setResponsibilityDraft(object.responsibility ?? "");
+                    }}
+                    onDraft={setResponsibilityDraft}
+                    onCancel={() => setEditingResponsibilityId(null)}
+                    onSave={() => changeExisting(`Saved responsibility for ${object.displayName}`, () => updateCanonicalObjectResponsibility({
+                      workspaceId,
+                      canonicalObjectId: object.canonicalObjectId,
+                      responsibility: responsibilityDraft,
+                    }), () => setEditingResponsibilityId(null))}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {adding ? (
+        <form
+          data-testid="nexora-org-create-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!displayName.trim() || !validCanonicalResponsibility(responsibility)) return;
+            void runFencedWorkspaceMutation(workspaceId, () => {
+              const created = createCanonicalObject({
+                workspaceId,
+                objectType,
+                displayName,
+                responsibility,
+                deckId: showOnDeck ? deckId : null,
+              });
+              const unavailable = created.ok ? null : workspaceAuthorityFailureMessage(created.reason);
+              if (unavailable) window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: unavailable }));
+              setMessage(created.ok ? `Created ${created.value.displayName}` : unavailable ?? created.reason);
+              if (created.ok) {
+                setSelectedId(created.value.canonicalObjectId);
+                setDisplayName("");
+                setResponsibility("");
+                setShowOnDeck(false);
+                setAdding(false);
+              }
+            }).catch(() => {
+              window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: WORKSPACE_UNAVAILABLE_MESSAGE }));
+              setMessage(WORKSPACE_UNAVAILABLE_MESSAGE);
+            });
+          }}
+          style={{ display: "grid", gap: "0.45rem", border: `1px solid ${cockpit.border}`, borderRadius: cockpit.radius.md, padding: "0.65rem" }}
+        >
+          <span style={{ color: cockpit.lowMuted, fontSize: "0.58rem", letterSpacing: "0.08em", textTransform: "uppercase" }}>Add object</span>
+          <p data-testid="nexora-org-create-workspace" style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>Owning workspace · {workspaceLabel}</p>
+          <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+            Type
+            <select data-testid="nexora-org-create-type" value={objectType} onChange={(event) => setObjectType(event.target.value as CanonicalObjectType)} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }}>
+              {CANONICAL_OBJECT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+            </select>
+          </label>
+          <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+            Name
+            <input data-testid="nexora-org-create-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Display name" style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }} />
+          </label>
+          <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+            Responsibility
+            <span style={{ color: cockpit.muted, fontSize: "0.62rem" }}>What result is this Object responsible for?</span>
+            <textarea data-testid="nexora-org-create-responsibility" value={responsibility} onChange={(event) => setResponsibility(event.target.value)} rows={3} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }} />
+          </label>
+          <label style={{ display: "flex", gap: "0.4rem", alignItems: "center", color: cockpit.text, fontSize: "0.68rem" }}>
+            <input data-testid="nexora-org-show-on-deck" type="checkbox" checked={showOnDeck} onChange={(event) => setShowOnDeck(event.target.checked)} />
+            Show on {deckLabel}
+          </label>
+          <div style={{ display: "flex", gap: "0.4rem" }}>
+            <button type="submit" data-testid="nexora-org-create" disabled={!displayName.trim() || !validCanonicalResponsibility(responsibility)} style={{ font: "inherit", fontSize: "0.68rem", color: cockpit.text, background: cockpit.accentSoft, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.3rem 0.5rem", cursor: "pointer" }}>
+              Create object
             </button>
-            <span> {object.objectType} · {object.reconciliationStatus}</span>
-          </li>
-        ))}
-      </ul>
-      <label>
-        Type
-        <select data-testid="nexora-org-create-type" value={objectType} onChange={(event) => setObjectType(event.target.value as CanonicalObjectType)}>
-          {CANONICAL_OBJECT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-        </select>
-      </label>
-      <input data-testid="nexora-org-create-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Display name" />
-      <button
-        type="button"
-        data-testid="nexora-org-create"
-        onClick={() => {
-          void runFencedWorkspaceMutation(workspaceId, () => {
-            const created = createCanonicalObject({ workspaceId, objectType, displayName, deckId });
-            const unavailable = created.ok ? null : workspaceAuthorityFailureMessage(created.reason);
-            if (unavailable) window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: unavailable }));
-            setMessage(created.ok ? `Created ${created.value.canonicalObjectId}` : unavailable ?? created.reason);
-            if (created.ok) setDisplayName("");
-          }).catch(() => {
-            window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: WORKSPACE_UNAVAILABLE_MESSAGE }));
-            setMessage(WORKSPACE_UNAVAILABLE_MESSAGE);
-          });
-        }}
-      >
-        Create object
-      </button>
+            <button
+              type="button"
+              data-testid="nexora-org-cancel"
+              onClick={() => {
+                setAdding(false);
+                setDisplayName("");
+                setResponsibility("");
+                setShowOnDeck(false);
+                setMessage(null);
+              }}
+              style={{ font: "inherit", fontSize: "0.68rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.3rem 0.5rem", cursor: "pointer" }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" data-testid="nexora-org-add" onClick={() => { setShowOnDeck(false); setMessage(null); setAdding(true); }} style={{ justifySelf: "start", font: "inherit", fontSize: "0.72rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem 0.55rem", cursor: "pointer" }}>
+          + Add object
+        </button>
+      )}
+      <details data-testid="nexora-org-dataset-mapping">
+        <summary style={{ cursor: "pointer", color: cockpit.muted, fontSize: "0.66rem" }}>Map from a committed dataset</summary>
+        <div style={{ display: "grid", gap: "0.45rem", marginTop: "0.45rem" }}>
       <label>
         Committed dataset
         <select
@@ -134,7 +387,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInsp
         >
           <option value="">Select a committed dataset</option>
           {datasets.map((dataset) => (
-            <option key={dataset.sourceContextId} value={dataset.sourceContextId}>{dataset.prepared.fileName}</option>
+            <option key={dataset.sourceContextId} value={dataset.sourceContextId}>{dataset.fileName}</option>
           ))}
         </select>
       </label>
@@ -203,9 +456,12 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInsp
         disabled={plan == null}
         onClick={() => {
           if (!plan) return;
-          const applied = approveCommittedDatasetEntities({ plan, workspaceId, deckId });
-          setMessage(applied.ok ? "Approved mapping" : applied.reason);
-          if (applied.ok) setPlan(null);
+          const currentPlan = plan;
+          void runFencedWorkspaceMutation(workspaceId, () => {
+            const applied = approveCommittedDatasetEntities({ plan: currentPlan, workspaceId, deckId });
+            setMessage(applied.ok ? "Approved mapping" : sourceAssociationMessage(applied.reason));
+            if (applied.ok) setPlan(null);
+          }).catch(() => setMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
         }}
       >
         Approve mapping
@@ -223,7 +479,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInsp
         Link dataset
         <select data-testid="nexora-org-link-dataset" value={linkDatasetId} onChange={(event) => { setLinkDatasetId(event.target.value); setLinkPlan(null); }}>
           <option value="">Select a committed dataset</option>
-          {datasets.map((dataset) => <option key={dataset.sourceContextId} value={dataset.sourceContextId}>{dataset.prepared.fileName}</option>)}
+          {datasets.map((dataset) => <option key={dataset.sourceContextId} value={dataset.sourceContextId}>{dataset.fileName}</option>)}
         </select>
       </label>
       <p data-testid="nexora-org-link-columns">{linkColumns.join("|")}</p>
@@ -259,7 +515,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInsp
             attributeColumns: linkColumns.includes("capacity") ? { capacity: "capacityPerHour" } : {},
           });
           setLinkPlan(result.ok ? result.value : null);
-          setMessage(result.ok ? result.value.status : result.reason);
+          setMessage(sourceAssociationMessage(result.ok ? result.value.status : result.reason));
         }}
       >
         Preview source link
@@ -276,15 +532,258 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, onInsp
         disabled={linkPlan == null || linkPlan.status === "IDENTITY_CONFLICT" || linkPlan.status === "UNAUTHORIZED" || linkPlan.status === "INVALID_SOURCE"}
         onClick={() => {
           if (!linkPlan) return;
-          const applied = approveSourceAssociation({ plan: linkPlan, workspaceId, deckId });
-          setMessage(applied.ok ? "Approved source link" : applied.reason);
-          if (applied.ok) setLinkPlan(null);
+          const currentPlan = linkPlan;
+          void runFencedWorkspaceMutation(workspaceId, () => {
+            const applied = approveSourceAssociation({ plan: currentPlan, workspaceId, deckId });
+            setMessage(applied.ok ? "Approved source link" : sourceAssociationMessage(applied.reason));
+            if (applied.ok) setLinkPlan(null);
+          }).catch(() => setMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
         }}
       >
         Approve source link
       </button>
       <button type="button" data-testid="nexora-org-link-cancel" onClick={() => setLinkPlan(null)}>Cancel source link</button>
+        </div>
+      </details>
       {message ? <p data-testid="nexora-org-message">{message}</p> : null}
     </section>
+  );
+}
+
+function kpiEvidenceStatus(readiness: "ready" | "missing" | "awaiting-confirmation" | "broader-scope" | "not-calculated" | undefined): string {
+  if (readiness === "ready") return "Ready to calculate";
+  if (readiness === "missing") return "Evidence missing";
+  if (readiness === "awaiting-confirmation") return "Awaiting confirmation";
+  if (readiness === "broader-scope") return "Evidence is broader than this Object";
+  if (readiness === "not-calculated") return "Inputs linked, not calculated";
+  return "Evidence status unavailable";
+}
+
+function sameKpiIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((kpiId) => right.includes(kpiId));
+}
+
+function ObjectResponsibilityGuidance({
+  workspaceId,
+  object,
+  editing,
+  draft,
+  onEdit,
+  onDraft,
+  onCancel,
+  onSave,
+}: {
+  workspaceId: string;
+  object: { canonicalObjectId: string; displayName: string; objectType: string; responsibility: string | null };
+  editing: boolean;
+  draft: string;
+  onEdit: () => void;
+  onDraft: (value: string) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  const selectionRevision = useSyncExternalStore(subscribeCanonicalObjectKpiSelections, canonicalObjectKpiSelectionRevision, () => 0);
+  const overdueRevision = useSyncExternalStore(subscribeOverduePayablesReadiness, overduePayablesReadinessRevision, () => 0);
+  void selectionRevision;
+  void overdueRevision;
+  const guidance = adviseCanonicalObjectResponsibility({
+    canonicalObjectId: object.canonicalObjectId,
+    displayName: object.displayName,
+    objectType: object.objectType,
+    responsibility: object.responsibility,
+    evidence: readWorkspaceProductionMetricEvidence(workspaceId),
+  });
+  const approved = getCanonicalObjectKpiSelection(workspaceId, object.canonicalObjectId);
+  const [kpiDraft, setKpiDraft] = useState<readonly string[] | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<readonly string[]>([]);
+  const [manualIds, setManualIds] = useState<readonly string[]>([]);
+  const [catalogKpiId, setCatalogKpiId] = useState("");
+  const [selectionMessage, setSelectionMessage] = useState<string | null>(null);
+  const suggestionIdList = guidance.suggestions.map((entry) => entry.kpiId);
+  const proposed = preselectResponsibilityKpis({
+    reviewed: approved != null,
+    ambiguous: guidance.question != null,
+    suggestionIds: suggestionIdList,
+    draft: kpiDraft,
+    dismissedKpiIds: dismissedIds,
+  });
+  const proposedKey = proposed == null ? null : proposed.join("\n");
+  useEffect(() => {
+    if (proposedKey == null) return;
+    const next = proposedKey.length === 0 ? [] : proposedKey.split("\n");
+    setKpiDraft((current) => current != null && sameKpiIds(current, next) ? current : next);
+  }, [proposedKey]);
+  const checked = kpiDraft ?? approved?.kpiIds ?? [];
+  const dirty = kpiDraft != null && !sameKpiIds(kpiDraft, approved?.kpiIds ?? []);
+  const catalog = getExecutiveOperationsKpiDefinitions();
+  const suggestionIds = new Set(suggestionIdList);
+  const visibleIds = [...new Set([
+    ...guidance.suggestions.map((entry) => entry.kpiId),
+    ...(approved?.kpiIds ?? []),
+    ...manualIds,
+    ...checked,
+  ])];
+  const buttonStyle = { font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" } as const;
+
+  function toggleKpi(kpiId: string) {
+    const removing = checked.includes(kpiId);
+    setKpiDraft(removing ? checked.filter((entry) => entry !== kpiId) : [...checked, kpiId]);
+    setDismissedIds((current) => removing
+      ? (current.includes(kpiId) ? current : [...current, kpiId])
+      : current.filter((entry) => entry !== kpiId));
+    setSelectionMessage(null);
+  }
+
+  const approvedNames = approved?.kpiIds.map((kpiId) => {
+    const definition = catalog.find((entry) => entry.id === kpiId);
+    const suggestion = guidance.suggestions.find((entry) => entry.kpiId === kpiId);
+    const evidence = kpiId === OVERDUE_PAYABLES_KPI_ID
+      ? assessOverduePayablesReadiness({ workspaceId, canonicalObjectId: object.canonicalObjectId }).text
+      : kpiEvidenceStatus(suggestion?.readiness);
+    return { kpiId, name: definition?.name ?? kpiId, evidence };
+  }) ?? [];
+  return (
+    <div data-testid={`nexora-org-advice-${object.canonicalObjectId}`} style={{ display: "grid", gap: "0.35rem" }}>
+      <section id={`nexora-org-kpi-section-${object.canonicalObjectId}`} data-testid={`nexora-org-kpi-review-${object.canonicalObjectId}`} style={{ display: "grid", gap: "0.25rem" }}>
+        {approved == null ? (
+          <p data-testid="nexora-org-kpi-none" style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem", lineHeight: 1.4 }}>
+            No KPI has been approved for {object.displayName}. KPI selection has not been reviewed. Use the selection below to choose and save KPIs.
+          </p>
+        ) : approved.kpiIds.length === 0 ? (
+          <p data-testid="nexora-org-kpi-none" style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem", lineHeight: 1.4 }}>
+            No KPI has been approved for {object.displayName}. The selection was reviewed and none were approved. Use the selection below to choose and save KPIs.
+          </p>
+        ) : (
+          <ul data-testid="nexora-org-kpi-approved" style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "0.2rem" }}>
+            {approvedNames.map((entry) => (
+              <li key={entry.kpiId} data-testid={`nexora-org-kpi-approved-${entry.kpiId}`} style={{ color: cockpit.text, fontSize: "0.68rem", lineHeight: 1.4 }}>
+                {entry.name} · {entry.evidence}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <p data-testid={`nexora-org-responsibility-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
+        Responsibility · {object.responsibility ?? "Not recorded"}
+      </p>
+      {guidance.question ? (
+        <p data-testid={`nexora-org-responsibility-question-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem" }}>{guidance.question}</p>
+      ) : null}
+      {visibleIds.map((kpiId) => {
+        const suggestion = guidance.suggestions.find((entry) => entry.kpiId === kpiId);
+        const definition = catalog.find((entry) => entry.id === kpiId);
+        const manual = !suggestion && manualIds.includes(kpiId);
+        const retained = !suggestion && !manual;
+        return (
+          <label key={kpiId} data-testid={`nexora-org-kpi-${kpiId}`} data-readiness={suggestion?.readiness ?? "retained"} data-checked={checked.includes(kpiId) ? "true" : "false"} style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "0.35rem", color: cockpit.text, fontSize: "0.68rem" }}>
+            <input
+              type="checkbox"
+              data-testid={`nexora-org-kpi-check-${kpiId}`}
+              checked={checked.includes(kpiId)}
+              onChange={() => toggleKpi(kpiId)}
+            />
+            <span>
+              <strong>{definition?.name ?? kpiId}</strong>
+              {manual ? <span data-testid={`nexora-org-kpi-manual-${kpiId}`} style={{ display: "block", color: cockpit.muted }}>Added from catalog</span> : null}
+              {retained ? <span data-testid={`nexora-org-kpi-retained-${kpiId}`} style={{ display: "block", color: cockpit.muted }}>Previously approved</span> : null}
+              {suggestion ? <span data-testid={`nexora-org-kpi-reason-${kpiId}`} style={{ display: "block" }}>{suggestion.reason}</span> : null}
+            </span>
+          </label>
+        );
+      })}
+      {guidance.uncovered.map((entry) => (
+        <p key={entry.label} data-testid={`nexora-org-uncovered-${entry.label}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem" }}>{entry.explanation}</p>
+      ))}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem" }}>
+        <button type="button" data-testid="nexora-org-kpi-select-all" onClick={() => { setDismissedIds((current) => current.filter((entry) => !suggestionIds.has(entry))); setKpiDraft([...new Set([...checked, ...suggestionIds])]); setSelectionMessage(null); }} style={buttonStyle}>
+          Select all suggested KPIs
+        </button>
+        <button type="button" data-testid="nexora-org-kpi-clear" onClick={() => { setDismissedIds((current) => [...new Set([...current, ...suggestionIds])]); setKpiDraft([]); setSelectionMessage(null); }} style={buttonStyle}>
+          Clear selection
+        </button>
+        <button
+          type="button"
+          data-testid="nexora-org-kpi-save"
+          onClick={() => {
+            void runFencedWorkspaceMutation(workspaceId, () => {
+              const saved = saveCanonicalObjectKpiSelection({
+                workspaceId,
+                canonicalObjectId: object.canonicalObjectId,
+                kpiIds: checked,
+              });
+              const unavailable = saved.ok ? null : workspaceAuthorityFailureMessage(saved.reason);
+              if (unavailable) window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: unavailable }));
+              if (saved.ok) {
+                setKpiDraft(null);
+                setSelectionMessage("Saved KPI selection");
+              } else {
+                setSelectionMessage(unavailable ?? "KPI selection was not saved. Your choices are still here. Try saving again.");
+              }
+            }).catch(() => {
+              window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: WORKSPACE_UNAVAILABLE_MESSAGE }));
+              setSelectionMessage(WORKSPACE_UNAVAILABLE_MESSAGE);
+            });
+          }}
+          style={{ ...buttonStyle, background: cockpit.accentSoft }}
+        >
+          Save KPI selection
+        </button>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", alignItems: "center" }}>
+        <label style={{ display: "grid", gap: "0.15rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+          Add from KPI catalog
+          <select data-testid="nexora-org-kpi-catalog" value={catalogKpiId} onChange={(event) => setCatalogKpiId(event.target.value)} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem" }}>
+            <option value="">Choose a KPI</option>
+            {catalog.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+        </label>
+        <button
+          type="button"
+          data-testid="nexora-org-kpi-add"
+          disabled={catalogKpiId.length === 0}
+          onClick={() => {
+            if (!catalogKpiId) return;
+            setManualIds((current) => current.includes(catalogKpiId) ? current : [...current, catalogKpiId]);
+            setDismissedIds((current) => current.filter((entry) => entry !== catalogKpiId));
+            setKpiDraft(checked.includes(catalogKpiId) ? checked : [...checked, catalogKpiId]);
+            setSelectionMessage(null);
+          }}
+          style={buttonStyle}
+        >
+          Add from KPI catalog
+        </button>
+      </div>
+      <p data-testid="nexora-org-kpi-status" data-reviewed={approved ? "true" : "false"} data-dirty={dirty ? "true" : "false"} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
+        {selectionMessage ?? (dirty ? "Unsaved KPI selection" : approved == null ? "KPI selection has not been reviewed" : approved.kpiIds.length === 0 ? "Reviewed · no KPIs selected" : "Saved KPI selection")}
+      </p>
+      {editing ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!validCanonicalResponsibility(draft)) return;
+            onSave();
+          }}
+          style={{ display: "grid", gap: "0.3rem" }}
+        >
+          <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+            Responsibility
+            <span>What result is this Object responsible for?</span>
+            <textarea data-testid={`nexora-org-responsibility-draft-${object.canonicalObjectId}`} value={draft} onChange={(event) => onDraft(event.target.value)} rows={3} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }} />
+          </label>
+          <div style={{ display: "flex", gap: "0.3rem" }}>
+            <button type="submit" data-testid={`nexora-org-responsibility-save-${object.canonicalObjectId}`} disabled={!validCanonicalResponsibility(draft)} style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: cockpit.accentSoft, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}>
+              Save responsibility
+            </button>
+            <button type="button" data-testid={`nexora-org-responsibility-cancel-${object.canonicalObjectId}`} onClick={onCancel} style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" data-testid={`nexora-org-responsibility-edit-${object.canonicalObjectId}`} onClick={onEdit} style={{ justifySelf: "start", font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}>
+          Edit responsibility
+        </button>
+      )}
+    </div>
   );
 }

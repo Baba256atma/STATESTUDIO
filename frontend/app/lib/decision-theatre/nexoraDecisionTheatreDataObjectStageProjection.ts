@@ -23,6 +23,49 @@ const DENSITY_OMIT_INTENTS = Object.freeze([
   "REVIEW_CONSEQUENCE",
 ] as const);
 
+/** Family scale. Row count does not change it. Camera authority is unchanged. */
+export const NEXORA_DATA_OBJECT_STAGE_SCALE = 1 as const;
+
+export function dataObjectStageCaptionLines(
+  dataObject: NexoraDecisionTheatreDataObject,
+): readonly [string, string] {
+  if (dataObject.decisionDomain) {
+    return [
+      dataObject.label,
+      `${dataObject.decisionDomain.kind} · ${dataObject.decisionDomain.lifecycleStatus}`,
+    ];
+  }
+  if (dataObject.organizational) {
+    return [dataObject.label, dataObject.organizational.objectType];
+  }
+  const status = dataObject.unresolvedFieldCount > 0 ? "Needs clarification" : "Ready";
+  return [dataObject.label, `Data source · CSV · ${status}`];
+}
+
+/**
+ * One caption box for the renderer and the obstacle pass.
+ * Side defaults to the object-caption contract: top-right.
+ */
+export function resolveDataObjectStageCaption(input: {
+  readonly dataObject: NexoraDecisionTheatreDataObject;
+  readonly ownerX: number;
+  readonly ownerY: number;
+  readonly side?: ExecutiveStageLabelSide;
+  readonly scale?: number;
+  readonly viewportHeight?: number;
+}): ReturnType<typeof resolveExecutiveStageSharedCaptionBox> {
+  const scale = input.scale ?? NEXORA_DATA_OBJECT_STAGE_SCALE;
+  return resolveExecutiveStageSharedCaptionBox({
+    ownerX: input.ownerX,
+    ownerY: input.ownerY,
+    halfExtent: 0.52 * scale,
+    kind: "object",
+    lines: dataObjectStageCaptionLines(input.dataObject),
+    side: input.side ?? "top-right",
+    ...(input.viewportHeight != null ? { viewportHeight: input.viewportHeight } : {}),
+  });
+}
+
 export type NexoraDecisionTheatreDataObjectStageParticipant = Readonly<{
   dataObject: NexoraDecisionTheatreDataObject;
   presentation: NexoraMVPStageObjectPresentation;
@@ -96,7 +139,7 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
     readonly direction: "DIRECTED" | "UNDIRECTED";
   }[];
 }>): NexoraDecisionTheatreDataObjectStageProjection {
-  const labelSide = input.labelSide ?? "bottom";
+  const labelSide = input.labelSide ?? "top-right";
   const requestedIds = stableUnique(input.visibleDataObjectIds);
   const omitForDensity = DENSITY_OMIT_INTENTS.includes(
     input.sceneIntentKind as (typeof DENSITY_OMIT_INTENTS)[number],
@@ -118,12 +161,12 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
         : resolvePlacement(index, visible.length, input.stageObjects);
       const selected = dataObject.id === input.selectedDataObjectId;
       const unresolved = dataObject.unresolvedFieldCount > 0;
-      const caption = resolveExecutiveStageSharedCaptionBox({
+      const caption = resolveDataObjectStageCaption({
+        dataObject,
         ownerX: position[0],
         ownerY: position[1],
-        halfExtent: 0.45,
-        lines: [dataObject.label, `CSV · ${unresolved ? "Needs clarification" : "Ready"}`],
         side: labelSide,
+        scale: NEXORA_DATA_OBJECT_STAGE_SCALE,
       });
       return Object.freeze({
         dataObject,
@@ -134,7 +177,7 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
           role: "peripheral" as const,
           overviewPosition: position,
           targetPosition: position,
-          scale: 0.88,
+          scale: NEXORA_DATA_OBJECT_STAGE_SCALE,
           opacity: 0.94,
           emissiveIntensity: selected ? 0.24 : 0.08,
           labelProminence: selected ? "full" as const : "reduced" as const,
@@ -150,7 +193,7 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
           interactive: true,
           labelVisible: true,
           labelPrimaryLine: dataObject.label,
-          labelSecondaryLine: `CSV · ${unresolved ? "Needs clarification" : "Ready"}`,
+          labelSecondaryLine: dataObjectStageCaptionLines(dataObject)[1],
           labelSide,
           labelWorldOffsetX: caption.offsetX,
           labelWorldOffsetY: caption.offsetY,

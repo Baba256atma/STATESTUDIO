@@ -29,9 +29,10 @@ export const STAGE_PROD_OVERLAY_TOP_PX = 72;
 export const STAGE_PROD_OVERLAY_BOTTOM_PX = 20;
 export const STAGE_PROD_OVERLAY_GAP_PX = 8;
 export const STAGE_PROD_OVERLAY_REPORT_WIDTH_PX = 296;
-export const STAGE_PROD_OVERLAY_OPERATION_WIDTH_PX = 192;
+export const STAGE_PROD_OVERLAY_OPERATION_WIDTH_PX = 280;
 export const STAGE_PROD_OVERLAY_CHART_WIDTH_PX = 420;
 export const STAGE_PROD_OVERLAY_SURFACE_HEIGHT_PX = 280;
+/** Collision floor only. The visible card uses the remaining Stage column. */
 export const STAGE_PROD_OVERLAY_OPERATION_HEIGHT_PX = 220;
 export const STAGE_PROD_OVERLAY_CONTEXT_HEIGHT_PX = 360;
 
@@ -186,7 +187,17 @@ export function projectStageProdOverlayRects(input: StageProdOverlayPlacementInp
 
   if (input.operation) {
     const width = Math.min(STAGE_PROD_OVERLAY_OPERATION_WIDTH_PX, Math.floor(viewport.width * 0.34));
-    const height = Math.min(STAGE_PROD_OVERLAY_OPERATION_HEIGHT_PX, Math.floor(viewport.height * 0.4));
+    const bottomReserve = input.chart
+      ? Math.min(STAGE_PROD_OVERLAY_SURFACE_HEIGHT_PX, Math.floor(viewport.height * 0.42)) +
+        STAGE_PROD_OVERLAY_GAP_PX
+      : 0;
+    const height = Math.max(
+      0,
+      viewport.height -
+        STAGE_PROD_OVERLAY_TOP_PX -
+        STAGE_PROD_OVERLAY_BOTTOM_PX -
+        bottomReserve,
+    );
     const contextRect = rects.comparison ?? rects.investigation;
     const rightOffset = contextRect
       ? inset + contextRect.width + STAGE_PROD_OVERLAY_GAP_PX
@@ -248,23 +259,26 @@ const CHART_STYLE: StageProdOverlayStyle = Object.freeze({
   zIndex: STAGE_PROD_OVERLAY_LAYER.persistent,
 });
 
-const OPERATION_DEFAULT_STYLE: StageProdOverlayStyle = Object.freeze({
-  position: "absolute",
-  top: `${STAGE_PROD_OVERLAY_TOP_PX}px`,
-  right: `${STAGE_PROD_OVERLAY_INSET_PX}px`,
-  width: `min(${STAGE_PROD_OVERLAY_OPERATION_WIDTH_PX}px, 34%)`,
-  maxHeight: "40%",
-  zIndex: STAGE_PROD_OVERLAY_LAYER.transient,
-});
+/** Remaining Stage column. A bottom chart keeps its own band. Not a fixed menu height. */
+export function stageProdOperationMaxHeight(reserveBottomBand: boolean): string {
+  const band = reserveBottomBand
+    ? ` - min(${STAGE_PROD_OVERLAY_SURFACE_HEIGHT_PX}px, 42%) - ${STAGE_PROD_OVERLAY_GAP_PX}px`
+    : "";
+  return `calc(100% - ${STAGE_PROD_OVERLAY_TOP_PX}px - ${STAGE_PROD_OVERLAY_BOTTOM_PX}px${band})`;
+}
 
-const OPERATION_BESIDE_CONTEXT_STYLE: StageProdOverlayStyle = Object.freeze({
-  position: "absolute",
-  top: `${STAGE_PROD_OVERLAY_TOP_PX}px`,
-  right: `calc(${STAGE_PROD_OVERLAY_INSET_PX}px + min(${OBJECT_PANEL_WIDTH}px, 42%) + ${STAGE_PROD_OVERLAY_GAP_PX}px)`,
-  width: `min(${STAGE_PROD_OVERLAY_OPERATION_WIDTH_PX}px, 34%)`,
-  maxHeight: "40%",
-  zIndex: STAGE_PROD_OVERLAY_LAYER.transient,
-});
+function operationStyle(besideContext: boolean, chart: boolean): StageProdOverlayStyle {
+  return Object.freeze({
+    position: "absolute",
+    top: `${STAGE_PROD_OVERLAY_TOP_PX}px`,
+    right: besideContext
+      ? `calc(${STAGE_PROD_OVERLAY_INSET_PX}px + min(${OBJECT_PANEL_WIDTH}px, 42%) + ${STAGE_PROD_OVERLAY_GAP_PX}px)`
+      : `${STAGE_PROD_OVERLAY_INSET_PX}px`,
+    width: `min(${STAGE_PROD_OVERLAY_OPERATION_WIDTH_PX}px, 34%)`,
+    maxHeight: stageProdOperationMaxHeight(chart),
+    zIndex: STAGE_PROD_OVERLAY_LAYER.transient,
+  });
+}
 
 export function resolveStageProdOverlayPlacement(
   input: StageProdOverlayPlacementInput,
@@ -279,9 +293,7 @@ export function resolveStageProdOverlayPlacement(
     comparison: comparison ? INVESTIGATION_STYLE : null,
     report: projected.rects.report ? REPORT_STYLE : null,
     operation: input.operation
-      ? contextOccupied
-        ? OPERATION_BESIDE_CONTEXT_STYLE
-        : OPERATION_DEFAULT_STYLE
+      ? operationStyle(contextOccupied, input.chart)
       : null,
     chart: input.chart ? CHART_STYLE : null,
     omitted: projected.omitted,

@@ -19,6 +19,7 @@ import {
   readLocalTypecheckProof,
 } from "./renderBuildGate.mjs";
 import { planRenderBuildEntry } from "./renderBuildEntry.mjs";
+import { captureFrontendConfig, restoreFrontendConfig } from "./renderBuildConfigGuard.mjs";
 
 const frontendRoot = new URL("..", import.meta.url).pathname;
 const RSS_BUDGET_KB = 7.2 * 1024 * 1024;
@@ -80,12 +81,17 @@ const status = await compile(RENDER_BUILD_HEAP_MB, {
   NEXORA_LOCAL_COMPILE_MEASUREMENT: "1",
   NEXORA_LOCAL_TYPECHECK_FILE: proofFile,
   NEXORA_LOCAL_TYPECHECK_NONCE: nonce,
-}, join(frontendRoot, ".next-render-build"));
+}, ".next-render-build");
 rmSync(proofDir, { recursive: true, force: true });
 process.exit(status);
 
 function compile(heapMb, env, distDir) {
-  if (distDir) rmSync(distDir, { recursive: true, force: true });
+  if (distDir && (distDir.startsWith("/") || /^[A-Za-z]:[\\/]/.test(distDir))) {
+    throw new Error("Render distDir must be a repository-relative path.");
+  }
+  const distPath = distDir ? join(frontendRoot, distDir) : null;
+  if (distPath) rmSync(distPath, { recursive: true, force: true });
+  const preserved = distDir ? captureFrontendConfig(frontendRoot) : null;
   console.log(`nexora_render_build heap_mb=${heapMb} dist=${distDir || "default"}`);
   const childEnv = {
     ...env,
@@ -93,7 +99,8 @@ function compile(heapMb, env, distDir) {
   };
   if (distDir) childEnv.NEXORA_NEXT_DIST_DIR = distDir;
   return run("node", ["node_modules/next/dist/bin/next", "build"], childEnv, { sample: true }).finally(() => {
-    if (distDir) rmSync(distDir, { recursive: true, force: true });
+    if (distPath) rmSync(distPath, { recursive: true, force: true });
+    if (preserved) restoreFrontendConfig(preserved);
   });
 }
 

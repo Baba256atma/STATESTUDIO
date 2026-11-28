@@ -107,12 +107,14 @@ test("P0:4 identity and boundary", () => {
 
 test("Test 1 — State Rule Registry has exactly five rules", () => {
   const rules = getExecutiveOperationsExecutiveStateRules();
-  assert.equal(countExecutiveOperationsExecutiveStateRules(), 5);
-  assert.equal(rules.length, 5);
+  assert.equal(countExecutiveOperationsExecutiveStateRules(), 7);
+  assert.equal(rules.length, 7);
   assert.deepEqual(
     rules.map((rule) => rule.id),
     [
       "revenue-growth-state-rule",
+      "production-variance-state-rule",
+      "production-plan-attainment-state-rule",
       "production-capacity-state-rule",
       "warehouse-utilization-state-rule",
       "shipping-ontime-state-rule",

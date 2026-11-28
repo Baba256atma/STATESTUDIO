@@ -503,7 +503,11 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
   const potentialRelated = flow.mapping ? csvPotentialRelatedLabels(flow.mapping) : [];
   const nextClarification = flow.mapping ? nextCsvSemanticClarification(flow.mapping) : null;
   const managerWork = Boolean(flow.mapping?.mappings.some((entry) => entry.semantic?.confirmationSource === "manager"));
-  const attentionCopy = flow.error && !flow.existingCommitted ? flow.error : flow.prepared && !flow.prepared.ready ? describeCsvNeedsAttentionForManager(flow.prepared.errors[0] ?? "Validation failed.") : null;
+  const attentionItems = flow.prepared && !flow.prepared.ready
+    ? flow.prepared.errors.map((entry) => describeCsvNeedsAttentionForManager(entry))
+    : flow.error && !flow.existingCommitted
+      ? [flow.error]
+      : [];
 
   const closeDetails = React.useCallback(() => {
     props.onClose();
@@ -594,7 +598,7 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
               <div style={operationalSectionLabelStyle()}>About this data</div>
               <p style={{ ...operationalCardDetailStyle(), margin: "0.35rem 0 0" }}>{describeCsvSourceForManager({ fileName: flow.input?.fileName ?? "", mapping: flow.mapping })}</p>
             </div>
-            {attentionCopy ? <div data-testid="nexora-csv-needs-attention" role="alert"><div style={{ ...operationalSectionLabelStyle(), color: cockpit.warning }}>Needs attention</div><p style={{ ...operationalCardDetailStyle(), margin: "0.35rem 0 0" }}>{attentionCopy}</p><p style={{ ...operationalCardDetailStyle(), margin: "0.28rem 0 0" }}>This does not mean the file is broken. A required business field is not in this source.</p></div> : null}
+            {attentionItems.length > 0 ? <div data-testid="nexora-csv-needs-attention" role="alert"><div style={{ ...operationalSectionLabelStyle(), color: cockpit.warning }}>Needs attention</div>{attentionItems.map((entry, index) => <p key={`${index}:${entry}`} style={{ ...operationalCardDetailStyle(), margin: "0.35rem 0 0" }}>{entry}</p>)}</div> : null}
             <div>
               <div style={operationalSectionLabelStyle()}>Nexora understands</div>
               {understoodMappings.length === 0 ? <p style={{ ...operationalCardDetailStyle(), margin: "0.35rem 0 0" }}>No business meanings are confirmed yet.</p> : understoodMappings.map((mapping) => (

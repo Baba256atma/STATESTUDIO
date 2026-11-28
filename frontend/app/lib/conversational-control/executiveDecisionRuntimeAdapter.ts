@@ -34,6 +34,7 @@ export type NexoraDecisionRuntimeTransitionInput = {
   readonly modelId?: string | null;
   readonly candidateId?: string;
   readonly committedAt?: string;
+  readonly approvedKpiTarget?: NexoraCanonicalDecisionRecord["approvedKpiTarget"];
 };
 
 export type NexoraDecisionRuntimeTransitionResult = {
@@ -224,6 +225,9 @@ function applyTransitionToRecord(
     demoProfileId: existing?.demoProfileId ?? demoProfileIdForWrite(workspaceId),
     modelId: input.modelId ?? existing?.modelId ?? null,
     candidateId: input.candidateId ?? existing?.candidateId,
+    ...(existing?.approvedKpiTarget ?? input.approvedKpiTarget
+      ? { approvedKpiTarget: existing?.approvedKpiTarget ?? input.approvedKpiTarget }
+      : {}),
   });
 
   return Object.freeze({

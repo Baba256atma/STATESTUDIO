@@ -459,4 +459,97 @@ describe("NEX-MVP:8 Executive Flow Integration", () => {
     assert.equal(NEXORA_MVP_FLOW_BOUNDARY.ownsWorkflowEngine, false);
     assert.equal(verifyNexoraMVPExecutiveFlowIntegration().ok, true);
   });
+
+  it("active catalog owns the header chain when Production reuses a Capacity id", () => {
+    const production = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "obj-capacity",
+      catalog: {
+        objects: Object.freeze([{ id: "obj-capacity", label: "Production" }]),
+        contextSubjects: Object.freeze([]),
+      },
+    });
+    assert.equal(production.object?.label, "Production");
+    assert.equal(production.problem, null);
+    assert.equal(production.scenario, null);
+    assert.equal(production.decision, null);
+    assert.equal(production.execution, null);
+    assert.equal(production.summaryLine, "Production");
+    assert.equal(production.summaryLine.includes("Capacity Gap"), false);
+
+    const capacity = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "obj-capacity",
+    });
+    assert.equal(capacity.object?.label, "Capacity");
+    assert.equal(capacity.problem?.label, "Capacity Gap");
+    assert.equal(capacity.scenario?.label, "Capacity Expansion Plan");
+    assert.equal(capacity.decision?.label, "Expand Capacity");
+    assert.equal(capacity.execution?.label, "Capacity Expansion");
+  });
+
+  it("an explicit catalog relationship keeps the selected label distinct from the thread", () => {
+    const chain = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "obj-capacity",
+      catalog: {
+        objects: Object.freeze([{ id: "obj-capacity", label: "Production" }]),
+        contextSubjects: Object.freeze([
+          { id: "ctx-problem-capacity", label: "Capacity Gap", kind: "problem" },
+          { id: "ctx-scenario-capacity", label: "Capacity Expansion Plan", kind: "scenario" },
+          { id: "ctx-decision-capacity", label: "Expand Capacity", kind: "decision" },
+          { id: "ctx-execution-capacity", label: "Capacity Expansion", kind: "execution" },
+        ]),
+      },
+    });
+    assert.equal(chain.object?.label, "Production");
+    assert.equal(chain.problem?.label, "Capacity Gap");
+    assert.match(chain.summaryLine, /^Production → Capacity Gap/);
+  });
+
+  it("catalog switches drop a thread the new context does not admit", () => {
+    const manufacturing = {
+      objects: Object.freeze([{ id: "obj-capacity", label: "Production" }]),
+      contextSubjects: Object.freeze([]),
+    };
+    const project = {
+      objects: Object.freeze([{ id: "obj-capacity", label: "Schedule" }]),
+      contextSubjects: Object.freeze([]),
+    };
+    const company = {
+      objects: Object.freeze([{ id: "org:acme:line", label: "Line 1" }]),
+      contextSubjects: Object.freeze([]),
+    };
+    const selected = deriveNexoraMVPExecutiveFlowContext({
+      workspace: "overview",
+      presentationState: "minimum",
+      focusedSubject: { id: "obj-capacity", kind: "object", label: "Production" },
+      selectedSubject: { id: "obj-capacity", kind: "object", label: "Production" },
+      catalog: manufacturing,
+    });
+    assert.equal(selected.chain.summaryLine, "Production");
+    assert.equal(selected.linkedScenarios.length, 0);
+    const switched = deriveNexoraMVPExecutiveFlowContext({
+      workspace: "overview",
+      presentationState: "minimum",
+      focusedSubject: { id: "obj-capacity", kind: "object", label: "Production" },
+      selectedSubject: selected.selectedSubject,
+      catalog: project,
+    });
+    assert.equal(switched.chain.summaryLine, "Schedule");
+    assert.equal(switched.chain.summaryLine.includes("Capacity"), false);
+    const restored = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "obj-capacity",
+      catalog: manufacturing,
+    });
+    assert.equal(restored.summaryLine, "Production");
+    const detached = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "ctx-problem-capacity",
+      catalog: manufacturing,
+    });
+    assert.equal(detached.links.length, 0);
+    const canonical = deriveNexoraMVPExecutiveFlowChain({
+      focusedSubjectId: "org:acme:line",
+      catalog: company,
+    });
+    assert.equal(canonical.summaryLine, "Line 1");
+    assert.equal(canonical.summaryLine.includes("Capacity"), false);
+  });
 });

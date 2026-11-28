@@ -130,6 +130,8 @@ type Props = {
   readonly onAskObjectCard?: (question: string) => void;
   /** Canonical Manager Workspace for Learning produced by this surface. */
   readonly learningWorkspaceId?: string | null;
+  /** Workspace, demo profile, deck, and dataset revision. Real workspaces leave the profile empty. */
+  readonly managementScope?: string | null;
   /** False until Manager Workspace recovery has settled, and false for real workspaces. */
   readonly productFixturesPermitted?: boolean;
   readonly stageCatalogObjects?: readonly NexoraMVPStageObjectFixture[];

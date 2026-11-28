@@ -19,6 +19,7 @@ import type {
   CsvVerticalSliceInput,
 } from "./csvRealDataVerticalSlice.ts";
 import { csvCanonicalSourceContextId } from "./csvRealDataVerticalSlice.ts";
+import { MONTHLY_OPERATING_COST_KPI_ID } from "./demo/executiveOperationsKPIDefinitions.ts";
 
 export type CsvReimportMode = "new" | "replace" | "cancel";
 
@@ -119,6 +120,12 @@ export type CsvPublishedKpiObservation = Readonly<{
   unit: string;
   observedAt: string;
   committedAt: string;
+  /** Calendar month YYYY-MM. Independent of observedAt and committedAt. */
+  reportingMonth?: string;
+  /** Approved source mapping that published this observation. */
+  mappingId?: string;
+  /** Set when a later interpretation of the same source no longer publishes this KPI. */
+  supersededAt?: string | null;
 }>;
 
 function recordCsvPublishedKpiObservations(committed: CsvCommittedImport): void {
@@ -130,7 +137,9 @@ function recordCsvPublishedKpiObservations(committed: CsvCommittedImport): void 
   const next = [...csvPublishedKpiObservations];
   for (const kpi of kpis) {
     if (!Number.isFinite(kpi.value)) continue;
-    const identityKey = `${committed.sourceContextId}:${kpi.kpiId}:${kpi.nexoraObjectId}:${observedAt}`;
+    const identityKey = kpi.reportingMonth
+      ? `${committed.sourceContextId}:${kpi.kpiId}:${kpi.nexoraObjectId}:${kpi.reportingMonth}:${kpi.unit}`
+      : `${committed.sourceContextId}:${kpi.kpiId}:${kpi.nexoraObjectId}:${observedAt}`;
     const observation: CsvPublishedKpiObservation = Object.freeze({
       observationId: `csv:${committed.importId}:${kpi.kpiId}`,
       workspaceId: committed.workspaceId,
@@ -143,10 +152,14 @@ function recordCsvPublishedKpiObservations(committed: CsvCommittedImport): void 
       unit: kpi.unit,
       observedAt,
       committedAt: committed.committedAt,
+      ...(kpi.reportingMonth ? { reportingMonth: kpi.reportingMonth } : {}),
+      ...(committed.prepared.mapping.mappingId ? { mappingId: committed.prepared.mapping.mappingId } : {}),
     });
     const existingIndex = next.findIndex(
       (entry) =>
-        `${entry.sourceContextId}:${entry.kpiId}:${entry.nexoraObjectId}:${entry.observedAt}` === identityKey,
+        (entry.reportingMonth
+          ? `${entry.sourceContextId}:${entry.kpiId}:${entry.nexoraObjectId}:${entry.reportingMonth}:${entry.unit}`
+          : `${entry.sourceContextId}:${entry.kpiId}:${entry.nexoraObjectId}:${entry.observedAt}`) === identityKey,
     );
     if (existingIndex >= 0) {
       const existing = next[existingIndex]!;
@@ -162,11 +175,39 @@ function recordCsvPublishedKpiObservations(committed: CsvCommittedImport): void 
     }
     next.push(observation);
   }
+  const currentKpiIds = new Set(kpis.map((kpi) => kpi.kpiId));
+  for (let index = 0; index < next.length; index += 1) {
+    const entry = next[index]!;
+    if (
+      entry.workspaceId === committed.workspaceId &&
+      entry.sourceContextId === committed.sourceContextId &&
+      !currentKpiIds.has(entry.kpiId) &&
+      !entry.supersededAt
+    ) {
+      next[index] = Object.freeze({ ...entry, supersededAt: committed.committedAt });
+    }
+  }
   csvPublishedKpiObservations = Object.freeze(next);
 }
 
 export function listCsvPublishedKpiObservations(): readonly CsvPublishedKpiObservation[] {
   return csvPublishedKpiObservations;
+}
+
+/** One published monthly operating-cost actual. A different month or currency does not match. */
+export function readCsvPublishedMonthlyOperatingCost(input: {
+  readonly workspaceId: WorkspaceId;
+  readonly reportingMonth: string;
+  readonly currency: string;
+}): CsvPublishedKpiObservation | null {
+  const matches = csvPublishedKpiObservations.filter((entry) =>
+    entry.workspaceId === input.workspaceId &&
+    entry.kpiId === MONTHLY_OPERATING_COST_KPI_ID &&
+    entry.reportingMonth === input.reportingMonth &&
+    entry.unit === input.currency &&
+    !entry.supersededAt
+  );
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 /**
@@ -568,6 +609,8 @@ export type CsvRealDataImportExportedState = Readonly<{
   committed: readonly CsvCommittedImport[];
   pending: readonly CsvImportCandidate[];
   removed: readonly CsvRemovedSourceReference[];
+  /** Present on snapshots taken after KPI history became part of the import transaction. */
+  publishedKpiObservations?: readonly CsvPublishedKpiObservation[];
 }>;
 
 export function exportCsvRealDataImportState(): CsvRealDataImportExportedState {
@@ -575,6 +618,7 @@ export function exportCsvRealDataImportState(): CsvRealDataImportExportedState {
     committed: Object.freeze(Object.values(committedByWorkspace).flatMap((workspace) => Object.values(workspace))),
     pending: Object.freeze(Object.values(pendingByWorkspace).flatMap((workspace) => Object.values(workspace))),
     removed: Object.freeze(Object.values(removedByWorkspace).flatMap((workspace) => Object.values(workspace))),
+    publishedKpiObservations: Object.freeze(csvPublishedKpiObservations.map((entry) => Object.freeze({ ...entry }))),
   });
 }
 
@@ -638,6 +682,12 @@ export function hydrateCsvRealDataImportState(input: CsvRealDataImportExportedSt
   committedByWorkspace = groupByWorkspace(input.committed, (entry) => entry.sourceContextId);
   pendingByWorkspace = groupByWorkspace(input.pending, (entry) => entry.candidateId);
   removedByWorkspace = groupByWorkspace(input.removed, (entry) => entry.sourceId);
+  csvPublishedKpiObservations = Object.freeze(
+    input.publishedKpiObservations?.map((entry) => Object.freeze({ ...entry })) ?? [],
+  );
+  if (!input.publishedKpiObservations) {
+    for (const entry of input.committed) recordCsvPublishedKpiObservations(entry);
+  }
   notify("hydrate");
 }
 

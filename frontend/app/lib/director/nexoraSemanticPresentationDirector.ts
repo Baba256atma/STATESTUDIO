@@ -2,12 +2,15 @@
 
 import type { CanonicalCollectionMember, ManagerReference, PrimaryResponseOwner } from "@/app/lib/manager-object/nexoraNcaPost3SemanticScopeMultiEntityCanonicalCollectionWorkspaceIntelligence.ts";
 import {
+  focusSuppliedInteractionSubject,
   presentNexoraMVPExecutiveQueueCollection,
   selectNexoraMVPInteractionSubject,
   type NexoraMVPObjectInteractionCatalog,
   type NexoraMVPObjectInteractionState,
 } from "@/app/lib/nex-mvp/nexoraMVPObjectInteraction.ts";
 import type { ExecutiveQueueCategory } from "@/app/lib/spatial-presentation/executiveStageProductivityContract.ts";
+import { selectManagerDeck } from "@/app/lib/deck/nexoraDeckRegistryAuthority.ts";
+import { publishCausalInvestigationUiSelection } from "@/app/lib/scene-org/causalInvestigationUiSession.ts";
 
 export const nexoraSemanticPresentationDirectorIdentity =
   "DIR:1/SemanticPresentationDirectorStageIntentFoundation" as const;
@@ -54,11 +57,21 @@ export type NexoraDirectorPlan = Readonly<{
   reason: string;
   authority: typeof nexoraSemanticPresentationDirectorIdentity;
   preservesConversationTruth: true;
+  investigation?: NexoraDirectorInvestigation | null;
+}>;
+
+export type NexoraDirectorInvestigation = Readonly<{
+  deckId: string;
+  deckName: string;
+  investigationId: string;
+  hypothesisId: string;
+  canonicalObjectId: string;
 }>;
 
 export type NexoraDirectorSemanticInput = Readonly<{
   owner: PrimaryResponseOwner;
-  presentationRequest: "NONE" | "FOCUS" | "COLLECTION" | "RELATIONSHIP";
+  presentationRequest: "NONE" | "FOCUS" | "COLLECTION" | "RELATIONSHIP" | "INVESTIGATION";
+  investigation?: NexoraDirectorInvestigation | null;
   primaryReference: ManagerReference | null;
   references: readonly ManagerReference[];
   collectionKind: ExecutiveQueueCategory | null;
@@ -100,6 +113,32 @@ function noChange(input: NexoraDirectorSemanticInput, reason: string): NexoraDir
 /** Consumes resolved semantic structures only; it never receives manager text. */
 export function directNexoraPresentation(input: NexoraDirectorSemanticInput): NexoraDirectorPlan {
   const current = stageMode(input.currentStage);
+  if (input.presentationRequest === "INVESTIGATION" && input.investigation) {
+    const target = Object.freeze({
+      id: input.investigation.canonicalObjectId,
+      label: input.investigation.deckName,
+      kind: "object" as const,
+    });
+    return Object.freeze({
+      intent: "SHOW_CONTEXT",
+      primaryTarget: target,
+      targets: Object.freeze([target]),
+      collection: null,
+      relationship: null,
+      framing: "CONTEXT",
+      stageEffect: "CONTEXT",
+      currentStageMode: current,
+      desiredStageMode: current,
+      alreadySatisfied: false,
+      mutationRequired: false,
+      presentationRelevant: true,
+      businessMutationAllowed: false,
+      reason: "explicit-investigation-request",
+      authority: nexoraSemanticPresentationDirectorIdentity,
+      preservesConversationTruth: true,
+      investigation: input.investigation,
+    });
+  }
   if (input.owner === "COLLECTION_QUERY" && input.collectionKind && input.presentationRequest === "COLLECTION") {
     const targets = Object.freeze(input.collectionMembers.map(reference));
     if (targets.length === 0) return noChange(input, "canonical-collection-empty");
@@ -154,7 +193,13 @@ export function applyDirectorPlanToStage(input: {
 }): NexoraMVPObjectInteractionState {
   if (!input.plan.mutationRequired) return input.state;
   if (input.plan.intent === "FOCUS_OBJECT" && input.plan.primaryTarget) {
-    return selectNexoraMVPInteractionSubject(input.state, input.plan.primaryTarget.id, input.catalog);
+    const selected = selectNexoraMVPInteractionSubject(input.state, input.plan.primaryTarget.id, input.catalog);
+    if (selected.focusedSubject?.id === input.plan.primaryTarget.id) return selected;
+    return focusSuppliedInteractionSubject(input.state, {
+      id: input.plan.primaryTarget.id,
+      kind: "object",
+      label: input.plan.primaryTarget.label,
+    });
   }
   if (input.plan.intent === "SHOW_COLLECTION" && input.plan.collection) {
     return presentNexoraMVPExecutiveQueueCollection(
@@ -167,4 +212,18 @@ export function applyDirectorPlanToStage(input: {
     );
   }
   return input.state;
+}
+
+/** Opens the department Deck and investigation already named by the director plan. */
+export function commitNexoCausePresentation(workspaceId: string, plan: NexoraDirectorPlan): boolean {
+  const investigation = plan.investigation;
+  if (!investigation || plan.intent !== "SHOW_CONTEXT") return false;
+  const selected = selectManagerDeck(workspaceId, investigation.deckId);
+  if (!selected.ok) return false;
+  publishCausalInvestigationUiSelection(workspaceId, investigation.deckId, {
+    investigationId: investigation.investigationId,
+    hypothesisId: investigation.hypothesisId,
+    canonicalObjectId: investigation.canonicalObjectId,
+  });
+  return true;
 }

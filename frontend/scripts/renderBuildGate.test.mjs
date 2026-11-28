@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -275,6 +277,11 @@ test("the local build script still typechecks and the Render script uses the bou
   assert.match(script, /max-old-space-size=8192/);
   assert.match(script, /RENDER_BUILD_HEAP_MB/);
   assert.match(script, /planRenderBuildEntry/);
+  assert.match(script, /"\.next-render-build"/);
+  assert.match(script, /captureFrontendConfig/);
+  assert.match(script, /restoreFrontendConfig/);
+  assert.doesNotMatch(script, /join\(frontendRoot, "\.next-render-build"\)/);
+  assert.match(config, /must be a repository-relative path/);
   assert.doesNotMatch(script, /console\.error\(decision\.reason\)/);
   assert.doesNotMatch(script, /process\.env\.NEXORA_RENDER_BUILD\s*=/);
   assert.doesNotMatch(config, /ignoreBuildErrors:\s*true/);
@@ -394,4 +401,20 @@ test("a refusal without a reason still prints an explicit diagnostic", () => {
   });
   assert.equal(plan.message, "Render build refused.");
   assert.equal(plan.compile, false);
+});
+
+test("a failed custom dist build restores the captured TypeScript config", async () => {
+  const { captureFrontendConfig, restoreFrontendConfig } = await import("./renderBuildConfigGuard.mjs");
+  const root = mkdtempSync(join(tmpdir(), "nexora-render-config-"));
+  const tsconfig = join(root, "tsconfig.json");
+  const original = "{\n  \"include\": [\".next/types/**/*.ts\"]\n}\n";
+  writeFileSync(tsconfig, original);
+  const captured = captureFrontendConfig(root);
+  writeFileSync(tsconfig, `${original}\n"/Users/example/frontend/.next-render-build/types/**/*.ts"\n`);
+  try {
+    throw new Error("build failed");
+  } catch {
+    restoreFrontendConfig(captured);
+  }
+  assert.equal(readFileSync(tsconfig, "utf8"), original);
 });

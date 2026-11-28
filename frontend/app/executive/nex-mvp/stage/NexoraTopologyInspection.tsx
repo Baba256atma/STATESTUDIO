@@ -39,7 +39,7 @@ export function NexoraTopologyInspection({
     <section
       data-testid="nexora-topology-panel"
       data-topology-revalidation={revalidation}
-      style={{ display: "grid", gap: "0.25rem", maxWidth: "18rem", fontSize: "0.62rem" }}
+      style={{ display: "grid", gap: "0.25rem", maxWidth: "100%", minWidth: 0, overflowWrap: "anywhere", fontSize: "0.62rem" }}
     >
       <strong>Detected structure</strong>
       <span data-testid="nexora-topology-bus" data-topology-bus={analysis.busStatus}>
@@ -76,8 +76,12 @@ export function NexoraTopologyInspection({
         );
       })}
       <span data-testid="nexora-topology-selected" data-topology-selected={selectedType ?? "none"} data-topology-selected-hierarchy={selectedHierarchy ? "true" : "false"}>
-        Selected presentation: {selectedType ?? "none"}
-        {selected ? ` — ${selected.explanation}` : ""}
+        Configured layout: {selectedType ?? "none"}
+        {selected?.structuralStatus === "MATCH"
+          ? " This matches the detected structure."
+          : selected
+            ? ` Detected ${selected.hierarchy ? "organizational hierarchy" : selected.topologyType}: ${canonicalTopologyStatusLabel(selected.structuralStatus)}. ${selected.explanation}`
+            : ""}
       </span>
       {revalidation === "fallback" ? (
         <span data-testid="nexora-topology-fallback">The saved topology no longer matches the current graph.</span>

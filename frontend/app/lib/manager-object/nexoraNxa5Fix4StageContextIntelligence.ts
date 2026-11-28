@@ -188,7 +188,8 @@ export function isStageMembershipQuestion(utterance: string): boolean {
     /\bwhat can i see (?:here|on (?:the )?stage)\b/.test(text) ||
     /\bwhat is currently showing\b/.test(text) ||
     /\bwhich objects (?:are )?(?:visible|showing)\b/.test(text) ||
-    /\bobjects on (?:the )?stage\b/.test(text)
+    /\bobjects on (?:the )?stage\b/.test(text) ||
+    (/\bdata (?:objects?|sources?)\b/.test(text) && /\b(?:on|in) (?:the )?stage\b/.test(text))
   );
 }
 
@@ -318,6 +319,13 @@ export function projectAuthoritativeStageContext(input: {
   readonly lastAuthorizedPresentation?: LastAuthorizedPresentation | null;
   readonly goalLabel?: string | null;
   readonly presentationOptions?: DeriveNexoraMVPStageInteractionPresentationOptions;
+  /** Visible participants from the existing Deck Stage projection. Not a second inventory. */
+  readonly stageDataObjects?: readonly Readonly<{
+    id: string;
+    label: string;
+    canonicalKind?: string;
+    role?: "data-source" | "organizational-object" | "management-subject";
+  }>[];
 }): AuthoritativeStageContext {
   const state = input.runtimeState;
   if (!state) {
@@ -398,7 +406,26 @@ export function projectAuthoritativeStageContext(input: {
       : [...(focus ? [focus] : [])]
     ).filter((member, index, all) => all.findIndex((entry) => entry.id === member.id) === index),
   );
-  const visible = collection ? collectionActors : overviewActors;
+  const projectedDataObjects = Object.freeze(
+    (input.stageDataObjects ?? [])
+      .filter((entry) => entry.id.trim().length > 0 && entry.label.trim().length > 0)
+      .filter((entry, index, all) => all.findIndex((item) => item.id === entry.id) === index)
+      .map((entry) =>
+        Object.freeze({
+          id: entry.id,
+          label: entry.label,
+          kind: entry.canonicalKind ?? "data-source",
+          family: entry.role ?? "data-source",
+        }),
+      ),
+  );
+  const stageActors = collection ? collectionActors : overviewActors;
+  const visible = Object.freeze([
+    ...stageActors.filter(
+      (member) => !projectedDataObjects.some((entry) => entry.id === member.id),
+    ),
+    ...projectedDataObjects,
+  ]);
   const presentationType: StagePresentationType = collection
     ? "COLLECTION"
     : focus

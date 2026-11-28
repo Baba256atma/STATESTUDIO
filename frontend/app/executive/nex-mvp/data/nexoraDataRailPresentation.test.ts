@@ -87,7 +87,7 @@ test("manager validation copy explains the relevant missing field while raw diag
   const diagnostic = 'KPI "kpi.revenue.growth" is missing required metric "revenue.previousRevenue".';
   assert.equal(
     describeCsvImportValidationError(diagnostic),
-    "Nexora needs Previous Revenue before this data can be used for Revenue.",
+    "Validation failed. Missing required field: Previous Revenue. Expected meaning: Previous Revenue for Revenue. Affected contract: kpi.revenue.growth. Map a source column to that meaning, or ignore the other columns for this object.",
   );
   assert.match(diagnostic, /kpi\.revenue\.growth/);
 });

@@ -12,7 +12,7 @@ import test from "node:test";
 
 import { executeNexoraConversationalExperience } from "../conversational-control/conversationalExperienceOrchestrator.ts";
 import { projectDefaultNexoraMvpConversationalSubjects } from "../conversational-control/conversationalSubjectRegistry.ts";
-import { deriveNexoraMVPExecutiveIntelligenceContext, resolveNexoraMVPExecutiveIntelligence } from "./nexoraMVPExecutiveIntelligence.ts";
+import { deriveNexoraMVPExecutiveIntelligenceContext, resolveNexoraMVPExecutiveIntelligence, type NexoraMVPAdvisorViewModel } from "./nexoraMVPExecutiveIntelligence.ts";
 import { composeNexoraProfessionalAdvisorPresentation } from "./nexoraMVPProfessionalAdvisorPresentation.ts";
 import {
   NEXORA_EXI_EXPERIENCE_BOUNDARY,
@@ -334,4 +334,39 @@ test("Manager language stays non-technical", () => {
     pack.experience.nextAction.statement,
   ].join(" ");
   assert.doesNotMatch(blob, /RDI|PM:|EI:1|EXI|flowDomain|APP-4|CC:11|resolver|binding/);
+});
+
+test("catalog subject label stays Production when the fixture id is Capacity", () => {
+  const narrative = composeNexoraProfessionalAdvisorPresentation({
+    advisor: {
+      subjectId: "obj-capacity",
+      subjectLabel: "Production",
+      subjectKind: "object",
+      nextActions: [],
+    } as unknown as NexoraMVPAdvisorViewModel,
+  });
+  assert.equal(narrative.currentSubjectId, "obj-capacity");
+  assert.equal(narrative.currentSubjectLabel, "Production");
+  const experience = composeNexoraExecutiveIntelligenceExperience({
+    narrative,
+    presentationMode: "object",
+    liveOutcomeAvailable: false,
+    liveLearningAvailable: false,
+    cc11Live: false,
+    productFixturesPermitted: false,
+  });
+  const options = experience.options.statement ?? "";
+  const tradeoffs = experience.tradeoffs.statement ?? "";
+  assert.equal(options.includes("Capacity Expansion Plan"), false);
+  assert.equal(tradeoffs.includes("Capacity Expansion Plan"), false);
+  assert.match(options, /No evaluated option/);
+  const permitted = composeNexoraExecutiveIntelligenceExperience({
+    narrative,
+    presentationMode: "object",
+    liveOutcomeAvailable: false,
+    liveLearningAvailable: false,
+    cc11Live: false,
+    productFixturesPermitted: true,
+  });
+  assert.match(permitted.options.statement ?? "", /Capacity Expansion Plan/);
 });

@@ -74,6 +74,7 @@ export const NEXORA_KPI_COMPUTATION_ISSUE_CODES = Object.freeze([
   "ZERO_DENOMINATOR",
   "NON_FINITE_METRIC_VALUE",
   "INVALID_KPI_DEFINITION",
+  "INCOMPATIBLE_UNITS",
 ] as const);
 
 export type NexoraKPIComputationIssueCode =
@@ -204,9 +205,10 @@ function validateDefinition(
       { kpiId: definition.id, objectKey: definition.objectKey },
     );
   }
+  const minimumMetrics = definition.computationKind === "period-total" ? 1 : 2;
   if (
     !Array.isArray(definition.requiredMetrics) ||
-    definition.requiredMetrics.length < 2
+    definition.requiredMetrics.length < minimumMetrics
   ) {
     return kpiIssue(
       "INVALID_KPI_DEFINITION",
@@ -225,7 +227,22 @@ function computeValue(
   readonly ok: false;
   readonly issue: NexoraKPIComputationIssue;
 } {
-  if (right === 0) {
+  const divides = definition.computationKind !== "difference";
+  if (definition.id === "kpi.production.plan-attainment" && !(right > 0)) {
+    return {
+      ok: false,
+      issue: kpiIssue(
+        "ZERO_DENOMINATOR",
+        `KPI "${definition.id}" needs planned production greater than zero.`,
+        {
+          kpiId: definition.id,
+          objectKey: definition.objectKey,
+          metricKey: definition.requiredMetrics[1],
+        },
+      ),
+    };
+  }
+  if (divides && right === 0) {
     return {
       ok: false,
       issue: kpiIssue(
@@ -248,6 +265,12 @@ function computeValue(
     case "ratio-percent":
     case "score-percent":
       value = (left / right) * 100;
+      break;
+    case "period-total":
+      value = left;
+      break;
+    case "difference":
+      value = left - right;
       break;
     default:
       return {
@@ -336,6 +359,14 @@ export function computeNexoraKPIs(
       continue;
     }
 
+    // A complete month is decided by the CSV publication path, not by a bare fact.
+    if (definition.computationKind === "period-total") continue;
+
+    const metricPresent = definition.requiredMetrics.some((metricKey: string) =>
+      boundFacts.some((fact) => fact.objectKey === definition.objectKey && fact.metricKey === metricKey),
+    );
+    if (!metricPresent) continue;
+
     const metricFacts: NexoraBoundBusinessFact[] = [];
     let failed = false;
 
@@ -382,6 +413,21 @@ export function computeNexoraKPIs(
             objectKey: definition.objectKey,
             metricKey: foreign.metricKey,
             nexoraObjectId: foreign.nexoraObjectId,
+          },
+        ),
+      );
+      continue;
+    }
+
+    const units = new Set(metricFacts.map((fact) => fact.unit ?? ""));
+    if (units.size > 1) {
+      issues.push(
+        kpiIssue(
+          "INCOMPATIBLE_UNITS",
+          `KPI "${definition.id}" requires compatible units.`,
+          {
+            kpiId: definition.id,
+            objectKey: definition.objectKey,
           },
         ),
       );

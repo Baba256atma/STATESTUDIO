@@ -51,6 +51,8 @@ export type CausalEvidenceAvailability =
   | "UNAUTHORIZED"
   | "MISSING_SOURCE"
   | "MISSING_FIELD"
+  | "PERIOD_UNMATCHED"
+  | "AMBIGUOUS_ROW"
   | "MANAGER_REPORTED"
   | "ARCHIVED"
   | "CORRUPT"
@@ -78,6 +80,8 @@ export type CausalEvidenceItem = Readonly<{
   fieldName: string | null;
   measurementId: string | null;
   resolvedValue: string | null;
+  recordId: string | null;
+  selectionNote: string | null;
   unit: string | null;
   periodLabel: string | null;
   canonicalAttribute: string | null;
@@ -134,6 +138,8 @@ function blankItem(observation: CausalObservation, hypothesis: CausalHypothesis,
     fieldName: observation.datasetReference?.fieldName ?? null,
     measurementId: measurementId(observation.datasetReference?.fieldName ?? null),
     resolvedValue: null,
+    recordId: null,
+    selectionNote: null,
     unit: observation.unit,
     periodLabel: observation.periodLabel,
     canonicalAttribute: null,
@@ -155,6 +161,63 @@ function objectView(workspaceId: string, deckId: string, canonicalObjectId: stri
     return { objectState: "archived", objectName: object.displayName, canonicalAttribute: null, canonicalValue: null };
   }
   return { objectState: "active", objectName: object.displayName, canonicalAttribute: null, canonicalValue: null };
+}
+
+function selectEvidenceRecord(
+  workspaceId: string,
+  committed: NonNullable<ReturnType<typeof getCsvRealDataImport>>,
+  observation: CausalObservation,
+  sourceKey: string | null,
+):
+  | Readonly<{ status: "selected"; row: Record<string, string>; recordId: string }>
+  | Readonly<{ status: "PERIOD_UNMATCHED" | "AMBIGUOUS_ROW" | "MISSING_SOURCE"; note: string }> {
+  const parse = committed.prepared.parse;
+  if (!parse?.valid) {
+    return { status: "MISSING_SOURCE", note: "The committed file could not be read, so the value is withheld." };
+  }
+  const datasetId = observation.datasetReference?.datasetId ?? null;
+  if (observation.canonicalObjectId && sourceKey && datasetId) {
+    const links = getCanonicalObject(workspaceId, observation.canonicalObjectId)?.sourceLinks ?? [];
+    const linksForDataset = links.filter((link) => link.datasetId === datasetId);
+    if (linksForDataset.length > 0 && !linksForDataset.some((link) => link.sourceKey === sourceKey)) {
+      return { status: "MISSING_SOURCE", note: "That source key is not a confirmed link for this Object, so the value is withheld." };
+    }
+  }
+  const dates: string[] = observation.periodLabel?.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
+  const dateMapping = committed.prepared.mapping.mappings.find((mapping) =>
+    mapping.confirmed && !mapping.ignored && mapping.targetId === "date") ?? null;
+  if (dates.length > 0 && !dateMapping) {
+    return { status: "PERIOD_UNMATCHED", note: "The observation names a date, but the file has no confirmed date field, so the value is withheld." };
+  }
+  const dateIndex = dateMapping ? parse.columns.findIndex((column) => column.name === dateMapping.sourceColumn) : -1;
+  const cellsOf = (record: (typeof parse.records)[number]) => record.values.map((value) =>
+    typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim());
+  const matches = parse.records.filter((record) => {
+    const cells = cellsOf(record);
+    if (sourceKey && !cells.includes(sourceKey)) return false;
+    if (dates.length === 0) return Boolean(sourceKey) || parse.records.length === 1;
+    const date = dateIndex >= 0 ? (cells[dateIndex] ?? "").slice(0, 10) : "";
+    return dates.includes(date);
+  });
+  if (!sourceKey && dates.length === 0 && parse.records.length > 0) {
+    const record = parse.records[0]!;
+    const row: Record<string, string> = {};
+    parse.columns.forEach((column, index) => { row[column.name] = cellsOf(record)[index] ?? ""; });
+    return { status: "selected", row, recordId: record.recordId };
+  }
+  if (matches.length === 0) {
+    return dates.length > 0
+      ? { status: "PERIOD_UNMATCHED", note: "No row for this source key falls in the observation period, so the value is withheld." }
+      : { status: "MISSING_SOURCE", note: "No row matches the saved source key, so the value is withheld." };
+  }
+  if (matches.length > 1) {
+    return { status: "AMBIGUOUS_ROW", note: "More than one row matches this source key and period, so the value is withheld." };
+  }
+  const record = matches[0]!;
+  const row: Record<string, string> = {};
+  const cells = cellsOf(record);
+  parse.columns.forEach((column, index) => { row[column.name] = cells[index] ?? ""; });
+  return { status: "selected", row, recordId: record.recordId };
 }
 
 function resolveItem(workspaceId: string, deckId: string, hypothesis: CausalHypothesis, observation: CausalObservation): CausalEvidenceItem {
@@ -194,13 +257,24 @@ function resolveItem(workspaceId: string, deckId: string, hypothesis: CausalHypo
     const availability = snapshot.reason === "dataset-deleted" ? "DELETED" : snapshot.reason === "malformed-dataset" ? "CORRUPT" : "MISSING";
     return Object.freeze({ ...base, ...object, availability, currentImportId: assigned.importId });
   }
-  const row = reference.sourceKey ? snapshot.value.rows.find((candidate) => Object.values(candidate).includes(reference.sourceKey as string)) ?? null : snapshot.value.rows[0] ?? null;
-  if (reference.sourceKey && !row) return Object.freeze({ ...base, ...object, availability: "MISSING_SOURCE", currentImportId: snapshot.value.importId });
   if (reference.fieldName && !snapshot.value.columns.includes(reference.fieldName)) {
     return Object.freeze({ ...base, ...object, availability: "MISSING_FIELD", currentImportId: snapshot.value.importId });
   }
+  const selected = selectEvidenceRecord(workspaceId, assigned, observation, reference.sourceKey);
+  if (selected.status !== "selected") {
+    return Object.freeze({
+      ...base,
+      ...object,
+      availability: selected.status,
+      currentImportId: snapshot.value.importId,
+      selectionNote: selected.note,
+      resolvedValue: null,
+      recordId: null,
+    });
+  }
+  const row = selected.row;
   const fieldName = reference.fieldName;
-  const resolvedValue = fieldName && row ? row[fieldName] ?? null : null;
+  const resolvedValue = fieldName ? row[fieldName] ?? null : null;
   if (fieldName && (resolvedValue == null || resolvedValue.length === 0)) {
     return Object.freeze({ ...base, ...object, availability: "MISSING_FIELD", currentImportId: snapshot.value.importId });
   }
@@ -225,6 +299,8 @@ function resolveItem(workspaceId: string, deckId: string, hypothesis: CausalHypo
     fieldName,
     measurementId: attribute,
     resolvedValue,
+    recordId: selected.recordId,
+    selectionNote: null,
     canonicalAttribute,
     canonicalValue,
     comparisonStatus,

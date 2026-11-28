@@ -14,6 +14,7 @@ import { projectExecutiveSourceIntelligence } from "../data-reality/executiveSou
 import { listNexoraLiveConnections } from "../data-reality/liveDataConnectionStore.ts";
 import { CSV_MAPPING_TARGETS, type CsvColumnMapping, type CsvMappingReview } from "../data-reality/csvRealDataVerticalSlice.ts";
 import { resolveSemanticCandidates, type SemanticCandidateResolution } from "../data-reality/semanticCandidateIntelligence.ts";
+import { demoProfileVisible } from "../demo-profile/demoProfileOwnership.ts";
 import type { WorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 
 export const nexoraAdvisorDataContextIdentity = "DATA-ADV:1/AdvisorDataContext" as const;
@@ -256,10 +257,25 @@ function projectPending(entry: CsvImportCandidate): AdvisorDataSource {
   });
 }
 
+function demoOwnedImportProfile(importId: string): "manufacturing" | "project" | null {
+  const owned = /^demo-profile:(manufacturing|project):/.exec(importId);
+  return owned?.[1] === "manufacturing" || owned?.[1] === "project" ? owned[1] : null;
+}
+
 export function projectAdvisorDataContext(workspaceId: WorkspaceId): AdvisorDataContext {
-  const committed = listCsvRealDataImports(workspaceId).map(projectCommitted);
-  const pending = listCsvImportCandidates(workspaceId).map(projectPending);
-  const historical = listCsvRemovedSourceReferences(workspaceId).map(projectHistorical);
+  const visibleToAdvisor = (importId: string) => {
+    const owned = demoOwnedImportProfile(importId);
+    return owned == null || demoProfileVisible(workspaceId, owned);
+  };
+  const committed = listCsvRealDataImports(workspaceId)
+    .filter((entry) => visibleToAdvisor(entry.importId))
+    .map(projectCommitted);
+  const pending = listCsvImportCandidates(workspaceId)
+    .filter((entry) => visibleToAdvisor(entry.input.importId))
+    .map(projectPending);
+  const historical = listCsvRemovedSourceReferences(workspaceId)
+    .filter((entry) => visibleToAdvisor(entry.importId))
+    .map(projectHistorical);
   const connected = listNexoraLiveConnections(workspaceId).map((connection) => Object.freeze({
     sourceContextId: `live:${connection.connectionId}`,
     sourceType: "connected" as const,

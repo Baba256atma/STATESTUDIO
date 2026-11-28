@@ -1379,6 +1379,25 @@ function stableObjectAnchor(
 }
 
 /**
+ * Focus a subject the manager already identified.
+ * Used when the id is a canonical Object or source rather than an MVP catalog entry.
+ * Does not create Objects, approve KPIs, or rewrite the navigation trail.
+ */
+export function focusSuppliedInteractionSubject(
+  state: NexoraMVPObjectInteractionState,
+  subject: NexoraMVPInteractionSubject,
+): NexoraMVPObjectInteractionState {
+  return Object.freeze({
+    ...state,
+    mode: subject.kind === "object" ? "object-focused" as const : "context-focused" as const,
+    selectedSubject: subject,
+    focusedSubject: subject,
+    collectionContext: null,
+    preparationContext: null,
+  });
+}
+
+/**
  * Select a validated subject. Invalid IDs are ignored (state unchanged).
  * Preserves workspace, presentation state, and environment intent.
  *
@@ -1780,6 +1799,43 @@ export function executiveSubjectRemainsInCatalog(
 ): boolean {
   if (subjectId == null) return true;
   return catalogObjectIds.includes(subjectId);
+}
+
+/** Keep a selected subject when the active catalog still contains it, using that catalog's label. */
+function suppliedCanonicalIdentity(
+  subject: NexoraMVPInteractionSubject | null | undefined,
+): boolean {
+  const id = subject?.id ?? "";
+  return id.startsWith("org:") || id.startsWith("csv:");
+}
+
+export function alignExecutiveInteractionToCatalog(
+  state: NexoraMVPObjectInteractionState,
+  catalog: NexoraMVPObjectInteractionCatalog,
+): NexoraMVPObjectInteractionState {
+  const subjectId = state.focusedSubject?.id ?? state.selectedSubject?.id ?? null;
+  if (subjectId == null) return state;
+  const object =
+    catalog.objects.find((entry) => entry.id === subjectId) ??
+    catalog.contextSubjects.find((entry) => entry.id === subjectId);
+  if (!object) {
+    // Canonical Object and committed source identities are not MVP catalog rows.
+    // Workspace lifecycle owns their removal; catalog alignment must not replace them with Overview.
+    if (suppliedCanonicalIdentity(state.focusedSubject) || suppliedCanonicalIdentity(state.selectedSubject)) {
+      return state;
+    }
+    return resetNexoraMVPObjectInteractionOverview(state);
+  }
+  const relabel = (subject: NexoraMVPObjectInteractionState["focusedSubject"]) => {
+    if (subject?.id !== object.id || subject.label === object.label) return subject;
+    return Object.freeze({ id: object.id, kind: object.kind, label: object.label });
+  };
+  const focusedSubject = relabel(state.focusedSubject);
+  const selectedSubject = relabel(state.selectedSubject);
+  if (focusedSubject === state.focusedSubject && selectedSubject === state.selectedSubject) {
+    return state;
+  }
+  return Object.freeze({ ...state, focusedSubject, selectedSubject });
 }
 
 export function resetNexoraMVPObjectInteractionOverview(
@@ -3226,6 +3282,17 @@ export function deriveNexoraMVPStageInteractionPresentation(
     visibleBreadcrumbSubjects.length > 0
       ? visibleBreadcrumbSubjects
       : state.trail.filter((entry) => entry.kind === "object");
+  const focusedCrumb =
+    state.mode !== "overview" &&
+    state.focusedSubject?.kind === "object" &&
+    state.focusedSubject.id !== "executive-overview" &&
+    !breadcrumbTail.some((entry) => entry.id === state.focusedSubject?.id)
+      ? [Object.freeze({
+          id: state.focusedSubject.id,
+          kind: "object" as const,
+          label: state.focusedSubject.label,
+        })]
+      : [];
 
   const nextBestAction = resolveNexoraMVPNextBestActions(
     state,
@@ -3245,7 +3312,7 @@ export function deriveNexoraMVPStageInteractionPresentation(
     scene: adjustedScene,
     contextNodes,
     contextConnections,
-    breadcrumb: Object.freeze([breadcrumbRoot, ...breadcrumbTail]),
+    breadcrumb: Object.freeze([breadcrumbRoot, ...breadcrumbTail, ...focusedCrumb]),
     canStepBack:
       state.mode === "context-focused" ||
       canStepBackExecutiveStage2DNavigationTrail(navigationTrail),

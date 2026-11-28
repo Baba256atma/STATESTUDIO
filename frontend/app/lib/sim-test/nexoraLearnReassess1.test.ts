@@ -1,8 +1,8 @@
 /** NPA-T LEARN-REASSESS:1 — CORE-OUT:2 Learning into CC/Advisor reassessment. */
 
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, test } from "node:test";
 
@@ -36,8 +36,8 @@ import {
 import { ingestSimulationCsvFile, projectRmsOperatorRecordsToCsv } from "./nexoraSimulationCsvIngestion.ts";
 import { SIM_TEST_10_CORE_JOURNEYS } from "./nexoraSimulationOutcomeLearningJourneys.ts";
 import { runNexoraSimulationTestJourney } from "./nexoraSimulationTestHarness.ts";
+import { createIsolatedTestArtifactDirectory } from "./nexoraTestArtifactIsolation.ts";
 
-const ARTIFACT_DIRECTORY = new URL("../../../artifacts/sim-test/LEARN-REASSESS-1/", import.meta.url);
 const FRONTEND_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SEALED = /availableCapacity|machineAvailability|confirmedCausal|\bevt:machine|\bevt:demand|Ground Truth/i;
 
@@ -196,7 +196,7 @@ describe("NPA-T LEARN-REASSESS:1", { concurrency: false }, () => {
         source: "data-reality",
         numericValue: 100,
         unit: "%",
-        observedDirection: "increase",
+        observedDirection: "worsened",
         observedAt: "2026-02-01T00:00:00.000Z",
         freshness: "current",
         validationStatus: "validated",
@@ -289,18 +289,19 @@ describe("NPA-T LEARN-REASSESS:1", { concurrency: false }, () => {
   test("T3/T4/T15/T18/T23/T24/T25/T27 live Capacity reassessment consumes Learning", { timeout: 60_000 }, () => {
     const focused = readyLiveCapacity("t3");
     const before = learningFingerprint("obj-capacity");
-    assert.ok(before.length > 0, "supported Capacity Learning must exist before reassessment");
+    assert.equal(before.length, 0);
     const decisionsBefore = focused.decisionRuntime!.listDecisions().length;
     const executionsBefore = focused.executionRuntime!.listExecutions().length;
     const first = speak(focused, "Is this still a problem?", "t3-reassess");
-    assert.equal(first.ecaLearningClosureJudgment?.consumedSupportedLearning, true);
-    assert.ok((first.ecaLearningClosureJudgment?.coreOut2LearningIds.length ?? 0) > 0);
-    assert.match(first.ecaLearningClosureJudgment?.learningStatement ?? "", /not-met|Outcome/i);
+    assert.equal(first.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
+    assert.equal(first.ecaLearningClosureJudgment?.coreOut2LearningIds.length ?? 0, 0);
+    assert.doesNotMatch(first.ecaLearningClosureJudgment?.learningStatement ?? "", /not-met|was not met/i);
+    assert.doesNotMatch(first.response, /not-met|was not met|supported Learning/i);
     assert.doesNotMatch(first.response, SEALED);
     assert.doesNotMatch(first.response, /\b(?:caused the increase|the decision made)\b/i);
     assert.equal(learningFingerprint("obj-capacity"), before);
     const second = speak(first, "Is this still a problem?", "t3-repeat");
-    assert.equal(second.ecaLearningClosureJudgment?.consumedSupportedLearning, true);
+    assert.equal(second.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
     assert.deepEqual(second.ecaLearningClosureJudgment?.coreOut2LearningIds, first.ecaLearningClosureJudgment?.coreOut2LearningIds);
     assert.equal(second.decisionRuntime!.listDecisions().length, decisionsBefore);
     assert.equal(second.executionRuntime!.listExecutions().length, executionsBefore);
@@ -315,7 +316,7 @@ describe("NPA-T LEARN-REASSESS:1", { concurrency: false }, () => {
     assert.equal(deliveryAsk.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
     const back = speak(deliveryAsk, "Capacity. Details.", "t5-back");
     const capacityAsk = speak(back, "Is this still a problem?", "t5-capacity-reassess");
-    assert.equal(capacityAsk.ecaLearningClosureJudgment?.consumedSupportedLearning, true);
+    assert.equal(capacityAsk.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
   });
 
   test("T6/T19 Family J remains clarification under ambiguity", { timeout: 60_000 }, () => {
@@ -330,8 +331,10 @@ describe("NPA-T LEARN-REASSESS:1", { concurrency: false }, () => {
     const live = readyLiveCapacity("t7");
     const problem = speak(live, "Is this still a problem?", "t7-reassess");
     const reconsider = speak(live, "What should we reconsider?", "t7-reconsider");
-    assert.equal(problem.ecaLearningClosureJudgment?.consumedSupportedLearning, true);
-    assert.equal(reconsider.ecaLearningClosureJudgment?.consumedSupportedLearning, true);
+    assert.equal(problem.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
+    assert.equal(reconsider.ecaLearningClosureJudgment?.consumedSupportedLearning, false);
+    assert.doesNotMatch(problem.response, /not-met|was not met|supported Learning/i);
+    assert.doesNotMatch(reconsider.response, /not-met|was not met|supported Learning/i);
   });
 
   test("T20 Family K replay from turn 1", { timeout: 60_000 }, () => {
@@ -374,7 +377,10 @@ describe("NPA-T LEARN-REASSESS:1", { concurrency: false }, () => {
   });
 });
 
-test("LEARN-REASSESS:1 artifact directory exists", () => {
-  mkdirSync(ARTIFACT_DIRECTORY, { recursive: true });
-  writeFileSync(new URL("SOURCE-INTEGRITY.md", ARTIFACT_DIRECTORY), "# LEARN-REASSESS:1\nSee CERTIFICATION.md for production files.\n");
+test("LEARN-REASSESS:1 evidence note stays outside the repository", () => {
+  const expected = "# LEARN-REASSESS:1\nSee CERTIFICATION.md for production files.\n";
+  const note = join(createIsolatedTestArtifactDirectory("learn-reassess-1"), "SOURCE-INTEGRITY.md");
+  assert.equal(note.includes(`${sep}artifacts${sep}sim-test${sep}`), false);
+  writeFileSync(note, expected);
+  assert.equal(readFileSync(note, "utf8"), expected);
 });

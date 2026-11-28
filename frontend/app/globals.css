@@ -599,6 +599,25 @@ html[data-theme="day"] .nexora-secondary-cta:hover {
   border-radius: 999px;
 }
 
+[data-testid="nexora-subject-operation"] {
+  scrollbar-width: thin;
+  scrollbar-color: var(--nx-muted) transparent;
+}
+
+[data-testid="nexora-subject-operation"]::-webkit-scrollbar {
+  width: 8px;
+}
+
+[data-testid="nexora-subject-operation"]::-webkit-scrollbar-thumb {
+  background: var(--nx-muted);
+  border-radius: 8px;
+}
+
+[data-testid="nexora-subject-operation"] button:focus-visible {
+  outline: 2px solid var(--nx-accent);
+  outline-offset: 2px;
+}
+
 .nx-assistant-panel-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.52);
 }

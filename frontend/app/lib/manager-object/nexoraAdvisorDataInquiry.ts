@@ -4,7 +4,30 @@
  */
 import type { CsvSemanticClarification, CsvSemanticClarificationResult } from "../data-reality/csvSemanticUnderstanding.ts";
 import { applyCsvSemanticClarification } from "../data-reality/csvSemanticUnderstanding.ts";
-import { getCsvImportCandidate, saveCsvImportCandidate } from "../data-reality/csvRealDataImportStore.ts";
+import { getCsvImportCandidate, listCsvRealDataImports, saveCsvImportCandidate } from "../data-reality/csvRealDataImportStore.ts";
+import { answerAccountsPayableInquiry } from "../data-reality/accountsPayableKpiFormula.ts";
+import { computeNexoraKPI } from "../data-reality/kpiComputation.ts";
+import { getExecutiveOperationsKpiDefinitions } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
+import {
+  CSV_MAPPING_TARGETS,
+  productionQuantityAggregate,
+  type CsvColumnMapping,
+  type CsvParseResult,
+  type CsvPreparedImport,
+} from "../data-reality/csvRealDataVerticalSlice.ts";
+import { listWorkspaceDecks } from "../deck/nexoraDeckRegistry.ts";
+import { listCanonicalObjects, type CanonicalOrganizationalObject } from "../scene-org/canonicalObjectRegistry.ts";
+import {
+  listCausalHypotheses,
+  listCausalInvestigations,
+  listCausalObservations,
+} from "../scene-org/canonicalCausalInvestigationDomain.ts";
+import { resolveCausalInvestigationEvidence, type CausalEvidenceItem } from "../scene-org/causalInvestigationEvidenceResolver.ts";
+import { getCanonicalObjectKpiSelection } from "../scene-org/canonicalObjectKpiSelection.ts";
+import { listManagerDeckDatasetIds } from "../deck/nexoraDeckDatasetReferenceAuthority.ts";
+import { NEXORA_EXECUTIVE_DECK_ID } from "../deck/nexoraDeckIdentityContract.ts";
+import { managerDeckWorkspaceEligible } from "../deck/nexoraDeckRegistryAuthority.ts";
+import { readActiveDeckId } from "../deck/nexoraDeckRegistry.ts";
 import {
   compactDataToken,
   projectAdvisorDataContext,
@@ -51,7 +74,9 @@ export type AdvisorDataConversationKind =
   | "field-values"
   | "analytical-capability"
   | "evidence-relevance"
-  | "bounded-interpretation";
+  | "bounded-interpretation"
+  | "production-performance"
+  | "production-unavailable";
 
 export type AdvisorDataInquiryDiagnostics = Readonly<{
   dataConversationIntent: AdvisorDataConversationKind | null;
@@ -187,6 +212,7 @@ function isCsvContentAsk(query: string): boolean {
 }
 
 function isDataLibraryInventoryRequest(query: string): boolean {
+  if (/\bdata (?:sources?|objects?)\b/.test(query) && /\b(?:on|in) (?:the )?stage\b/.test(query)) return false;
   if (isBusinessCollectionAsk(query) || isObjectDataAskNotLibrary(query)) return false;
   if (isCsvContentAsk(query) && !/\bdata library\b/.test(query)) return false;
   if (!hasCsvOrLibraryTarget(query)) return false;
@@ -245,6 +271,27 @@ function joinNames(names: readonly string[]): string {
 export function classifyAdvisorDataConversation(utterance: string): AdvisorDataConversationKind | null {
   const query = prepared(utterance);
   if (!query) return null;
+  if (/\bproduction line\b/.test(query) || /\bwhich line performed\b/.test(query)) return "production-unavailable";
+  if (/\bwhat caused the production\b/.test(query) || /\bwhy did production\b/.test(query) || /\bcause of the production\b/.test(query)) {
+    return "production-unavailable";
+  }
+  if (/\bwhat should management do\b/.test(query) || (/\bwhat should we do\b/.test(query) && /\bproduction\b/.test(query))) {
+    return "production-unavailable";
+  }
+  if (
+    /\bhow much did we plan to produce\b/.test(query) ||
+    /\bhow much did we actually produce\b/.test(query) ||
+    /\bdid (?:we|production) meet (?:its |the )?(?:production )?target\b/.test(query) ||
+    /\bproduction variance\b/.test(query) ||
+    /\bpercentage of the (?:production )?plan\b/.test(query) ||
+    /\bpercent(?:age)? of (?:its|their|this|that|a|an|the) (?:production )?plan\b/.test(query) ||
+    /\b(?:share|portion) of (?:its|their|the) (?:production )?plan\b/.test(query) ||
+    /\bproduction plan\b.*\b(?:achieve|achieved|attainment)\b/.test(query) ||
+    /\b(?:achieve|achieved)\b.*\bproduction plan\b/.test(query) ||
+    /\bplan attainment\b/.test(query)
+  ) {
+    return "production-performance";
+  }
   if (
     /\b(?:can|does|could) (?:this|the|my|our) (?:csv|file|data(?: source)?|source)\b/.test(query) &&
     /\b(?:support|tell (?:us|me) about|evidence|help (?:with|us understand)|capacity gap|problem)\b/.test(query)
@@ -773,6 +820,605 @@ function missingDataAnswer(context: AdvisorDataContext, utterance: string): stri
   return `${haveText}, but I don't see an accepted ${topic} data source. We would need ${topic} evidence before assessing that hypothesis confidently.`;
 }
 
+function formatMeasured(value: number): string {
+  if (!Number.isFinite(value)) return "unavailable";
+  const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+function productionScopeIds(
+  workspaceId: WorkspaceId,
+  override: readonly string[] | null | undefined,
+): readonly string[] | null {
+  if (override === null) return null;
+  if (override) return override;
+  if (!managerDeckWorkspaceEligible(workspaceId)) return null;
+  const deckId = readActiveDeckId(workspaceId) ?? NEXORA_EXECUTIVE_DECK_ID;
+  return listManagerDeckDatasetIds(workspaceId, deckId);
+}
+
+function productionInquiryAnswer(input: Readonly<{
+  workspaceId: WorkspaceId;
+  utterance: string;
+  kind: "production-performance" | "production-unavailable";
+  authorizedSourceIds?: readonly string[] | null;
+  focusedSourceContextId: string | null;
+}>): string {
+  if (input.kind === "production-unavailable") {
+    if (/\bproduction line\b/.test(input.utterance) || /\bwhich line\b/.test(input.utterance)) {
+      return "This dataset has no production-line field, so a comparison across production lines is unavailable.";
+    }
+    if (/\bcaused\b/.test(input.utterance) || /\bwhy did\b/.test(input.utterance)) {
+      return "This dataset does not establish a cause. Planned quantity, actual quantity, defects, and cost remain separate observations.";
+    }
+    return "I can describe the verified production gap. Opening a Problem, Scenario, Decision, or Execution remains a separate manager action.";
+  }
+
+  const allowed = productionScopeIds(input.workspaceId, input.authorizedSourceIds);
+  const imports = listCsvRealDataImports(input.workspaceId).filter((entry) => {
+    if (allowed && !allowed.includes(entry.sourceContextId)) return false;
+    if (input.focusedSourceContextId && entry.sourceContextId !== input.focusedSourceContextId) return false;
+    const records = entry.prepared.handoff?.dataset.records ?? [];
+    return records.some((record) =>
+      record.metricKey === "plannedProduction" ||
+      record.metricKey === "actualProduction" ||
+      record.metricKey === "defectiveUnits",
+    );
+  });
+  if (imports.length === 0) {
+    return allowed
+      ? "This deck has no confirmed production dataset, so I will not use a dataset from another deck."
+      : "I do not have a confirmed production dataset in this workspace.";
+  }
+  if (imports.length > 1) {
+    return `More than one production dataset is in scope: ${imports.map((entry) => entry.prepared.fileName).join(", ")}. Name the file I should use.`;
+  }
+  const current = imports[0]!;
+  const records = current.prepared.handoff?.dataset.records ?? [];
+  const fact = (metricKey: string) => records.find((record) => record.objectKey === "production" && record.metricKey === metricKey) ?? null;
+  const provenance = current.prepared.handoff?.factProvenance.find((entry) =>
+    entry.objectKey === "production" && (entry.metricKey === "plannedProduction" || entry.metricKey === "actualProduction"),
+  )?.provenance ?? null;
+  const planned = fact("plannedProduction");
+  const actual = fact("actualProduction");
+  const variance = current.prepared.dataReality?.kpis.find((entry) => entry.kpiId === "kpi.production.variance") ?? null;
+  const attainment = current.prepared.dataReality?.kpis.find((entry) => entry.kpiId === "kpi.production.plan-attainment") ?? null;
+  const attainmentIssue = current.prepared.dataReality?.kpiIssues.find((entry) => entry.kpiId === "kpi.production.plan-attainment") ?? null;
+  const period = provenance?.reportingPeriod ?? "unspecified period";
+  const product = provenance?.productScope ?? "no single product scope";
+  const unit = provenance?.unitStatus === "confirmed" ? "confirmed" : "unknown until a manager confirms it";
+  const rows = provenance?.contributingSourceRecordIds?.join(", ") || "none recorded";
+  const dataset = current.prepared.handoff?.dataset;
+  const evidence = `Period ${period}. Product ${product}. Unit ${unit}. Dataset ${current.prepared.fileName}, id ${dataset?.id ?? "unspecified"}, version ${dataset?.version ?? "unspecified"}, import ${current.importId}. Contributing rows ${rows}. Validation ${current.prepared.dataReality?.status ?? "unavailable"}.`;
+  const query = input.utterance;
+  if (/\bplan to produce\b/.test(query)) {
+    return planned
+      ? `Planned production is ${formatMeasured(planned.value)}. ${evidence} Definition: sum of Planned Production for additive rows in one period and product scope.`
+      : `Planned production is unavailable. ${evidence}`;
+  }
+  if (/\bactually produce\b/.test(query)) {
+    return actual
+      ? `Actual production is ${formatMeasured(actual.value)}. ${evidence} Definition: sum of Actual Production for additive rows in one period and product scope.`
+      : `Actual production is unavailable. ${evidence}`;
+  }
+  if (/\bvariance\b/.test(query)) {
+    return variance
+      ? `Production variance is ${formatMeasured(variance.value)}. Definition: Actual Production − Planned Production. A positive result means production exceeded the plan, zero means it matched the plan, and a negative result means production was below the plan. Capacity utilization stays a separate metric. ${evidence}`
+      : `Production variance is unavailable. ${evidence}`;
+  }
+  if (/\bpercentage\b/.test(query) || /\battainment\b/.test(query)) {
+    return attainment
+      ? `Production plan attainment is ${formatMeasured(attainment.value)}%. Definition: (Actual Production / Planned Production) × 100. This measures the share of the production plan achieved. Capacity utilization stays a separate metric. ${evidence}`
+      : `Production plan attainment is unavailable${attainmentIssue ? `: ${attainmentIssue.message}` : ""}. ${evidence}`;
+  }
+  if (!variance || !planned || !actual) {
+    return `Whether production met the plan is unavailable. ${evidence}`;
+  }
+  const comparison = variance.value === 0
+    ? "Production matched the plan."
+    : variance.value > 0
+      ? `Production exceeded the plan by ${formatMeasured(variance.value)}.`
+      : `Production was below the plan by ${formatMeasured(Math.abs(variance.value))}.`;
+  const attainmentText = attainment
+    ? ` Plan attainment is ${formatMeasured(attainment.value)}%.`
+    : attainmentIssue
+      ? ` Plan attainment is unavailable: ${attainmentIssue.message}`
+      : "";
+  return `${comparison}${attainmentText} ${evidence}`;
+}
+
+const PLAN_ATTAINMENT_KPI_ID = "kpi.production.plan-attainment";
+const PRODUCTION_VARIANCE_KPI_ID = "kpi.production.variance";
+
+function planAttainmentDefinition() {
+  return getExecutiveOperationsKpiDefinitions().find((definition) => definition.id === PLAN_ATTAINMENT_KPI_ID) ?? null;
+}
+
+function productionKpiDefinition(kpiId: string) {
+  return getExecutiveOperationsKpiDefinitions().find((definition) => definition.id === kpiId) ?? null;
+}
+
+export function requestedProductionKpiId(
+  utterance: string,
+): typeof PLAN_ATTAINMENT_KPI_ID | typeof PRODUCTION_VARIANCE_KPI_ID | "ambiguous" | "unspecified" {
+  const query = prepared(utterance);
+  const variance = /\bvariance\b/.test(query);
+  const attainment = /\bplan attainment\b/.test(query)
+    || (/\bpercent(?:age)?\b/.test(query) && /\bplan\b/.test(query))
+    || /\b(?:share|portion) of\b/.test(query) && /\bplan\b/.test(query)
+    || (/\bproduction plan\b/.test(query) && /\b(?:achieve|achieved|attainment)\b/.test(query))
+    || (/\b(?:achieve|achieved)\b/.test(query) && /\bproduction plan\b/.test(query));
+  if (variance && attainment) return "ambiguous";
+  if (variance) return PRODUCTION_VARIANCE_KPI_ID;
+  if (attainment) return PLAN_ATTAINMENT_KPI_ID;
+  return "unspecified";
+}
+
+function explicitProductionDates(utterance: string): Readonly<{ from: string; to: string }> | null {
+  const dates = utterance.match(/\d{4}-\d{2}-\d{2}/g);
+  if (!dates || dates.length === 0) return null;
+  const sorted = [...dates].sort();
+  return Object.freeze({ from: sorted[0]!, to: sorted[sorted.length - 1]! });
+}
+
+function phrasePresent(utterance: string, phrase: string): boolean {
+  const name = phrase.trim();
+  if (name.length < 2) return false;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^A-Za-z0-9])${escaped}(?:[^A-Za-z0-9]|$)`, "i").test(utterance);
+}
+
+function extractedObjectName(utterance: string): string | null {
+  const patterns = [
+    /\bdid\s+([A-Za-z0-9][^?.!]{0,80}?)\s+achieve\b/i,
+    /\bplan attainment for\s+([A-Za-z0-9][^?.!]{0,80}?)(?=\s+during|\s+this|\s+in|[?.!]|$)/i,
+    /\bproduction plan for\s+([A-Za-z0-9][^?.!]{0,80}?)(?=\s+during|\s+this|\s+in|[?.!]|$)/i,
+  ];
+  for (const pattern of patterns) {
+    const name = utterance.match(pattern)?.[1]?.trim().replace(/[.?!]+$/g, "") ?? "";
+    if (!name || /^(?:we|it|they|them|production|the|this|that|its|their|a|an)$/i.test(name)) continue;
+    return name;
+  }
+  return null;
+}
+
+function resolveNamedProductionObject(
+  workspaceId: WorkspaceId,
+  utterance: string,
+):
+  | { readonly status: "none" }
+  | { readonly status: "missing"; readonly name: string }
+  | { readonly status: "ambiguous"; readonly name: string; readonly objects: readonly CanonicalOrganizationalObject[] }
+  | { readonly status: "resolved"; readonly object: CanonicalOrganizationalObject } {
+  const objects = listCanonicalObjects(workspaceId).filter((object) => object.lifecycleStatus === "ACTIVE");
+  const hits = objects.filter((object) => phrasePresent(utterance, object.displayName));
+  const matches = hits.filter((object) => !hits.some((other) =>
+    other.canonicalObjectId !== object.canonicalObjectId &&
+    other.displayName.length > object.displayName.length &&
+    phrasePresent(other.displayName, object.displayName)));
+  if (matches.length > 1) {
+    return { status: "ambiguous", name: matches[0]!.displayName, objects: matches };
+  }
+  if (matches.length === 1) return { status: "resolved", object: matches[0]! };
+  const extracted = extractedObjectName(utterance);
+  if (!extracted) return { status: "none" };
+  const byName = objects.filter((object) => object.displayName.trim().toLowerCase() === extracted.toLowerCase());
+  if (byName.length > 1) return { status: "ambiguous", name: extracted, objects: byName };
+  if (byName.length === 1) return { status: "resolved", object: byName[0]! };
+  return { status: "missing", name: extracted };
+}
+
+function asksSelectedWeek(query: string): boolean {
+  return /\b(?:selected|current|this) week\b/.test(query);
+}
+
+export function nexoCauseEvidenceQuestion(utterance: string): boolean {
+  return asksNexoCauseEvidence(prepared(utterance));
+}
+
+export function nexoCauseShowQuestion(utterance: string): boolean {
+  const query = prepared(utterance);
+  return /\bshow\b/.test(query) && /\b(?:nexocause|investigation)\b/.test(query);
+}
+
+export type NexoCauseShowTarget = Readonly<{
+  deckId: string;
+  deckName: string;
+  investigationId: string;
+  hypothesisId: string;
+  canonicalObjectId: string;
+}>;
+
+export function nexoCauseShowTarget(input: Readonly<{
+  workspaceId: WorkspaceId;
+  utterance: string;
+  selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  focusedObjectLabel?: string | null;
+}>): NexoCauseShowTarget | null {
+  if (!nexoCauseShowQuestion(input.utterance)) return null;
+  const resolved = resolveNexoCauseTurn({ ...input, query: prepared(input.utterance), mode: "show" });
+  return resolved.target;
+}
+
+function asksNexoCauseEvidence(query: string): boolean {
+  if (/\b(?:relevant|responsib)/.test(query)) return false;
+  const causal = /\b(?:why|cause|caused|fell below)\b/.test(query);
+  const evidence = /\b(?:evidence|fell below|shortfall)\b/.test(query);
+  return causal && evidence;
+}
+
+function causalPeriod(
+  utterance: string,
+  query: string,
+  selectedPeriod?: Readonly<{ from: string; to: string }> | null,
+): Readonly<{ from: string; to: string }> | null {
+  return explicitProductionDates(utterance)
+    ?? ((/\b(?:this|selected|current) (?:period|week)\b/.test(query) && selectedPeriod?.from && selectedPeriod.to) ? selectedPeriod : null);
+}
+
+function observationCoversPeriod(label: string | null, period: Readonly<{ from: string; to: string }> | null): boolean {
+  if (!period) return true;
+  if (!label) return false;
+  const dates = label.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
+  if (dates.length === 0) return false;
+  return dates.some((date) => historicalTimestampInRange(date, period));
+}
+
+function evidenceItemText(item: CausalEvidenceItem): string {
+  const period = item.periodLabel ?? "unrecorded";
+  const source = item.sourceKey ?? "none";
+  const dataset = item.datasetId ?? "none";
+  if (item.selectionNote || item.resolvedValue == null) {
+    return `${item.observationId}: ${item.selectionNote ?? "The value is withheld."} Source ${source}. Dataset ${dataset}. Period ${period}.`;
+  }
+  const row = item.recordId ? ` · CSV row ${item.recordId}` : "";
+  return `${item.observationId}: ${item.statement || "observation"} · ${item.availability} · ${item.fieldName ?? "no field"} ${item.resolvedValue}${row} · source ${source} · dataset ${dataset} · period ${period}`;
+}
+
+function nexoCauseEvidenceAnswer(input: Readonly<{
+  workspaceId: WorkspaceId;
+  utterance: string;
+  query: string;
+  selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  focusedObjectLabel?: string | null;
+}>): string | null {
+  if (!asksNexoCauseEvidence(input.query)) return null;
+  return resolveNexoCauseTurn({ ...input, mode: "answer" }).text;
+}
+
+function resolveNexoCauseTurn(input: Readonly<{
+  workspaceId: WorkspaceId;
+  utterance: string;
+  query: string;
+  selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  focusedObjectLabel?: string | null;
+  mode: "answer" | "show";
+}>): Readonly<{ text: string | null; target: NexoCauseShowTarget | null }> {
+  const none = { text: null, target: null } as const;
+  if (input.mode === "answer" && !asksNexoCauseEvidence(input.query)) return none;
+  if (input.mode === "show" && !nexoCauseShowQuestion(input.utterance)) return none;
+  let named = resolveNamedProductionObject(input.workspaceId, input.utterance);
+  if (named.status === "none" && input.focusedObjectLabel && /\b(?:it|its|this object|that object)\b/i.test(input.utterance)) {
+    const focused = listCanonicalObjects(input.workspaceId).filter((object) =>
+      object.lifecycleStatus === "ACTIVE" && object.displayName.trim().toLowerCase() === input.focusedObjectLabel?.trim().toLowerCase());
+    if (focused.length === 1) named = { status: "resolved", object: focused[0]! };
+  }
+  const say = (text: string, target: NexoCauseShowTarget | null = null) => ({ text, target });
+  if (named.status === "none") return say("Which Object should I inspect in NexoCause?");
+  if (named.status === "missing") {
+    return say(`I don't see an Object named "${named.name}" in this Workspace, so I will not investigate another subject in its place.`);
+  }
+  if (named.status === "ambiguous") {
+    const labels = named.objects.map((object) => `${object.displayName} (${object.canonicalObjectId})`).join("; ");
+    return say(`More than one Object matches that question. Which Object should I inspect: ${labels}?`);
+  }
+  const object = named.object;
+  const period = causalPeriod(input.utterance, input.query, input.selectedPeriod);
+  const varianceUtterance = explicitProductionDates(input.utterance)
+    ? `What was the production variance for ${object.displayName} on ${explicitProductionDates(input.utterance)!.from}`
+    : period
+      ? `What was the production variance for ${object.displayName} during the selected week?`
+      : `What was the production variance for ${object.displayName}?`;
+  const shortfall = objectPlanAttainmentAnswer({
+    workspaceId: input.workspaceId,
+    utterance: varianceUtterance,
+    query: prepared(varianceUtterance),
+    selectedPeriod: input.selectedPeriod ?? null,
+    focusedObjectLabel: object.displayName,
+  });
+  const measured = `Measured shortfall: ${shortfall ?? "Production Variance is not available for this Object."} A variance establishes a quantity gap. It does not establish a cause.`;
+  const matches: { deckId: string; deckName: string; investigationId: string; title: string; hypothesisId: string; statement: string }[] = [];
+  for (const deck of listWorkspaceDecks(input.workspaceId)) {
+    if (deck.kind !== "DEPARTMENT") continue;
+    for (const investigation of listCausalInvestigations(input.workspaceId, deck.deckId)) {
+      if (investigation.lifecycleStatus === "ARCHIVED" || investigation.lifecycleStatus === "DELETED") continue;
+      for (const hypothesis of listCausalHypotheses(input.workspaceId, investigation.investigationId)) {
+        if (hypothesis.status === "ARCHIVED") continue;
+        if (!hypothesis.canonicalObjectIds.includes(object.canonicalObjectId)) continue;
+        matches.push({
+          deckId: deck.deckId,
+          deckName: deck.name,
+          investigationId: investigation.investigationId,
+          title: investigation.title,
+          hypothesisId: hypothesis.hypothesisId,
+          statement: hypothesis.statement,
+        });
+      }
+    }
+  }
+  if (matches.length > 1) {
+    const choices = matches.map((match) => `${match.title} (${match.investigationId})`).join("; ");
+    return say(`${object.displayName} (${object.canonicalObjectId}) has more than one NexoCause investigation. Which investigation should I read: ${choices}?`);
+  }
+  if (matches.length === 0) {
+    return say(`${object.displayName} (${object.canonicalObjectId}). NexoCause has no investigation for this Object. Open NexoCause on a department Deck and create an investigation there. I did not create one. ${measured}`);
+  }
+  const match = matches[0]!;
+  const reading = resolveCausalInvestigationEvidence({
+    workspaceId: input.workspaceId,
+    deckId: match.deckId,
+    investigationId: match.investigationId,
+    hypothesisId: match.hypothesisId,
+  });
+  if (reading.status !== "ready") {
+    return say(`${object.displayName} (${object.canonicalObjectId}). NexoCause could not read investigation ${match.investigationId}: ${reading.reason}. I did not treat that as a cause. ${measured}`);
+  }
+  const report = reading.report;
+  const covered = report.items.filter((item) => observationCoversPeriod(item.periodLabel, period));
+  const outside = report.items.length - covered.length;
+  const evidence = covered.length === 0
+    ? `No NexoCause observation covers ${period ? `${period.from} through ${period.to}` : "the requested period"}. ${outside > 0 ? `${outside} observation${outside === 1 ? " is" : "s are"} outside that period and ${outside === 1 ? "was" : "were"} not used.` : "The investigation has no evidence items."}`
+    : covered.map((item) => evidenceItemText(item)).join(" ");
+  const rangeText = period ? `${period.from} through ${period.to}` : "the available investigation records";
+  const text = [
+    `${object.displayName} (${object.canonicalObjectId}) — NexoCause for ${rangeText}.`,
+    measured,
+    `Investigation ${match.title} (${match.investigationId}) on ${match.deckName}.`,
+    `Unverified hypothesis ${match.hypothesisId}: ${match.statement.replace(/[.]+$/g, "")}. Status ${report.hypothesisStatus}.`,
+    `Evidence: ${evidence}`,
+    `NexoCause reading: ${report.causalStatement} Cause established: ${report.evidenceSupportedCausal ? "yes" : "no"}.`,
+  ].join(" ");
+  if (input.mode === "show") {
+    return say(
+      `Showing the NexoCause investigation on ${match.deckName}. The Executive deck does not hold this investigation. ${text}`,
+      {
+        deckId: match.deckId,
+        deckName: match.deckName,
+        investigationId: match.investigationId,
+        hypothesisId: match.hypothesisId,
+        canonicalObjectId: object.canonicalObjectId,
+      },
+    );
+  }
+  return say(text);
+}
+
+function historicalTimestampInRange(timestamp: string, range: { readonly from: string; readonly to: string }): boolean {
+  if (range.from.length > 0 && timestamp < range.from) return false;
+  if (range.to.length > 0 && timestamp > range.to) return false;
+  return true;
+}
+
+function confirmedMapping(prepared: CsvPreparedImport, targetId: string): CsvColumnMapping | null {
+  return prepared.mapping.mappings.find((entry) =>
+    entry.confirmed && !entry.ignored && entry.targetId === targetId) ?? null;
+}
+
+function mappingUnit(mapping: CsvColumnMapping): string {
+  const semantic = mapping.semantic?.unit?.trim();
+  if (semantic) return semantic;
+  return CSV_MAPPING_TARGETS.find((target) => target.targetId === mapping.targetId)?.unit?.trim() ?? "";
+}
+
+function objectPlanAttainmentAnswer(input: Readonly<{
+  workspaceId: WorkspaceId;
+  utterance: string;
+  query: string;
+  selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  focusedObjectLabel?: string | null;
+}>): string | null {
+  let named = resolveNamedProductionObject(input.workspaceId, input.utterance);
+  if (named.status === "none" && input.focusedObjectLabel && /\b(?:it|its|this object|that object)\b/i.test(input.utterance)) {
+    const focused = listCanonicalObjects(input.workspaceId).filter((object) =>
+      object.lifecycleStatus === "ACTIVE" && object.displayName.trim().toLowerCase() === input.focusedObjectLabel?.trim().toLowerCase());
+    if (focused.length === 1) named = { status: "resolved", object: focused[0]! };
+  }
+  if (named.status === "none") return null;
+  const requested = requestedProductionKpiId(input.utterance);
+  if (named.status === "missing") {
+    return `I don't see an Object named "${named.name}" in this Workspace, so I will not use another subject or the current CSV in its place.`;
+  }
+  if (named.status === "ambiguous") {
+    const labels = named.objects.map((object) => `${object.displayName} (${object.canonicalObjectId})`).join("; ");
+    return `More than one Object in this Workspace matches "${named.name}". Which Object should I use: ${labels}?`;
+  }
+  const object = named.object;
+  if (requested === "ambiguous") {
+    return `Both Production Plan Attainment (${PLAN_ATTAINMENT_KPI_ID}) and Production Variance (${PRODUCTION_VARIANCE_KPI_ID}) could answer that for ${object.displayName}. Which KPI should I calculate?`;
+  }
+  const selection = getCanonicalObjectKpiSelection(input.workspaceId, object.canonicalObjectId);
+  const approved = selection?.kpiIds ?? [];
+  const chosenId = requested === "unspecified"
+    ? approved.includes(PLAN_ATTAINMENT_KPI_ID) && approved.includes(PRODUCTION_VARIANCE_KPI_ID)
+      ? "ambiguous"
+      : approved.includes(PLAN_ATTAINMENT_KPI_ID)
+        ? PLAN_ATTAINMENT_KPI_ID
+        : approved.includes(PRODUCTION_VARIANCE_KPI_ID)
+          ? PRODUCTION_VARIANCE_KPI_ID
+          : PLAN_ATTAINMENT_KPI_ID
+    : requested;
+  if (chosenId === "ambiguous") {
+    return `Both Production Plan Attainment (${PLAN_ATTAINMENT_KPI_ID}) and Production Variance (${PRODUCTION_VARIANCE_KPI_ID}) are approved for ${object.displayName}. Which KPI should I calculate?`;
+  }
+  const definition = productionKpiDefinition(chosenId) ?? planAttainmentDefinition();
+  const kpiName = definition?.name ?? "Production Plan Attainment";
+  if (!selection) {
+    return `KPI selection for ${object.displayName} has not been reviewed. ${kpiName} is not an approved KPI, so I did not calculate it.`;
+  }
+  if (!definition || !selection.kpiIds.includes(definition.id)) {
+    return `${kpiName} is not in the approved KPI selection for ${object.displayName}. I did not calculate it.`;
+  }
+  if (asksSelectedWeek(input.query) && !explicitProductionDates(input.utterance) && (!input.selectedPeriod?.from || !input.selectedPeriod.to)) {
+    return `I need the start and end dates of the selected week before I can calculate ${kpiName} for ${object.displayName}.`;
+  }
+  const period = explicitProductionDates(input.utterance) ?? (asksSelectedWeek(input.query) ? input.selectedPeriod ?? null : null);
+  const allowed = productionScopeIds(input.workspaceId, undefined);
+  const imports = listCsvRealDataImports(input.workspaceId).filter((item) =>
+    item.prepared.ready && (!allowed || allowed.includes(item.sourceContextId)));
+  const scans: Array<{
+    fileName: string;
+    sourceContextId: string;
+    datasetId: string;
+    planned: number;
+    actual: number;
+    rows: readonly string[];
+    productTextMatched: boolean;
+    gap: string | null;
+  }> = [];
+  const confirmedFiles: string[] = [];
+  let productTextMatched = false;
+  let linkedOutsidePeriod = false;
+  for (const item of imports) {
+    const prepared = item.prepared;
+    const plannedMapping = confirmedMapping(prepared, "production.planned");
+    const actualMapping = confirmedMapping(prepared, "production.actual");
+    const dateMapping = confirmedMapping(prepared, "date");
+    if (!plannedMapping || !actualMapping || !dateMapping) continue;
+    confirmedFiles.push(prepared.fileName);
+    const plannedUnit = mappingUnit(plannedMapping);
+    const actualUnit = mappingUnit(actualMapping);
+    if (plannedUnit !== actualUnit) {
+      scans.push({
+        fileName: prepared.fileName,
+        sourceContextId: item.sourceContextId,
+        datasetId: prepared.handoff?.dataset.id ?? item.sourceContextId,
+        planned: 0,
+        actual: 0,
+        rows: [],
+        productTextMatched: false,
+        gap: `Planned production (${plannedUnit || "unconfirmed"}) and actual production (${actualUnit || "unconfirmed"}) on ${prepared.fileName} are not compatible, so I did not combine them for ${object.displayName}.`,
+      });
+      continue;
+    }
+    const productColumn = prepared.parse.columns.find((column) => column.normalizedName === "product") ?? null;
+    const links = object.sourceLinks.filter((link) =>
+      link.datasetId === item.sourceContextId || link.datasetId === prepared.handoff?.dataset.id);
+    const linkedKeys = new Set(links.map((link) => link.sourceKey));
+    const eligible = prepared.parse.records.filter((record) => {
+      const rawDate = record.values[dateMapping.columnIndex];
+      const date = typeof rawDate === "string" ? rawDate.trim() : "";
+      const rawProduct = productColumn ? record.values[productColumn.index] : null;
+      const product = typeof rawProduct === "string" ? rawProduct.trim() : "";
+      if (product && product.toLowerCase() === object.displayName.trim().toLowerCase()) productTextMatched = true;
+      const linked = Boolean(product) && linkedKeys.has(product);
+      if (linked && period && !historicalTimestampInRange(date, period)) {
+        linkedOutsidePeriod = true;
+        return false;
+      }
+      if (period && !historicalTimestampInRange(date, period)) return false;
+      if (!linked) return false;
+      const plannedValue = record.values[plannedMapping.columnIndex];
+      const actualValue = record.values[actualMapping.columnIndex];
+      return typeof plannedValue === "number" && Number.isFinite(plannedValue) &&
+        typeof actualValue === "number" && Number.isFinite(actualValue);
+    });
+    if (eligible.length === 0) continue;
+    const filtered: CsvParseResult = { ...prepared.parse, records: eligible };
+    const planned = productionQuantityAggregate(
+      filtered, prepared.mapping, plannedMapping.columnIndex, plannedMapping.sourceColumn, plannedMapping.quantitySemantics,
+    );
+    const actual = productionQuantityAggregate(
+      filtered, prepared.mapping, actualMapping.columnIndex, actualMapping.sourceColumn, actualMapping.quantitySemantics,
+    );
+    if (!planned.ok || !actual.ok) {
+      scans.push({
+        fileName: prepared.fileName,
+        sourceContextId: item.sourceContextId,
+        datasetId: prepared.handoff?.dataset.id ?? item.sourceContextId,
+        planned: 0,
+        actual: 0,
+        rows: [],
+        productTextMatched,
+        gap: !planned.ok ? planned.message : actual.ok ? null : actual.message,
+      });
+      continue;
+    }
+    const sameRows = planned.recordIds.length === actual.recordIds.length &&
+      planned.recordIds.every((recordId, index) => recordId === actual.recordIds[index]);
+    if (!sameRows) {
+      scans.push({
+        fileName: prepared.fileName,
+        sourceContextId: item.sourceContextId,
+        datasetId: prepared.handoff?.dataset.id ?? item.sourceContextId,
+        planned: planned.value,
+        actual: actual.value,
+        rows: [],
+        productTextMatched,
+        gap: `Planned and actual rows on ${prepared.fileName} do not refer to the same CSV rows, so I did not combine them for ${object.displayName}.`,
+      });
+      continue;
+    }
+    scans.push({
+      fileName: prepared.fileName,
+      sourceContextId: item.sourceContextId,
+      datasetId: prepared.handoff?.dataset.id ?? item.sourceContextId,
+      planned: planned.value,
+      actual: actual.value,
+      rows: planned.recordIds,
+      productTextMatched,
+      gap: null,
+    });
+  }
+  const usable = scans.filter((scan) => scan.gap == null && scan.rows.length > 0);
+  if (usable.length > 1) {
+    return `${object.displayName} has linked production rows in more than one source for ${period ? `${period.from} through ${period.to}` : "the available dates"}. Which source should I use: ${usable.map((scan) => scan.fileName).join(", ")}?`;
+  }
+  if (usable.length === 1) {
+    const scan = usable[0]!;
+    const computed = computeNexoraKPI(definition, [
+      {
+        objectKey: definition.objectKey,
+        metricKey: "actualProduction",
+        value: scan.actual,
+        sourceDatasetId: scan.datasetId,
+        nexoraObjectId: object.canonicalObjectId,
+      },
+      {
+        objectKey: definition.objectKey,
+        metricKey: "plannedProduction",
+        value: scan.planned,
+        sourceDatasetId: scan.datasetId,
+        nexoraObjectId: object.canonicalObjectId,
+      },
+    ], { calculatedAt: period?.to ?? scans[0]?.datasetId ?? object.updatedAt });
+    const rangeText = period
+      ? `${period.from} through ${period.to}`
+      : "the contributing row dates";
+    const quantities = `${object.displayName} — ${kpiName} for ${rangeText}. Planned quantity ${formatMeasured(scan.planned)}. Actual quantity ${formatMeasured(scan.actual)}.`;
+    const evidence = `Source ${scan.fileName}. CSV rows ${scan.rows.join(", ")}.`;
+    const result = computed.kpis.find((kpi) => kpi.kpiId === definition.id);
+    if (result && definition.id === PRODUCTION_VARIANCE_KPI_ID) {
+      return `${quantities} Variance ${formatMeasured(result.value)}. Definition: Actual Production − Planned Production. A positive result means production exceeded the plan, zero means it matched the plan, and a negative result means production was below the plan. Unit ${definition.unit}. ${evidence}`;
+    }
+    if (result) return `${quantities} Attainment ${formatMeasured(result.value)}%. ${evidence}`;
+    const issue = computed.issues[0]?.message ?? "the KPI could not be computed from these quantities.";
+    const label = definition.id === PRODUCTION_VARIANCE_KPI_ID ? "Variance" : "Attainment";
+    return `${quantities} ${label} is unavailable: ${issue} ${evidence}`;
+  }
+  const blocked = scans.find((scan) => scan.gap);
+  if (blocked?.gap) return blocked.gap;
+  if (linkedOutsidePeriod && period) {
+    return `No linked rows for ${object.displayName} fall within ${period.from} through ${period.to}. I did not use rows from another period.`;
+  }
+  if (confirmedFiles.length > 0) {
+    const productClause = productTextMatched
+      ? ` Rows include the product text "${object.displayName}", but a product name is not a confirmed Object link.`
+      : "";
+    return `Planned production and actual production are confirmed on ${confirmedFiles.join(", ")}.${productClause} None of those rows has a confirmed link to the Object ${object.displayName}. A shared Deck or a company-wide mapping does not establish that link. Object Explorer can link a source record key to this Object. There is no manager control that confirms an entire production file belongs to the Object.`;
+  }
+  return `I don't have confirmed planned production and actual production columns for ${object.displayName} in this Workspace.`;
+}
+
 export function answerAdvisorDataInquiry(input: Readonly<{
   workspaceId: WorkspaceId;
   utterance: string;
@@ -780,6 +1426,8 @@ export function answerAdvisorDataInquiry(input: Readonly<{
   focusedObjectLabel?: string | null;
   context?: AdvisorDataContext;
   conversationContinuity?: ConversationContinuitySnapshot | null;
+  authorizedSourceIds?: readonly string[] | null;
+  selectedPeriod?: Readonly<{ from: string; to: string }> | null;
 }>): AdvisorDataInquiryAnswer | null {
   const context = input.context ?? projectAdvisorDataContext(input.workspaceId);
   const listed = input.dialogue?.listedSourceContextIds ?? emptyAdvisorDataDialogue.listedSourceContextIds;
@@ -790,7 +1438,56 @@ export function answerAdvisorDataInquiry(input: Readonly<{
   });
   const query = prepared(input.utterance);
   if (!query) return null;
+  const payable = answerAccountsPayableInquiry({
+    workspaceId: input.workspaceId,
+    utterance: input.utterance,
+    selectedPeriod: input.selectedPeriod ?? null,
+    focusedObjectLabel: input.focusedObjectLabel ?? null,
+  });
+  if (payable) return answer(payable, dialogue, "analytical-capability", context);
+  if (nexoCauseShowQuestion(input.utterance)) {
+    const shown = resolveNexoCauseTurn({
+      workspaceId: input.workspaceId,
+      utterance: input.utterance,
+      query,
+      selectedPeriod: input.selectedPeriod ?? null,
+      focusedObjectLabel: input.focusedObjectLabel ?? null,
+      mode: "show",
+    });
+    if (shown.text) return answer(shown.text, dialogue, "evidence-relevance", context);
+  }
+  const causalEvidence = nexoCauseEvidenceAnswer({
+    workspaceId: input.workspaceId,
+    utterance: input.utterance,
+    query,
+    selectedPeriod: input.selectedPeriod ?? null,
+    focusedObjectLabel: input.focusedObjectLabel ?? null,
+  });
+  if (causalEvidence) return answer(causalEvidence, dialogue, "evidence-relevance", context);
   const kind = classifyAdvisorDataConversation(input.utterance);
+  if (kind === "production-performance" || kind === "production-unavailable") {
+    const objectAttainment = kind === "production-performance"
+      ? objectPlanAttainmentAnswer({
+          workspaceId: input.workspaceId,
+          utterance: input.utterance,
+          query,
+          selectedPeriod: input.selectedPeriod ?? null,
+          focusedObjectLabel: input.focusedObjectLabel ?? null,
+        })
+      : null;
+    return answer(
+      objectAttainment ?? productionInquiryAnswer({
+        workspaceId: input.workspaceId,
+        utterance: query,
+        kind,
+        authorizedSourceIds: input.authorizedSourceIds,
+        focusedSourceContextId: dialogue.sourceContextId,
+      }),
+      dialogue,
+      kind,
+      context,
+    );
+  }
   const listedCsv = csvSources(context);
   const activeCsv = resolveActiveCsv(context, query, dialogue);
   const bind = (source: AdvisorDataSource, fieldColumn: string | null = dialogue.fieldColumn): AdvisorDataDialogue => Object.freeze({

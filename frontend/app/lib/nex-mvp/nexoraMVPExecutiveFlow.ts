@@ -338,57 +338,102 @@ export type NexoraMVPFlowDomainActionResult =
       readonly message: string;
     };
 
+/**
+ * Active Stage catalog view used to admit a flow link.
+ * Fixture edges are orientation only. An id that is not in this catalog
+ * is not part of the active object context.
+ */
+export type ExecutiveFlowCatalogView = {
+  readonly objects: readonly { readonly id: string; readonly label: string }[];
+  readonly contextSubjects: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly kind: string;
+  }[];
+};
+
+function defaultExecutiveFlowCatalog(): ExecutiveFlowCatalogView {
+  return {
+    objects: NEXORA_MVP_STAGE_OBJECT_FIXTURES,
+    contextSubjects: NEXORA_MVP_CONTEXT_SUBJECT_FIXTURES,
+  };
+}
+
 function subjectLabel(id: string): string {
-  const object = NEXORA_MVP_STAGE_OBJECT_FIXTURES.find((entry) => entry.id === id);
-  if (object) return object.label;
-  const context = NEXORA_MVP_CONTEXT_SUBJECT_FIXTURES.find(
-    (entry) => entry.id === id,
-  );
-  if (context) return context.label;
-  return id;
+  const catalog = defaultExecutiveFlowCatalog();
+  return labelInCatalog(catalog, id) ?? id;
+}
+
+function labelInCatalog(
+  catalog: ExecutiveFlowCatalogView,
+  id: string,
+): string | null {
+  return catalog.objects.find((entry) => entry.id === id)?.label
+    ?? catalog.contextSubjects.find((entry) => entry.id === id)?.label
+    ?? null;
+}
+
+function admitted(
+  catalog: ExecutiveFlowCatalogView,
+  id: string,
+): boolean {
+  return labelInCatalog(catalog, id) != null;
 }
 
 function subjectKind(
   id: string,
+  catalog: ExecutiveFlowCatalogView = defaultExecutiveFlowCatalog(),
 ): NexoraMVPFlowChainLink["kind"] | null {
-  if (NEXORA_MVP_STAGE_OBJECT_FIXTURES.some((entry) => entry.id === id)) {
-    return "object";
+  if (!admitted(catalog, id)) return null;
+  if (catalog.objects.some((entry) => entry.id === id)) return "object";
+  const context = catalog.contextSubjects.find((entry) => entry.id === id);
+  if (
+    context?.kind === "problem" ||
+    context?.kind === "scenario" ||
+    context?.kind === "decision" ||
+    context?.kind === "execution"
+  ) {
+    return context.kind;
   }
-  const context = NEXORA_MVP_CONTEXT_SUBJECT_FIXTURES.find(
-    (entry) => entry.id === id,
-  );
-  return context?.kind ?? null;
+  return null;
 }
 
-function asLink(id: string | null | undefined): NexoraMVPFlowChainLink | null {
+function asLink(
+  id: string | null | undefined,
+  catalog: ExecutiveFlowCatalogView = defaultExecutiveFlowCatalog(),
+): NexoraMVPFlowChainLink | null {
   if (id == null) return null;
-  const kind = subjectKind(id);
-  if (kind == null) return null;
-  return Object.freeze({
-    id,
-    label: subjectLabel(id),
-    kind,
-  });
+  const kind = subjectKind(id, catalog);
+  const label = labelInCatalog(catalog, id);
+  if (kind == null || label == null) return null;
+  return Object.freeze({ id, label, kind });
 }
 
-function outgoing(fromId: string): readonly string[] {
+function outgoing(
+  fromId: string,
+  catalog: ExecutiveFlowCatalogView = defaultExecutiveFlowCatalog(),
+): readonly string[] {
   return getNexoraMVPFlowEdgeFixtures()
-    .filter((edge) => edge.fromId === fromId)
+    .filter((edge) => edge.fromId === fromId && admitted(catalog, edge.toId))
     .map((edge) => edge.toId);
 }
 
-function incoming(toId: string): readonly string[] {
+function incoming(
+  toId: string,
+  catalog: ExecutiveFlowCatalogView = defaultExecutiveFlowCatalog(),
+): readonly string[] {
   return getNexoraMVPFlowEdgeFixtures()
-    .filter((edge) => edge.toId === toId)
+    .filter((edge) => edge.toId === toId && admitted(catalog, edge.fromId))
     .map((edge) => edge.fromId);
 }
 
 function firstOfKind(
   ids: readonly string[],
   kind: NexoraMVPFlowChainLink["kind"],
+  catalog: ExecutiveFlowCatalogView,
 ): NexoraMVPFlowChainLink | null {
   for (const id of ids) {
-    const link = asLink(id);
+    const link = asLink(id, catalog);
     if (link?.kind === kind) return link;
   }
   return null;
@@ -397,10 +442,11 @@ function firstOfKind(
 function allOfKind(
   ids: readonly string[],
   kind: NexoraMVPFlowChainLink["kind"],
+  catalog: ExecutiveFlowCatalogView,
 ): readonly NexoraMVPFlowChainLink[] {
   return Object.freeze(
     ids
-      .map((id) => asLink(id))
+      .map((id) => asLink(id, catalog))
       .filter((link): link is NexoraMVPFlowChainLink => link?.kind === kind),
   );
 }
@@ -408,6 +454,7 @@ function allOfKind(
 function walkUpstream(
   startId: string,
   kind: NexoraMVPFlowChainLink["kind"],
+  catalog: ExecutiveFlowCatalogView,
 ): NexoraMVPFlowChainLink | null {
   const visited = new Set<string>();
   const queue = [startId];
@@ -415,9 +462,9 @@ function walkUpstream(
     const current = queue.shift()!;
     if (visited.has(current)) continue;
     visited.add(current);
-    const link = asLink(current);
+    const link = asLink(current, catalog);
     if (link?.kind === kind) return link;
-    for (const parent of incoming(current)) {
+    for (const parent of incoming(current, catalog)) {
       queue.push(parent);
     }
   }
@@ -427,6 +474,7 @@ function walkUpstream(
 function walkDownstream(
   startId: string,
   kind: NexoraMVPFlowChainLink["kind"],
+  catalog: ExecutiveFlowCatalogView,
 ): NexoraMVPFlowChainLink | null {
   const visited = new Set<string>();
   const queue = [startId];
@@ -434,9 +482,9 @@ function walkDownstream(
     const current = queue.shift()!;
     if (visited.has(current)) continue;
     visited.add(current);
-    const link = asLink(current);
+    const link = asLink(current, catalog);
     if (link?.kind === kind && current !== startId) return link;
-    for (const child of outgoing(current)) {
+    for (const child of outgoing(current, catalog)) {
       queue.push(child);
     }
   }
@@ -452,7 +500,10 @@ export function deriveNexoraMVPExecutiveFlowChain(input: {
   readonly preferredScenarioId?: string | null;
   readonly preferredDecisionId?: string | null;
   readonly preferredExecutionId?: string | null;
+  /** Active Stage catalog. Omitted only for the product-fixture catalog. */
+  readonly catalog?: ExecutiveFlowCatalogView;
 }): NexoraMVPExecutiveFlowChain {
+  const catalog = input.catalog ?? defaultExecutiveFlowCatalog();
   const anchor =
     input.focusedSubjectId ?? input.selectedSubjectId ?? null;
   if (anchor == null) {
@@ -467,37 +518,48 @@ export function deriveNexoraMVPExecutiveFlowChain(input: {
     });
   }
 
-  const kind = subjectKind(anchor);
+  const kind = subjectKind(anchor, catalog);
+  if (kind == null) {
+    return Object.freeze({
+      object: null,
+      problem: null,
+      scenario: null,
+      decision: null,
+      execution: null,
+      links: Object.freeze([]),
+      summaryLine: "Overview",
+    });
+  }
   const problem =
-    (kind === "problem" ? asLink(anchor) : null) ??
-    walkUpstream(anchor, "problem") ??
-    walkDownstream(anchor, "problem");
+    (kind === "problem" ? asLink(anchor, catalog) : null) ??
+    walkUpstream(anchor, "problem", catalog) ??
+    walkDownstream(anchor, "problem", catalog);
   const scenario =
     (input.preferredScenarioId
-      ? asLink(input.preferredScenarioId)
+      ? asLink(input.preferredScenarioId, catalog)
       : null) ??
-    (kind === "scenario" ? asLink(anchor) : null) ??
-    walkUpstream(anchor, "scenario") ??
-    walkDownstream(anchor, "scenario");
+    (kind === "scenario" ? asLink(anchor, catalog) : null) ??
+    walkUpstream(anchor, "scenario", catalog) ??
+    walkDownstream(anchor, "scenario", catalog);
   const decision =
     (input.preferredDecisionId
-      ? asLink(input.preferredDecisionId)
+      ? asLink(input.preferredDecisionId, catalog)
       : null) ??
-    (kind === "decision" ? asLink(anchor) : null) ??
-    walkUpstream(anchor, "decision") ??
-    walkDownstream(anchor, "decision");
+    (kind === "decision" ? asLink(anchor, catalog) : null) ??
+    walkUpstream(anchor, "decision", catalog) ??
+    walkDownstream(anchor, "decision", catalog);
   const execution =
     (input.preferredExecutionId
-      ? asLink(input.preferredExecutionId)
+      ? asLink(input.preferredExecutionId, catalog)
       : null) ??
-    (kind === "execution" ? asLink(anchor) : null) ??
-    walkDownstream(anchor, "execution") ??
-    walkUpstream(anchor, "execution");
+    (kind === "execution" ? asLink(anchor, catalog) : null) ??
+    walkDownstream(anchor, "execution", catalog) ??
+    walkUpstream(anchor, "execution", catalog);
   const object =
-    (kind === "object" ? asLink(anchor) : null) ??
-    walkUpstream(anchor, "object") ??
-    walkDownstream(anchor, "object") ??
-    (problem != null ? firstOfKind(incoming(problem.id), "object") : null);
+    (kind === "object" ? asLink(anchor, catalog) : null) ??
+    walkUpstream(anchor, "object", catalog) ??
+    walkDownstream(anchor, "object", catalog) ??
+    (problem != null ? firstOfKind(incoming(problem.id, catalog), "object", catalog) : null);
 
   const links = Object.freeze(
     [object, problem, scenario, decision, execution].filter(
@@ -524,16 +586,19 @@ export function deriveNexoraMVPExecutiveFlowContext(input: {
   readonly presentationState: NexoraMVPPresentationState;
   readonly focusedSubject: NexoraMVPInteractionSubject | null;
   readonly selectedSubject: NexoraMVPInteractionSubject | null;
+  readonly catalog?: ExecutiveFlowCatalogView;
 }): NexoraMVPExecutiveFlowContext {
+  const catalog = input.catalog ?? defaultExecutiveFlowCatalog();
   const focusedId = input.focusedSubject?.id ?? null;
   const chain = deriveNexoraMVPExecutiveFlowChain({
     focusedSubjectId: focusedId,
     selectedSubjectId: input.selectedSubject?.id ?? null,
+    catalog,
   });
 
   const anchor = focusedId ?? input.selectedSubject?.id ?? null;
-  const downstream = anchor ? outgoing(anchor) : [];
-  const fromProblem = chain.problem ? outgoing(chain.problem.id) : [];
+  const downstream = anchor ? outgoing(anchor, catalog) : [];
+  const fromProblem = chain.problem ? outgoing(chain.problem.id, catalog) : [];
 
   return Object.freeze({
     workspace: input.workspace,
@@ -548,23 +613,23 @@ export function deriveNexoraMVPExecutiveFlowContext(input: {
     chain,
     linkedScenarios: Object.freeze(
       uniqueLinks([
-        ...allOfKind(downstream, "scenario"),
-        ...allOfKind(fromProblem, "scenario"),
+        ...allOfKind(downstream, "scenario", catalog),
+        ...allOfKind(fromProblem, "scenario", catalog),
       ]),
     ),
     linkedDecisions: Object.freeze(
       uniqueLinks([
-        ...allOfKind(downstream, "decision"),
+        ...allOfKind(downstream, "decision", catalog),
         ...(chain.scenario
-          ? allOfKind(outgoing(chain.scenario.id), "decision")
+          ? allOfKind(outgoing(chain.scenario.id, catalog), "decision", catalog)
           : []),
       ]),
     ),
     linkedExecutions: Object.freeze(
       uniqueLinks([
-        ...allOfKind(downstream, "execution"),
+        ...allOfKind(downstream, "execution", catalog),
         ...(chain.decision
-          ? allOfKind(outgoing(chain.decision.id), "execution")
+          ? allOfKind(outgoing(chain.decision.id, catalog), "execution", catalog)
           : []),
       ]),
     ),

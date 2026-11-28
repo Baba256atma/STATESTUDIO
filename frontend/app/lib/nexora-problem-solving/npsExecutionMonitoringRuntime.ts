@@ -43,6 +43,7 @@ export function applyNpsExecutionMonitoringToPresentedResponse(input: {
     return `${input.source} ${facing}`.trim();
   }
   if (startIt && input.execution.executionHandoffStatus !== "READY_FOR_CC11" && !input.execution.executionId) {
+    if (/execution has started|already has an active execution/i.test(input.source)) return input.source;
     const note = input.execution.readinessStatus === "BLOCKED"
       ? facing
       : "Execution can start only after you authorize it and Execution records it.";

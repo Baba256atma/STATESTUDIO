@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { NexoraMVPPresentationState } from "@/app/lib/nex-mvp/nexoraMVPApplicationFoundation";
 import type {
   NexoraMVPAdvisorContextBridge,
@@ -41,6 +41,20 @@ import {
 } from "@/app/lib/stage-prod/stageProdPublicIndex";
 import type { ManagementLevelSpatialComposition } from "@/app/lib/nmi/nmiManagementLevelSpatialContract.ts";
 import { resolveNexoraLiveStageDthExpSpatial } from "./resolveNexoraLiveStageDthExpSpatial";
+import { StageCardWindowFrame } from "./stage/StageCardWindowFrame";
+import {
+  closeStageCard,
+  focusStageCard,
+  maximizeStageCard,
+  minimizeStageCard,
+  moveStageCard,
+  openStageCard,
+  reconcileStageCardViewport,
+  restoreStageCard,
+  retainStageCards,
+  type StageCardViewport,
+  type StageCardWindow,
+} from "@/app/lib/stage-prod/stageCardWindow";
 
 type Props = {
   readonly liveFoundation?: StageProdLiveFoundationProjection | null;
@@ -105,12 +119,14 @@ type Props = {
   readonly solarLayout?: import("@/app/lib/scene-org/organizationalSolarView").OrganizationalSolarLayout | null;
   readonly decisionSolarLayout?: import("@/app/lib/scene-org/decisionSolarProjection").DecisionSolarLayout | null;
   readonly relationshipInspection?: CanonicalRelationshipInspection | null;
+  readonly topologyInspection?: import("./stage/NexoraStageDataObjectInspection").NexoraStageTopologyInspection | null;
   readonly impactAnalysis?: DecisionImpactAnalysis | null;
   readonly onAnalyzeImpact?: (decisionId: string) => void;
   readonly onIncreaseImpactDepth?: () => void;
   readonly onRemoveDataObjectFromStage: (dataObjectId: string) => void;
-  readonly onOpenDataRail: () => void;
-  readonly onAskDataObject: (question: string) => void;
+  readonly onOpenDataRail: (sourceId?: string) => void;
+  readonly onViewObjectKpis?: (canonicalObjectId: string) => void;
+  readonly onAskDataObject: (question: string, reference?: import("@/app/lib/manager-object/nexoraSubjectReference").NexoraRuntimeSubjectReference) => void;
   readonly backGuidedAttentionCue?: "SOFT_HALO" | "EMPHASIS" | null;
   /** STAGE-VISIBILITY:FIX1 — Detail Workspace owns the surface when false. */
   readonly stageSurfaceActive?: boolean;
@@ -163,11 +179,13 @@ export function NexoraStageMount({
   solarLayout = null,
   decisionSolarLayout = null,
   relationshipInspection = null,
+  topologyInspection = null,
   impactAnalysis = null,
   onAnalyzeImpact,
   onIncreaseImpactDepth,
   onRemoveDataObjectFromStage,
   onOpenDataRail,
+  onViewObjectKpis,
   onAskDataObject,
   backGuidedAttentionCue = null,
   stageSurfaceActive = true,
@@ -185,6 +203,53 @@ export function NexoraStageMount({
     });
   const atmosphereMode = warRoomAtmosphere?.mode ?? "none";
   const atmosphereIntensity = warRoomAtmosphere?.intensity ?? "none";
+  const cardScope = spatialEpoch ?? "";
+  const participantIds = dataObjectStage.participants.map((entry) => entry.dataObject.id).join("\0");
+  const selectedDataObjectId = dataObjectStage.diagnostics.selectedDataObjectId;
+  const [cards, setCards] = useState<readonly StageCardWindow[]>([]);
+  const stageRegionRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState<StageCardViewport>(Object.freeze({ width: 1280, height: 800 }));
+  useEffect(() => {
+    const node = stageRegionRef.current;
+    if (!node) return;
+    const measure = () => {
+      const rect = node.getBoundingClientRect();
+      const next = Object.freeze({
+        width: Math.max(1, Math.round(rect.width)),
+        height: Math.max(1, Math.round(rect.height)),
+      });
+      setViewport((current) => current.width === next.width && current.height === next.height ? current : next);
+      setCards((cards) => reconcileStageCardViewport(cards, next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const [trackedScope, setTrackedScope] = useState(cardScope);
+  const [trackedParticipants, setTrackedParticipants] = useState(participantIds);
+  const [trackedSelection, setTrackedSelection] = useState<string | null>(selectedDataObjectId);
+  if (cardScope !== trackedScope || participantIds !== trackedParticipants) {
+    setTrackedScope(cardScope);
+    setTrackedParticipants(participantIds);
+    setTrackedSelection(selectedDataObjectId);
+    const objectIds = participantIds.length === 0 ? [] : participantIds.split("\0");
+    setCards((current) => {
+      const retained = retainStageCards(current, { scopeKey: cardScope, objectIds });
+      return selectedDataObjectId && objectIds.includes(selectedDataObjectId)
+        ? openStageCard(retained, { scopeKey: cardScope, objectId: selectedDataObjectId })
+        : retained;
+    });
+  } else if (selectedDataObjectId !== trackedSelection) {
+    setTrackedSelection(selectedDataObjectId);
+    if (selectedDataObjectId && participantIds.split("\0").includes(selectedDataObjectId)) {
+      setCards((current) => openStageCard(current, { scopeKey: cardScope, objectId: selectedDataObjectId }));
+    }
+  }
+  const selectDataObject = (dataObjectId: string) => {
+    onSelectDataObject(dataObjectId);
+    setCards((current) => openStageCard(current, { scopeKey: cardScope, objectId: dataObjectId }));
+  };
   const atmosphereTransition = warRoomAtmosphere?.transitionToken ?? "atmosphere-hold";
   const swatch = resolveNexoraDecisionTheatreAtmosphereSwatch(atmosphereMode);
   const selectedCanonicalObjectId =
@@ -335,6 +400,7 @@ export function NexoraStageMount({
       aria-label="Executive Stage"
       aria-hidden={stageSurfaceActive ? undefined : true}
       data-stage-surface-active={stageSurfaceActive ? "true" : "false"}
+      ref={stageRegionRef}
       style={{
         position: "absolute",
         inset: 0,
@@ -344,6 +410,7 @@ export function NexoraStageMount({
         minHeight: 0,
         overflow: "hidden",
         isolation: "isolate",
+        containerType: "size",
         zIndex: 0,
         visibility: stageSurfaceActive ? "visible" : "hidden",
         pointerEvents: stageSurfaceActive ? "auto" : "none",
@@ -378,7 +445,7 @@ export function NexoraStageMount({
         onReviewDecision={onReviewDecision}
         onDismissVisual={onDismissVisual}
         dataObjectStage={dataObjectStage}
-        onSelectDataObject={onSelectDataObject}
+        onSelectDataObject={selectDataObject}
         onRepositionDataObject={onRepositionDataObject}
         spatialEpoch={spatialEpoch}
         solarLayout={solarLayout}
@@ -386,19 +453,73 @@ export function NexoraStageMount({
         backGuidedAttentionCue={backGuidedAttentionCue}
         menuSlots={menuSlots}
       />
-      {dataObjectStage.participants.find((entry) => entry.dataObject.id === dataObjectStage.diagnostics.selectedDataObjectId) ? (
-        <NexoraStageDataObjectInspection
-          dataObject={dataObjectStage.participants.find((entry) => entry.dataObject.id === dataObjectStage.diagnostics.selectedDataObjectId)!.dataObject}
-          onRemoveFromStage={onRemoveDataObjectFromStage}
-          onOpenDataRail={onOpenDataRail}
-          onAskNexora={onAskDataObject}
-          relationshipInspection={relationshipInspection}
-          impactAnalysis={impactAnalysis}
-          onAnalyzeImpact={onAnalyzeImpact}
-          onIncreaseImpactDepth={onIncreaseImpactDepth}
-          onInspectImpactObject={onSelectDataObject}
-        />
-      ) : null}
+      <div
+        data-testid="nexora-stage-card-layer"
+        style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+      >
+        <style>{`
+          @container (max-width: 36rem) {
+            [data-testid="nexora-stage-card-layer"] {
+              display: flex;
+              flex-direction: column;
+              align-items: stretch;
+              gap: 0.5rem;
+              overflow: auto;
+              padding: 0.5rem;
+              box-sizing: border-box;
+            }
+            [data-testid="nexora-stage-card-window"] {
+              position: relative !important;
+              left: auto !important;
+              top: auto !important;
+              right: auto !important;
+              width: 100% !important;
+              max-width: 100%;
+              max-height: 18rem;
+              flex: 0 0 auto;
+              pointer-events: auto;
+            }
+          }
+        `}</style>
+      {cards.filter((card) => card.open).map((card) => {
+        const participant = dataObjectStage.participants.find((entry) => entry.dataObject.id === card.objectId);
+        if (!participant) return null;
+        const selected = card.objectId === selectedDataObjectId;
+        return (
+          <StageCardWindowFrame
+            key={card.cardId}
+            cardId={card.cardId}
+            objectId={card.objectId}
+            scopeKey={card.scopeKey}
+            title={participant.dataObject.label}
+            status={card.status}
+            position={card.position}
+            zIndex={card.zIndex}
+            onMinimize={() => setCards((current) => minimizeStageCard(current, card.cardId))}
+            onMaximize={() => setCards((current) => maximizeStageCard(current, card.cardId))}
+            onRestore={() => setCards((current) => restoreStageCard(current, card.cardId))}
+            onClose={() => setCards((current) => closeStageCard(current, card.cardId))}
+            onFocus={() => setCards((current) => focusStageCard(current, card.cardId))}
+            onMove={(position) => setCards((current) => moveStageCard(current, card.cardId, position, viewport))}
+            onNudge={(dx, dy) => setCards((current) => moveStageCard(current, card.cardId, { x: card.position.x + dx, y: card.position.y + dy }, viewport))}
+          >
+            <NexoraStageDataObjectInspection
+              dataObject={participant.dataObject}
+              onRemoveFromStage={onRemoveDataObjectFromStage}
+              onOpenDataRail={onOpenDataRail}
+              onViewObjectKpis={onViewObjectKpis}
+              onAskNexora={onAskDataObject}
+              relationshipInspection={selected ? relationshipInspection : null}
+              topologyInspection={selected ? topologyInspection : null}
+              impactAnalysis={selected ? impactAnalysis : null}
+              onAnalyzeImpact={onAnalyzeImpact}
+              onIncreaseImpactDepth={onIncreaseImpactDepth}
+              onInspectImpactObject={selectDataObject}
+            />
+          </StageCardWindowFrame>
+        );
+      })}
+      </div>
     </div>
   );
 }

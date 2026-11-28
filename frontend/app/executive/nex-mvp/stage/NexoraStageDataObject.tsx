@@ -4,18 +4,21 @@ import { Html } from "@react-three/drei";
 import { useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { Plane, Raycaster, Vector2, Vector3 } from "three";
-import type { NexoraDecisionTheatreDataObjectStageParticipant } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectStageProjection";
+import { NEXORA_DATA_OBJECT_STAGE_APPEARANCE, resolveNexoraDataObjectTokenMaterial } from "@/app/lib/decision-theatre/nexoraDataObjectStageAppearance";
 import {
-  EXECUTIVE_STAGE_LABEL_MEASUREMENT,
-  resolveExecutiveStageSharedCaptionBox,
-} from "@/app/lib/spatial-presentation/executiveStageObjectLabelTerritory";
-import { stageDragMove } from "./stageDataObjectDragEpoch";
+  dataObjectStageCaptionLines,
+  resolveDataObjectStageCaption,
+  type NexoraDecisionTheatreDataObjectStageParticipant,
+} from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectStageProjection";
+import { EXECUTIVE_STAGE_LABEL_MEASUREMENT } from "@/app/lib/spatial-presentation/executiveStageObjectLabelTerritory";
+import { semanticStagePositionFromWorldHit, stagePointerDrag } from "./stageDataObjectDragEpoch";
 
 type Props = Readonly<{
   participant: NexoraDecisionTheatreDataObjectStageParticipant;
   onSelect: (dataObjectId: string) => void;
   onReposition?: (dataObjectId: string, position: { x: number; y: number; z: 0 }) => boolean;
   spatialEpoch?: string;
+  presentationOffset?: Readonly<{ x: number; y: number }>;
 }>;
 
 /** Native R3F DATA_OBJECT renderer. Presentation-only; it owns no source state. */
@@ -24,21 +27,24 @@ export function NexoraStageDataObject({
   onSelect,
   onReposition,
   spatialEpoch = "",
+  presentationOffset = { x: 0, y: 0 },
 }: Props) {
   const { dataObject, presentation } = participant;
   const selected = presentation.selected;
   const unresolved = dataObject.unresolvedFieldCount > 0;
-  const status = unresolved ? "Needs clarification" : "Ready";
-  const caption = resolveExecutiveStageSharedCaptionBox({
+  const caption = resolveDataObjectStageCaption({
+    dataObject,
     ownerX: 0,
     ownerY: 0,
-    halfExtent: 0.45,
-    kind: "object",
-    lines: dataObject.decisionDomain
-      ? [dataObject.label, `${dataObject.decisionDomain.kind} · ${dataObject.decisionDomain.lifecycleStatus}`]
-      : [dataObject.label, `Data source · CSV · ${status}`],
     side: presentation.labelSide,
+    scale: presentation.scale,
   });
+  const token = resolveNexoraDataObjectTokenMaterial({
+    ...(dataObject.impactRole ? { impactRole: dataObject.impactRole } : {}),
+    decisionDomain: dataObject.decisionDomain != null,
+    selected,
+  });
+  const appearance = NEXORA_DATA_OBJECT_STAGE_APPEARANCE;
   const select = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation();
     onSelect(dataObject.id);
@@ -46,6 +52,7 @@ export function NexoraStageDataObject({
   const { camera, gl } = useThree();
   const dragging = useRef(false);
   const dragEpoch = useRef(spatialEpoch);
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const plane = useMemo(() => new Plane(new Vector3(0, 0, 1), 0), []);
   const raycaster = useMemo(() => new Raycaster(), []);
   const pointer = useMemo(() => new Vector2(), []);
@@ -53,10 +60,20 @@ export function NexoraStageDataObject({
   useEffect(() => {
     const element = gl.domElement;
     const move = (event: PointerEvent) => {
-      const dragMove = stageDragMove(dragging.current, dragEpoch.current, spatialEpoch);
+      const origin = dragOrigin.current;
+      const pointerDeltaPx = origin
+        ? Math.hypot(event.clientX - origin.x, event.clientY - origin.y)
+        : 0;
+      const dragMove = stagePointerDrag(
+        dragging.current,
+        dragEpoch.current,
+        spatialEpoch,
+        pointerDeltaPx,
+      );
       if (dragMove === "idle" || !onReposition) return;
       if (dragMove === "cancel") {
         dragging.current = false;
+        dragOrigin.current = null;
         return;
       }
       const rect = element.getBoundingClientRect();
@@ -67,10 +84,14 @@ export function NexoraStageDataObject({
       );
       raycaster.setFromCamera(pointer, camera);
       if (!raycaster.ray.intersectPlane(plane, hit)) return;
-      onReposition(dataObject.id, { x: hit.x, y: hit.y, z: 0 });
+      onReposition(
+        dataObject.id,
+        semanticStagePositionFromWorldHit(hit, presentationOffset),
+      );
     };
     const stop = () => {
       dragging.current = false;
+      dragOrigin.current = null;
     };
     element.addEventListener("pointermove", move);
     element.addEventListener("pointerup", stop);
@@ -80,11 +101,17 @@ export function NexoraStageDataObject({
       element.removeEventListener("pointerup", stop);
       element.removeEventListener("pointercancel", stop);
     };
-  }, [camera, dataObject.id, gl, hit, onReposition, plane, pointer, raycaster, spatialEpoch]);
+  }, [camera, dataObject.id, gl, hit, onReposition, plane, pointer, presentationOffset, raycaster, spatialEpoch]);
   const beginDrag = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
     dragging.current = true;
     dragEpoch.current = spatialEpoch;
+    dragOrigin.current = { x: event.nativeEvent.clientX, y: event.nativeEvent.clientY };
+  };
+  const selectFromCaption = (event: { stopPropagation: () => void; preventDefault: () => void }) => {
+    event.stopPropagation();
+    event.preventDefault();
+    onSelect(dataObject.id);
   };
 
   return (
@@ -110,35 +137,41 @@ export function NexoraStageDataObject({
       <mesh rotation={[Math.PI / 2, 0, Math.PI / 6]} onClick={select} onPointerDown={beginDrag}>
         <cylinderGeometry args={[0.42, 0.42, 0.22, 6]} />
         <meshStandardMaterial
-          color={dataObject.impactRole === "DIRECT_TARGET" ? "#9a3412" : dataObject.impactRole === "CONNECTED_OBJECT" ? "#075985" : dataObject.decisionDomain ? "#134e4a" : "#1a2430"}
-          metalness={0.7}
-          roughness={0.32}
-          emissive={selected ? "#2a3d4f" : "#0b121a"}
-          emissiveIntensity={selected ? 0.28 : 0.1}
+          color={token.color}
+          metalness={token.metalness}
+          roughness={token.roughness}
+          emissive={token.emissive}
+          emissiveIntensity={token.emissiveIntensity}
         />
+      </mesh>
+      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.01]} onClick={select}>
+        <ringGeometry args={[appearance.edge.innerRadius, appearance.edge.outerRadius, 6]} />
+        <meshBasicMaterial color={appearance.edge.color} transparent opacity={appearance.edge.opacity} depthWrite={false} />
       </mesh>
       <mesh rotation={[Math.PI / 2, 0, Math.PI / 6]} position={[0, 0, 0.02]} onClick={select}>
         <cylinderGeometry args={[0.3, 0.3, 0.05, 6]} />
-        <meshStandardMaterial color="#334155" metalness={0.78} roughness={0.28} />
+        <meshStandardMaterial color={appearance.inner.color} metalness={appearance.inner.metalness} roughness={appearance.inner.roughness} />
       </mesh>
 
       {/* CSV subtype lattice — form identity, not a file icon and not color coding. */}
-      {[-0.09, 0, 0.09].map((x) => (
+      {dataObject.sourceType === "csv" ? [-0.09, 0, 0.09].map((x) => (
         <mesh key={`v-${x}`} position={[x, 0.02, 0.14]} onClick={select}>
           <boxGeometry args={[0.028, 0.2, 0.02]} />
-          <meshStandardMaterial color="#94a3b8" metalness={0.74} roughness={0.3} />
+          <meshStandardMaterial color={appearance.lattice.vertical} metalness={appearance.lattice.metalness} roughness={appearance.lattice.roughness} />
         </mesh>
-      ))}
-      {[-0.07, 0.07].map((y) => (
+      )) : null}
+      {dataObject.sourceType === "csv" ? [-0.07, 0.07].map((y) => (
         <mesh key={`h-${y}`} position={[0, y, 0.14]} onClick={select}>
           <boxGeometry args={[0.22, 0.022, 0.02]} />
-          <meshStandardMaterial color="#7d8b99" metalness={0.7} roughness={0.34} />
+          <meshStandardMaterial color={appearance.lattice.horizontal} metalness={appearance.lattice.metalness} roughness={appearance.lattice.roughness} />
         </mesh>
-      ))}
+      )) : null}
+      {dataObject.sourceType === "csv" ? (
       <mesh rotation={[Math.PI / 2, 0, Math.PI / 4]} position={[0, 0.28, 0.13]} onClick={select}>
         <cylinderGeometry args={[0.055, 0.055, 0.03, 4]} />
-        <meshStandardMaterial color="#cbd5e1" metalness={0.68} roughness={0.26} />
+        <meshStandardMaterial color={appearance.lattice.diamond} metalness={appearance.lattice.metalness} roughness={appearance.lattice.roughness} />
       </mesh>
+      ) : null}
 
       {selected ? (
         <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.01]}>
@@ -159,7 +192,7 @@ export function NexoraStageDataObject({
         distanceFactor={EXECUTIVE_STAGE_LABEL_MEASUREMENT.distanceFactor}
         zIndexRange={[90, 0]}
         style={{
-          pointerEvents: "none",
+          pointerEvents: "auto",
           userSelect: "none",
           whiteSpace: "nowrap",
           transformOrigin: EXECUTIVE_STAGE_LABEL_MEASUREMENT.paintOrigin,
@@ -167,6 +200,7 @@ export function NexoraStageDataObject({
       >
         <span
           data-testid={`nexora-stage-data-object-label-${dataObject.id}`}
+          onClick={selectFromCaption}
           data-data-object-id={dataObject.id}
           data-source-id={dataObject.sourceId}
           data-source-type={dataObject.sourceType}
@@ -174,7 +208,7 @@ export function NexoraStageDataObject({
           data-label-side={presentation.labelSide}
           data-stage-position={presentation.targetPosition.join(",")}
           data-impact-role={dataObject.impactRole ?? "none"}
-          aria-label={`Data source ${dataObject.label}, CSV, ${status}`}
+          aria-label={dataObjectStageCaptionLines(dataObject).join(", ")}
           style={{
             display: "grid",
             gap: 2,
@@ -185,11 +219,12 @@ export function NexoraStageDataObject({
             letterSpacing: "0.045em",
             textAlign: "center",
             textShadow: "0 1px 6px rgba(2,6,14,0.82)",
+            cursor: "pointer",
           }}
         >
           <span>{dataObject.label}</span>
-          <span style={{ color: "rgba(148,163,184,0.8)", fontSize: 7, textTransform: "uppercase" }}>
-            {dataObject.organizational ? dataObject.organizational.objectType : `Data source · CSV · ${status}`}
+          <span style={{ color: "rgba(226,232,240,0.86)", fontSize: 7, textTransform: "uppercase" }}>
+            {dataObjectStageCaptionLines(dataObject)[1]}
           </span>
         </span>
       </Html>

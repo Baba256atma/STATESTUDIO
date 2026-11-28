@@ -108,6 +108,32 @@ function evidenceLabel(
   }
 }
 
+function adviceKey(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function recommendationRepeatsAction(recommendation: string | null, actionLabel: string | undefined): boolean {
+  if (!recommendation || !actionLabel) return false;
+  return adviceKey(recommendation) === adviceKey(actionLabel);
+}
+
+function evidenceLimitationCopy(
+  situation: string | null,
+  summary: string | null,
+  state: NexoraProfessionalAdvisorNarrative["evidenceState"],
+): string | null {
+  if (!summary || state === "strong") return null;
+  const label = evidenceLabel(state);
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const specific = summary.replace(new RegExp(`^${escaped}\\.\\s*`, "i"), "").trim();
+  const situationText = situation ?? "";
+  const situationHasLimitation = situationText.toLowerCase().includes(label.toLowerCase())
+    || situationText.includes(summary);
+  if (situationHasLimitation && (specific.length === 0 || situationText.includes(specific))) return null;
+  if (situationHasLimitation && specific.length > 0) return specific;
+  return summary.startsWith(label) ? summary : `${label}. ${summary}`;
+}
+
 function disclosureSummaryStyle(): CSSProperties {
   return {
     cursor: "pointer",
@@ -455,7 +481,7 @@ export function NexoraAdvisorView({
         </section>
       ) : null}
 
-      {composed.recommendation ? (
+      {composed.recommendation && !recommendationRepeatsAction(composed.recommendation, composed.primaryAction?.label) ? (
         <section
           data-testid="nexora-advisor-recommendation"
           data-exi4="recommendation"
@@ -480,6 +506,10 @@ export function NexoraAdvisorView({
             </p>
           ) : null}
         </section>
+      ) : composed.recommendation && composed.recommendationRationale && theatreGuidance == null ? (
+        <p data-testid="nexora-advisor-rationale" style={bodyStyle()}>
+          {composed.recommendationRationale}
+        </p>
       ) : composed.noRecommendationReason && hierarchy == null ? (
         <section data-testid="nexora-advisor-empty">
           <p style={sectionLabelStyle()}>{recommendationHeading}</p>
@@ -668,8 +698,7 @@ export function NexoraAdvisorView({
         </details>
       ) : null}
 
-      {composed.evidenceSummary &&
-      composed.evidenceState !== "strong" &&
+      {evidenceLimitationCopy(composed.situation, composed.evidenceSummary, composed.evidenceState) &&
       readinessRows.length === 0 &&
       !(composed.isOverview && composed.evidenceState === "none") ? (
         <p
@@ -680,14 +709,10 @@ export function NexoraAdvisorView({
             fontSize: "0.72rem",
             color: cockpit.muted,
             lineHeight: 1.4,
+            overflowWrap: "anywhere",
           }}
         >
-          {evidenceLabel(composed.evidenceState)}.{" "}
-          {composed.evidenceState === "limited" ||
-          composed.evidenceState === "incomplete" ||
-          composed.evidenceState === "none"
-            ? composed.evidenceSummary.replace(/^[^.]+\.\s*/, "")
-            : composed.evidenceSummary}
+          {evidenceLimitationCopy(composed.situation, composed.evidenceSummary, composed.evidenceState)}
         </p>
       ) : composed.evidenceState === "strong" ? (
         <p

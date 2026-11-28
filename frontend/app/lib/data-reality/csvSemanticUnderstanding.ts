@@ -138,10 +138,13 @@ function candidateFor(columnName: string, fileName: string): Readonly<{ target: 
   let bestScore = 0;
   for (const target of CSV_MAPPING_TARGETS) {
     const targetSet = new Set(targetTokens(target));
-    const overlap = [...wordSet].filter((word) => targetSet.has(word)).length;
-    const objectSupport = target.objectKey && context.has(singular(target.objectKey)) ? 1 : 0;
+    const objectWord = target.objectKey ? singular(target.objectKey) : null;
+    const overlapWords = [...wordSet].filter((word) => targetSet.has(word));
+    const distinctive = overlapWords.filter((word) => word !== objectWord);
+    if (distinctive.length === 0 && acronym(target) !== normalized(columnName).replace(/ /g, "")) continue;
+    const objectSupport = objectWord && distinctive.length > 0 && context.has(objectWord) ? 1 : 0;
     const exactAcronym = acronym(target) === normalized(columnName).replace(/ /g, "") ? 3 : 0;
-    const score = overlap + objectSupport + exactAcronym;
+    const score = overlapWords.length + objectSupport + exactAcronym;
     if (score > bestScore) {
       best = target;
       bestScore = score;

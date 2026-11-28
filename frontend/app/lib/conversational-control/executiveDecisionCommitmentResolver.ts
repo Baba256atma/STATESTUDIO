@@ -42,6 +42,10 @@ import {
   setPendingDecisionConfirmation,
   type NexoraExecutiveDecisionSession,
 } from "./executiveDecisionAuthority.ts";
+import {
+  presentManagerKpiTargetConfirmation,
+  type ProposedKpiNumericTarget,
+} from "./approvedKpiNumericTarget.ts";
 import type { NexoraDecisionRuntimeAdapter } from "./executiveDecisionRuntimeAdapter.ts";
 import { createNexoraCanonicalDecisionRuntime } from "./executiveDecisionRuntimeAdapter.ts";
 import type { NexoraDecisionTransitionAction } from "./executiveDecisionTransition.ts";
@@ -66,6 +70,8 @@ export type NexoraDecisionCommitmentResolverInput = {
   readonly commandId?: string;
   readonly utterance?: string;
   readonly hasCompoundExecutionRequest?: boolean;
+  readonly proposedKpiTarget?: import("./approvedKpiNumericTarget.ts").ProposedKpiNumericTarget | null;
+  readonly proposedKpiTargetRejection?: "incompatible-unit" | null;
   /** Deterministic committedAt from test/Runtime clock. */
   readonly committedAt?: string;
   /** Last CC:8 recommendation title (optional). */
@@ -893,12 +899,20 @@ export function resolveNexoraExecutiveDecisionCommitment(
       });
     }
 
+    const approvedKpiTarget = pending.proposedKpiTarget && candidate.scenarioId
+      ? Object.freeze({
+          ...pending.proposedKpiTarget,
+          scenarioId: candidate.scenarioId,
+          scenarioRevision: candidate.scenarioRevision ?? null,
+        })
+      : undefined;
     return applyCommitment({
       input: {
         ...input,
         action: pending.requestedAction,
         strength: "explicit",
       },
+      approvedKpiTarget,
       session: setPendingDecisionConfirmation(session, null),
       runtime,
       candidate,
@@ -908,6 +922,24 @@ export function resolveNexoraExecutiveDecisionCommitment(
       ],
       executionDeferred,
       commandId,
+    });
+  }
+
+  if (input.proposedKpiTargetRejection === "incompatible-unit") {
+    return freezeResult({
+      status: "clarification-required",
+      candidate: null,
+      decision: null,
+      requestedTransition: null,
+      requiresConfirmation: false,
+      clarificationPrompt: null,
+      summary: "That unit does not match Capacity Utilization.",
+      nextSession: session,
+      executionDeferred: false,
+      reasons: [EXECUTIVE_DECISION_REASON.DETERMINISTIC],
+      evidenceFingerprint: null,
+      scenarioFingerprint: null,
+      trace: { action: input.action, reasons: ["incompatible-unit"] },
     });
   }
 
@@ -1034,7 +1066,11 @@ export function resolveNexoraExecutiveDecisionCommitment(
       modelId: input.executiveContext.currentModelId,
       scenarioId: candidate.scenarioId,
       scenarioRevision: candidate.scenarioRevision,
+      proposedKpiTarget: input.proposedKpiTarget ?? null,
     });
+    const confirmation = input.proposedKpiTarget
+      ? presentManagerKpiTargetConfirmation(input.proposedKpiTarget)
+      : `Commit to ${candidate.title}?`;
     return freezeResult({
       status: "confirmation-required",
       candidate: Object.freeze({
@@ -1044,8 +1080,8 @@ export function resolveNexoraExecutiveDecisionCommitment(
       decision: null,
       requestedTransition: transitionAction,
       requiresConfirmation: true,
-      clarificationPrompt: `Commit to ${candidate.title}?`,
-      summary: `Commit to ${candidate.title}?`,
+      clarificationPrompt: confirmation,
+      summary: confirmation,
       nextSession: setPendingDecisionConfirmation(session, pending),
       executionDeferred: false,
       reasons: [
@@ -1091,6 +1127,7 @@ function applyCommitment(args: {
   readonly extraReasons: readonly ExecutiveDecisionReasonCode[];
   readonly executionDeferred: boolean;
   readonly commandId: string;
+  readonly approvedKpiTarget?: NexoraExecutiveDecision["approvedKpiTarget"];
 }): NexoraDecisionCommitmentResult {
   const { input, candidate, transitionAction, runtime } = args;
   const decisionId =
@@ -1130,6 +1167,7 @@ function applyCommitment(args: {
     modelId: input.executiveContext.currentModelId,
     candidateId: candidate.candidateId,
     committedAt: input.committedAt,
+    approvedKpiTarget: args.approvedKpiTarget,
   });
 
   const scenarioFp = candidate.scenarioId

@@ -23,6 +23,7 @@ import {
   createEmptyNexoraMVPObjectInteractionCatalog,
 } from "../nex-mvp/nexoraMVPObjectInteraction.ts";
 import { resolveNexoraMVPDataRealityAwareStageExperience } from "../nex-mvp/nexoraMVPDataRealityAwareStageExperience.ts";
+import { deriveNexoraMVPExecutiveFlowChain } from "../nex-mvp/nexoraMVPExecutiveFlow.ts";
 import { resolveActiveDemoProfileStageMaterials } from "./demoProfileStageCatalog.ts";
 import { isManagerWorkspaceKind } from "../workspace/workspaceRegistryContract.ts";
 import { createManagerWorkspace } from "../workspace/managerWorkspaceIdentity.ts";
@@ -375,4 +376,24 @@ test("reset surface names only Manufacturing-owned demo state", () => {
   ]);
   assert.ok(MANUFACTURING_DEMO_RESET_SURFACE.mustNotClear.includes("BUSINESS workspace records"));
   assert.ok(MANUFACTURING_DEMO_RESET_SURFACE.mustNotClear.includes("PROJECT workspace records"));
+});
+
+test("Manufacturing Production does not inherit the Capacity fixture thread", () => {
+  openManufacturingDemo();
+  const catalog = manufacturingStage().catalog;
+  const production = catalog.objects.find((object) => object.label === "Production");
+  assert.ok(production);
+  const chain = deriveNexoraMVPExecutiveFlowChain({
+    focusedSubjectId: production.id,
+    catalog,
+  });
+  assert.equal(chain.object?.id, production.id);
+  assert.equal(chain.object?.label, "Production");
+  assert.equal(chain.problem, null);
+  assert.equal(chain.summaryLine, "Production");
+  const capacity = deriveNexoraMVPExecutiveFlowChain({
+    focusedSubjectId: production.id,
+  });
+  assert.equal(capacity.object?.label, "Capacity");
+  assert.equal(capacity.problem?.label, "Capacity Gap");
 });

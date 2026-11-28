@@ -234,14 +234,48 @@ export function buildNexoraMVPIntelligenceContextKey(input: {
   readonly focusedSubjectId: string | null;
   readonly selectedSubjectId: string | null;
   readonly dataVersion?: string;
+  /**
+   * Active management scope. Empty for historical callers.
+   * Demo profiles that share a workspace id must be included here.
+   */
+  readonly managementScope?: string | null;
 }): string {
-  return [
+  const parts = [
     input.workspace,
     input.presentationState,
     input.focusedSubjectId ?? "none",
     input.selectedSubjectId ?? "none",
     input.dataVersion ?? "mvp-1",
-  ].join("|");
+  ];
+  const scope = input.managementScope?.trim() ?? "";
+  if (scope.length > 0) parts.push(scope);
+  return parts.join("|");
+}
+
+export type ScopedAdvisorRecord<T> = Readonly<{
+  scope: string;
+  message: T;
+}>;
+
+/** Replace one scope's messages and leave every other scope's history intact. */
+export function replaceAdvisorMessagesForScope<T>(
+  log: readonly ScopedAdvisorRecord<T>[],
+  scope: string,
+  nextMessages: readonly T[],
+): readonly ScopedAdvisorRecord<T>[] {
+  return Object.freeze([
+    ...log.filter((entry) => entry.scope !== scope),
+    ...nextMessages.map((message) => Object.freeze({ scope, message })),
+  ]);
+}
+
+export function advisorMessagesForScope<T>(
+  log: readonly ScopedAdvisorRecord<T>[],
+  scope: string,
+): readonly T[] {
+  return Object.freeze(
+    log.filter((entry) => entry.scope === scope).map((entry) => entry.message),
+  );
 }
 
 function hasActionableCatalogSignal(entry: {
@@ -317,14 +351,17 @@ export function deriveNexoraMVPExecutiveIntelligenceContext(input: {
     readonly attention?: NexoraMVPStageObjectFixture["attention"];
     readonly status?: NexoraMVPStageObjectFixture["status"];
   }[];
+  /** Workspace, demo profile, deck, and dataset revision. Omitted by historical callers. */
+  readonly managementScope?: string | null;
 }): NexoraMVPExecutiveIntelligenceContext {
   // UX:3 — Advisor current subject is explicit Stage focus only.
   // Do not treat selection leftovers or breadcrumb trail as the current subject.
   const focused = input.focusedSubject;
-  const fixture = subjectFixture(focused?.id ?? null);
-  const attention =
-    attentionOf(fixture && "attention" in fixture ? fixture.attention : null) ??
-    null;
+  const catalogEntry = input.catalogObjects?.find((entry) => entry.id === focused?.id);
+  const fixture = catalogEntry ? null : subjectFixture(focused?.id ?? null);
+  const attention = catalogEntry
+    ? (attentionOf(catalogEntry.attention) ?? "normal")
+    : (attentionOf(fixture && "attention" in fixture ? fixture.attention : null) ?? null);
 
   const mappedSubjects: {
     readonly id: string;
@@ -344,13 +381,20 @@ export function deriveNexoraMVPExecutiveIntelligenceContext(input: {
       }),
     );
   }
-  const contextSubjects = Object.freeze(mappedSubjects);
+  const contextSubjects = Object.freeze(
+    input.catalogObjects
+      ? mappedSubjects.filter((entry) =>
+          input.catalogObjects?.some((object) => object.id === entry.id),
+        )
+      : mappedSubjects,
+  );
 
   const contextKey = buildNexoraMVPIntelligenceContextKey({
     workspace: input.advisorBridge.activeWorkspace,
     presentationState: input.advisorBridge.presentationState,
     focusedSubjectId: focused?.id ?? null,
     selectedSubjectId: input.selectedSubject?.id ?? null,
+    managementScope: input.managementScope,
   });
 
   return Object.freeze({

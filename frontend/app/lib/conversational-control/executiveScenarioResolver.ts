@@ -3,6 +3,7 @@
  * Pure. Session drafts only. Stops before Decision commitment.
  */
 
+import { isActiveWorkspaceManagementSubject } from "../managed-subject-identity/workspaceManagementSubject.ts";
 import type { NexoraExecutiveContextSnapshot } from "./executiveContextSnapshot.ts";
 import {
   EXECUTIVE_SCENARIO_REASON,
@@ -169,7 +170,9 @@ export function isManagementContextSubjectId(
   return Boolean(
     subjectId &&
       !subjectId.startsWith("cc9:") &&
-      (subjectId.startsWith("obj-") || subjectId.startsWith("ctx-problem")),
+      (subjectId.startsWith("obj-") ||
+        subjectId.startsWith("ctx-problem") ||
+        isActiveWorkspaceManagementSubject(subjectId)),
   );
 }
 

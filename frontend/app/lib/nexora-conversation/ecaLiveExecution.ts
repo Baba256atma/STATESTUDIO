@@ -409,6 +409,7 @@ export function applyEcaLiveExecutionToPresentedResponse(input: {
   readonly locked?: boolean;
 }): string {
   if (input.locked || !input.judgment.speak) return input.source;
+  if (/approved target /i.test(input.source) || /no validated actual outcome is available yet\./i.test(input.source)) return input.source;
   const note = input.judgment.managerFacingNote;
   if (!note) return input.source;
   if (input.source.toLowerCase().includes(note.slice(0, 28).toLowerCase())) return input.source;

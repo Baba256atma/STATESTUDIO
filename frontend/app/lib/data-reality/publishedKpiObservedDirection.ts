@@ -188,6 +188,7 @@ export function listPublishedKpiObservations(filter?: {
   const workspaceId = filter?.workspaceId ?? (isRealManagerWorkspaceId(live) ? live : undefined);
   const merged = freezeList([
     ...listCsvPublishedKpiObservations()
+      .filter((entry) => !entry.supersededAt)
       .filter((entry) => {
         if (workspaceId) return entry.workspaceId === workspaceId;
         return !(live === DEMO_WORKSPACE_ID && isRealManagerWorkspaceId(entry.workspaceId));

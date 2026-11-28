@@ -97,6 +97,7 @@ export type ApplyNexoraExecutiveDecisionTransitionInput = {
   readonly modelId?: string | null;
   readonly candidateId?: string;
   readonly committedAt?: string;
+  readonly approvedKpiTarget?: NexoraExecutiveDecision["approvedKpiTarget"];
 };
 
 export type ApplyNexoraExecutiveDecisionTransitionResult = {
@@ -132,6 +133,7 @@ export function applyNexoraExecutiveDecisionTransition(
     modelId: input.modelId,
     candidateId: input.candidateId,
     committedAt: input.committedAt,
+    approvedKpiTarget: input.approvedKpiTarget,
   });
 
   if (result.status !== "applied" || result.decision == null) {

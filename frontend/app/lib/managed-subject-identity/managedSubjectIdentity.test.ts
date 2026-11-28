@@ -78,10 +78,20 @@ test("Proof C — Capacity is evidence-scoped because Production is a broader su
   const productionBinding = EXECUTIVE_OPERATIONS_RESOLVED_OBJECT_BINDINGS.find(
     (entry) => entry.nexoraObjectId === "nexora.executive-operations.object.production",
   );
-  assert.deepEqual(productionBinding?.metricKeys, ["usedCapacity", "totalCapacity"]);
+  assert.deepEqual(productionBinding?.metricKeys, [
+    "usedCapacity",
+    "totalCapacity",
+    "plannedProduction",
+    "actualProduction",
+    "defectiveUnits",
+  ]);
   assert.deepEqual(
     productionKpis.map((definition) => definition.id),
-    ["kpi.production.capacity-utilization"],
+    [
+      "kpi.production.capacity-utilization",
+      "kpi.production.variance",
+      "kpi.production.plan-attainment",
+    ],
   );
   assert.equal(CANONICAL_MANAGED_SUBJECT_BINDINGS[0]?.evidenceId, "kpi.production.capacity-utilization");
   assert.equal(CANONICAL_MANAGED_SUBJECT_BINDINGS[0]?.referenceId, "nexora.executive-operations.object.production");
@@ -187,7 +197,7 @@ test("Proof I / K — unknown and similar strings stay unresolved", () => {
 
 test("Proof J — ambiguous declarations do not silently resolve", () => {
   const catalog = createManagedSubjectCatalogForTests({
-    subjects: ["obj-capacity", "obj-test-a"],
+    subjects: ["obj-capacity", "obj-operating-cost", "obj-test-a"],
     bindings: [
       ...CANONICAL_MANAGED_SUBJECT_BINDINGS,
       extraBinding({
@@ -214,7 +224,7 @@ test("Proof J — ambiguous declarations do not silently resolve", () => {
 
 test("duplicate identical declarations stay resolved", () => {
   const catalog = createManagedSubjectCatalogForTests({
-    subjects: ["obj-capacity"],
+    subjects: ["obj-capacity", "obj-operating-cost"],
     bindings: [...CANONICAL_MANAGED_SUBJECT_BINDINGS, ...CANONICAL_MANAGED_SUBJECT_BINDINGS],
   });
   assert.equal(validateCanonicalManagedSubjectCatalog(catalog).ok, true);

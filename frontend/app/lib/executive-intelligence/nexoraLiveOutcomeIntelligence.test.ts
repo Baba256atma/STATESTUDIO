@@ -33,6 +33,7 @@ import { applyExecutiveStageFixedCameraToStagePresentation } from "../nex-mvp/ne
 import { nexoraManagerMvpReleaseBaselineIdentity } from "../nex-mvp/nexoraManagerMvpReleaseBaseline.ts";
 import {
   LIVE_OUTCOME_BOUNDARY,
+  MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE,
   nexoraLiveOutcomeIntelligenceIdentity,
   presentOutcomeAssessment,
   projectLiveOutcomeIntelligence,
@@ -491,4 +492,104 @@ test("CORE-OUT:1 uses CORE-OUT:1A capture instead of ad-hoc outcomeLinked", () =
   });
   assert.equal(assessment.actualOutcome, null);
   assert.equal(assessment.comparison.result, "unknown");
+});
+
+test("qualitative expectation does not judge a numeric direction without a projection rule", () => {
+  const directional = expected({
+    numericTarget: null,
+    comparator: null,
+    expectedDirection: "improve",
+    statement: "Plan attainment is expected to improve.",
+  });
+  const judge = (observedDirection: ExecutiveOutcomeObservation["observedDirection"]) =>
+    projectLiveOutcomeIntelligence({
+      subjectId: "obj-capacity",
+      expected: directional,
+      actuals: [actual({ observedDirection, numericValue: 95, statement: "Plan attainment is 95%." })],
+      baseline: baseline({ numericValue: 80 }),
+    });
+  const increase = judge("increase");
+  assert.equal(increase.actualOutcome?.observedDirection, "increase");
+  assert.equal(increase.actualOutcome?.numericValue, 95);
+  assert.equal(increase.comparison.result, "insufficient-comparable-evidence");
+  assert.equal(increase.comparison.comparable, false);
+  assert.equal(increase.comparison.incompatibilityReason, "incompatible-evidence-shape");
+  const improved = judge("improved");
+  assert.equal(improved.comparison.comparable, true);
+  assert.equal(improved.comparison.result, "met");
+  const worsened = judge("worsened");
+  assert.equal(worsened.comparison.comparable, true);
+  assert.equal(worsened.comparison.result, "not-met");
+
+  const reduce = expected({
+    ...directional,
+    expectedDirection: "reduce",
+    expectationId: "expected-reduce",
+    statement: "Plan attainment is expected to reduce.",
+  });
+  const reduceDecrease = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: reduce,
+    actuals: [actual({ observedDirection: "decrease", numericValue: 70 })],
+    baseline: baseline(),
+  });
+  assert.equal(reduceDecrease.comparison.result, "insufficient-comparable-evidence");
+  assert.equal(reduceDecrease.comparison.comparable, false);
+  const reduceWorsened = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: reduce,
+    actuals: [actual({ observedDirection: "worsened", numericValue: 70 })],
+    baseline: baseline(),
+  });
+  assert.equal(reduceWorsened.comparison.comparable, true);
+  assert.equal(reduceWorsened.comparison.result, "met");
+  const maintainStable = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: expected({ ...directional, expectedDirection: "maintain", expectationId: "expected-maintain" }),
+    actuals: [actual({ observedDirection: "stable", numericValue: 80 })],
+    baseline: baseline({ numericValue: 80 }),
+  });
+  assert.equal(maintainStable.comparison.result, "insufficient-comparable-evidence");
+  assert.equal(maintainStable.comparison.comparable, false);
+  const maintainUnchanged = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: expected({ ...directional, expectedDirection: "maintain", expectationId: "expected-maintain" }),
+    actuals: [actual({ observedDirection: "unchanged", numericValue: 80 })],
+    baseline: baseline({ numericValue: 80 }),
+  });
+  assert.equal(maintainUnchanged.comparison.comparable, true);
+  assert.equal(maintainUnchanged.comparison.result, "met");
+  const improveUnchanged = judge("unchanged");
+  assert.equal(improveUnchanged.comparison.comparable, true);
+  assert.equal(improveUnchanged.comparison.result, "partially-met");
+});
+
+test("manager-approved numeric bound uses the exact comparator and other numeric expectations keep the partial band", () => {
+  const nearMiss = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: expected(),
+    actuals: [actual({ numericValue: 82 })],
+    baseline: baseline({ numericValue: 70 }),
+  });
+  assert.equal(nearMiss.comparison.result, "partially-met");
+  const approved = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: expected({
+      provenanceRefs: Object.freeze([MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE]),
+    }),
+    actuals: [actual({ numericValue: 82 })],
+    baseline: baseline({ numericValue: 70 }),
+  });
+  assert.equal(approved.comparison.result, "not-met");
+  assert.equal(approved.comparison.numericDelta, 2);
+  const below = projectLiveOutcomeIntelligence({
+    subjectId: "obj-capacity",
+    expected: expected({
+      numericTarget: 95,
+      provenanceRefs: Object.freeze([MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE]),
+    }),
+    actuals: [actual({ numericValue: 80 })],
+    baseline: baseline({ numericValue: 70 }),
+  });
+  assert.equal(below.comparison.result, "met");
 });

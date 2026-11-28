@@ -199,6 +199,8 @@ export type NexoraConversationalDecisionCommitmentPayload = {
     | "preference";
   readonly strength: "preference" | "soft" | "explicit";
   readonly hasCompoundExecutionRequest?: boolean;
+  readonly proposedKpiTarget?: import("./approvedKpiNumericTarget.ts").ProposedKpiNumericTarget | null;
+  readonly proposedKpiTargetRejection?: "incompatible-unit" | null;
 };
 
 export type NexoraConversationalWorkspaceActionKind =

@@ -115,9 +115,11 @@ export type NexoraBoundBusinessFact = {
  * Not a generic expression language — only kinds required by P0:3.
  */
 export const NEXORA_KPI_COMPUTATION_KINDS = Object.freeze([
+  "period-total",
   "growth-rate",
   "ratio-percent",
   "score-percent",
+  "difference",
 ] as const);
 
 export type NexoraKPIComputationKind =
@@ -126,9 +128,11 @@ export type NexoraKPIComputationKind =
 /**
  * Deterministic KPI definition belonging to a NexoraObject.
  * `requiredMetrics` order is significant for computation kinds:
+ *   period-total  → [reported total]; the CSV publication path decides the month
  *   growth-rate   → [current, previous]
  *   ratio-percent → [numerator, denominator]
  *   score-percent → [score, maximum]
+ *   difference    → [left, right] as left − right
  */
 export type NexoraKPIDefinition = {
   readonly id: string;
@@ -147,6 +151,8 @@ export type NexoraKPIResult = {
   readonly value: number;
   readonly unit: string;
   readonly calculatedAt: string;
+  /** Calendar month (YYYY-MM). Absent on KPIs that are not monthly actuals. */
+  readonly reportingMonth?: string;
 };
 
 /**

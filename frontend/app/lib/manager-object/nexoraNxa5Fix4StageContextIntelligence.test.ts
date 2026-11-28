@@ -13,6 +13,7 @@ import {
   composeStageSceneExplanation,
   isCollectionConfirmation,
   isExplicitPresentationRequest,
+  isStageMembershipQuestion,
   isStageMetaUtterance,
   projectAuthoritativeStageContext,
   verifyNexoraNxa5Fix4,
@@ -23,7 +24,16 @@ const subjects = projectManagerObjectConversationalSubjects(catalog);
 
 type Turn = ReturnType<typeof executeNexoraConversationalExperience>;
 
-function run(utterance: string, previous?: Turn): Turn {
+function run(
+  utterance: string,
+  previous?: Turn,
+  stageDataObjects?: readonly Readonly<{
+    id: string;
+    label: string;
+    canonicalKind?: string;
+    role?: "data-source" | "organizational-object" | "management-subject";
+  }>[],
+): Turn {
   return executeNexoraConversationalExperience({
     utterance,
     conversationContext: previous?.nextConversationContext,
@@ -41,6 +51,7 @@ function run(utterance: string, previous?: Turn): Turn {
     scenarioSession: previous?.nextScenarioSession ?? null,
     decisionSession: previous?.nextDecisionSession ?? null,
     messageIdSeed: `nxa5-fix4-${utterance}`,
+    stageDataObjects,
   });
 }
 
@@ -216,6 +227,44 @@ describe("NXA:5-FIX4 Advisor↔Stage context intelligence", () => {
     const returned = run("What were we saying about capacity?", inventory);
     assert.equal(returned.nextExecutiveContext.currentSubject?.subjectId, "obj-capacity");
     assert.equal(returned.nextRuntimeState.focusedSubject?.id, "obj-capacity");
+  });
+
+  it("answers Stage inventory from the active Deck projection", () => {
+    const production = Object.freeze([
+      { id: "data-source:nexora_test_company:csv%3Aproduction-csv", label: "production.csv", canonicalKind: "data-source", role: "data-source" as const },
+    ]);
+    const onStage = run("what is on stage?", undefined, production);
+    const anyData = run("Which data sources are on stage?", undefined, production);
+    assert.match(onStage.response, /production\.csv \(data source\)/);
+    assert.match(anyData.response, /production\.csv is the one visible data source on Stage/);
+    assert.doesNotMatch(onStage.response, /empty/i);
+    assert.doesNotMatch(anyData.response, /which business outcome/i);
+    assert.equal(onStage.shouldCommitRuntime, false);
+    const selected = run("what is on stage?", onStage, production);
+    assert.match(selected.response, /production\.csv \(data source\)/);
+    const orders = Object.freeze([
+      ...production,
+      { id: "data-source:isolated:csv%3Aorders-csv", label: "orders.csv", canonicalKind: "data-source", role: "data-source" as const },
+    ]);
+    const both = run("Which data sources are on stage?", undefined, orders);
+    assert.match(both.response, /production\.csv and orders\.csv are the visible data sources on Stage/);
+    const mixed = Object.freeze([
+      production[0],
+      { id: "org:company:o1", label: "Finished Product", canonicalKind: "PRODUCT", role: "organizational-object" as const },
+    ]);
+    const named = run("what is on stage?", undefined, mixed);
+    assert.match(named.response, /production\.csv \(data source\)/);
+    assert.match(named.response, /Finished Product \(PRODUCT\)/);
+    const sourcesOnly = run("Which data sources are on stage?", undefined, mixed);
+    assert.match(sourcesOnly.response, /production\.csv is the one visible data source on Stage/);
+    assert.doesNotMatch(sourcesOnly.response, /Finished Product/);
+    const switched = run("what is on stage?", undefined, Object.freeze([
+      { id: "data-source:other:csv%3Afinance-csv", label: "finance.csv", canonicalKind: "data-source", role: "data-source" as const },
+    ]));
+    assert.match(switched.response, /finance\.csv \(data source\)/);
+    assert.doesNotMatch(switched.response, /production\.csv/);
+    assert.equal(isStageMembershipQuestion("Explain this data source."), false);
+    assert.equal(isStageMembershipQuestion("Which data sources are on stage?"), true);
   });
 
   it("does not treat definitional what-is as a Stage focus request", () => {

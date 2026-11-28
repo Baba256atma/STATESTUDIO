@@ -44,6 +44,7 @@ export function applyNpsDecisionCommitmentToPresentedResponse(input: {
     return `${input.source} ${answer}`.trim();
   }
   if (startIt) {
+    if (/execution has started|already has an active execution/i.test(input.source)) return input.source;
     const note =
       "That would be an execution step. Check execution readiness next; nothing has started running yet.";
     if (input.source.toLowerCase().includes("execution readiness")) return input.source;

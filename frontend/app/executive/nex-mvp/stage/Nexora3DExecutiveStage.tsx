@@ -15,6 +15,9 @@ import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 import { getNexora3DExecutiveStageIdentity } from "@/app/lib/nex-mvp/nexora3DExecutiveStage";
 import {
+  classifyDeckStageParticipant,
+  formatStageInventoryReadout,
+  summarizeStageInventory,
   isNexoraMvpStageBodyPhysicallyPresent,
   resolveNexoraMvpStagePopulationSnapshot,
 } from "@/app/lib/nex-mvp/nexoraMvpComposedPopulation";
@@ -69,6 +72,7 @@ import {
 import { projectStageProdObjectMotion } from "@/app/lib/stage-prod/stageProdObjectMotion.ts";
 import {
   projectNexoraDecisionTheatreDataObjectsToStage,
+  resolveDataObjectStageCaption,
   type NexoraDecisionTheatreDataObjectStageProjection,
 } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectStageProjection.ts";
 import { resolveNexoraDecisionTheatreAtmosphereSwatch } from "@/app/lib/decision-theatre/nexoraDecisionTheatreAtmosphereRendererTokens.ts";
@@ -559,17 +563,12 @@ export function Nexora3DExecutiveStage({
     const width = Math.max(safeViewportInsets.width, 1);
     const height = Math.max(safeViewportInsets.height, 1);
     const captionObstacles = dataObjectStage.participants.map((participant) => {
-      const box = resolveExecutiveStageSharedCaptionBox({
+      const box = resolveDataObjectStageCaption({
+        dataObject: participant.dataObject,
         ownerX: participant.presentation.targetPosition[0],
         ownerY: participant.presentation.targetPosition[1],
-        halfExtent: 0.45,
-        kind: "object",
-        lines: [
-          participant.dataObject.label,
-          `Data source · CSV · ${participant.dataObject.unresolvedFieldCount > 0 ? "Needs clarification" : "Ready"}`,
-        ],
-        side: "bottom",
-        viewportHeight: height,
+        side: participant.presentation.labelSide,
+        scale: participant.presentation.scale,
       });
       return Object.freeze({
         id: `data-caption-${participant.dataObject.id}`,
@@ -612,7 +611,15 @@ export function Nexora3DExecutiveStage({
       }),
     [fixedCameraInteraction.scene.objects, fixedCameraInteraction.contextNodes],
   );
+  const stageInventory = summarizeStageInventory({
+    managementSubjectCount: stageBodyPopulation.composedPrimaryCount,
+    participants: dataObjectStage.participants.map((participant) =>
+      classifyDeckStageParticipant(participant.dataObject)),
+  });
+  const stagePopulationReadout = formatStageInventoryReadout(stageInventory);
   const safeViewportFit = useMemo(() => {
+    // Camera fit stays on managerial scene bodies. Data Objects are excluded
+    // by that contract and do not move the fixed camera.
     const sceneBounds = deriveExecutiveStageSafeSceneBounds(
       fixedCameraInteraction.scene.objects,
     );
@@ -1139,13 +1146,16 @@ export function Nexora3DExecutiveStage({
       <details
         data-testid="nexora-stage-object-list"
         data-ux1-disclosure="objects"
-        aria-label={`${stageBodyPopulation.operatorFacingBadge} currently staged system objects`}
+        aria-label={`On Stage. ${stagePopulationReadout}. Management subjects, data sources, and organizational objects are counted separately.`}
+        data-management-object-count={String(stageInventory.managementSubjects)}
+        data-data-source-count={String(stageInventory.dataSources)}
+        data-organizational-object-count={String(stageInventory.organizationalObjects)}
         style={{
           position: "relative",
           flex: "0 0 auto",
           alignSelf: "center",
           zIndex: 2,
-          maxWidth: "11rem",
+          maxWidth: "10.5rem",
           minWidth: "7.5rem",
           pointerEvents: "auto",
         }}
@@ -1166,7 +1176,10 @@ export function Nexora3DExecutiveStage({
             background: cockpit.panelSoft,
           }}
         >
-          {stageBodyPopulation.operatorFacingBadge}
+          <span style={{ display: "grid", gap: 1, lineHeight: 1.25 }}>
+            <span>On Stage</span>
+            <span data-testid="nexora-stage-population-readout">{stagePopulationReadout}</span>
+          </span>
         </summary>
         <div
           data-testid="nexora-stage-object-list-body"
@@ -1613,6 +1626,8 @@ export function Nexora3DExecutiveStage({
         stageBodyPopulation.catalogPrimaryCount,
       )}
       data-primary-body-count={String(stageBodyPopulation.composedPrimaryCount)}
+      data-visible-data-object-count={String(stageInventory.dataSources)}
+      data-visible-organizational-object-count={String(stageInventory.organizationalObjects)}
       data-rendered-stage-body-count={String(
         stageBodyPopulation.renderedStageBodyCount,
       )}

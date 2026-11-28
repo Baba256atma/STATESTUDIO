@@ -89,6 +89,11 @@ export type NexoraDataSourceProvenance = Readonly<{
   transformationRef: string | null;
   confidenceState: NexoraSourceConfidenceState;
   confidence: number | null;
+  /** Every row that contributed to a multi-row aggregate. Absent for single-cell facts. */
+  contributingSourceRecordIds?: readonly string[];
+  productScope?: string | null;
+  reportingPeriod?: string | null;
+  unitStatus?: "unknown" | "confirmed";
 }>;
 
 export type NexoraSourceField = Readonly<{
@@ -201,6 +206,8 @@ export type NexoraDataRealityFactProvenance = Readonly<{
 export type NexoraDataRealityMappingResult = Readonly<{
   dataset: NexoraDataset;
   factProvenance: readonly NexoraDataRealityFactProvenance[];
+  /** Aggregation refused. The dataset must not be published while any entry is present. */
+  limitations?: readonly string[];
 }>;
 
 export type NexoraDataRealityMapper = Readonly<{
@@ -516,9 +523,21 @@ export function createNexoraDataRealityHandoff(
   } catch {
     return handoffFailure(freezeValidation("invalid", [issue("DATA_REALITY_MAPPING_FAILED", "Mapping boundary could not produce a Data Reality dataset.", "mapper")]));
   }
+  if (mapped.limitations && mapped.limitations.length > 0) {
+    return handoffFailure(freezeValidation("invalid", mapped.limitations.map((message) =>
+      issue("DATA_REALITY_DATASET_INVALID", message, "aggregation"),
+    )));
+  }
   const datasetValidation = validateNexoraDataset(mapped.dataset);
   if (!datasetValidation.ok) {
-    return handoffFailure(freezeValidation("invalid", [issue("DATA_REALITY_DATASET_INVALID", "Mapped dataset does not satisfy the existing Data Reality contract.", "dataset")]));
+    const specifics = datasetValidation.issues.map((entry) => issue(
+      "DATA_REALITY_DATASET_INVALID",
+      entry.message,
+      entry.path ?? "dataset",
+    ));
+    return handoffFailure(freezeValidation("invalid", specifics.length > 0
+      ? specifics
+      : [issue("DATA_REALITY_DATASET_INVALID", "Mapped dataset does not satisfy the existing Data Reality contract.", "dataset")]));
   }
   const provenanceComplete = mapped.dataset.records.every((record) => mapped.factProvenance.some((entry) =>
     entry.objectKey === record.objectKey

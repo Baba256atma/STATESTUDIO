@@ -17,12 +17,20 @@ import {
 import { isRealManagerWorkspaceId } from "../workspace/liveManagerDataWorkspaceGuard.ts";
 import { readLiveExecutiveDataWorkspaceId } from "../workspace/managerWorkspaceIdentity.ts";
 import { EXECUTIVE_OPERATIONS_OBJECT_IDENTITY_MAP } from "../data-reality/demo/executiveOperationsObjectBindings.ts";
+import {
+  canonicalObjectIdsForManagementSubject,
+  findWorkspaceManagementSubject,
+} from "../managed-subject-identity/workspaceManagementSubject.ts";
 import type { NexoraLiveCommittedObservation } from "../data-reality/liveDataConnectorFoundation.ts";
 import {
   listAllNexoraLiveCommittedObservations,
   subscribeLiveDataConnections,
 } from "../data-reality/liveDataConnectionStore.ts";
-import type { ExecutiveOutcomeExpectation } from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
+import type { ApprovedKpiNumericTarget } from "../conversational-control/approvedKpiNumericTarget.ts";
+import {
+  MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE,
+  type ExecutiveOutcomeExpectation,
+} from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
 import {
   bindOutcomeObservation,
   captureOutcomeObservation,
@@ -36,7 +44,7 @@ import {
 } from "../executive-intelligence/nexoraLiveOutcomeObservationCapture.ts";
 import {
   resolveDecisionExpectedOutcomeBinding,
-  resolveLiveSubjectExpectedOutcome,
+  resolveLiveSubjectExpectedOutcomes,
   type DecisionExpectedOutcomeBinding,
   type LiveScenarioImpactHint,
 } from "./nexoraDecisionExpectedOutcomeBinding.ts";
@@ -49,7 +57,11 @@ export type PostDecisionCaptureContext = Readonly<{
   readonly decisionId: string | null;
   readonly executionId: string | null;
   readonly subjectId: string | null;
+  readonly workspaceId?: string | null;
+  /** Sole expectation. Null when the execution has zero or several KPI effects. */
   readonly expected: ExecutiveOutcomeExpectation | null;
+  /** Every explicit KPI effect for this execution. One subject may carry several. */
+  readonly expectations?: readonly ExecutiveOutcomeExpectation[];
   readonly window: OutcomeObservationWindowRecord | null;
   readonly binding: DecisionExpectedOutcomeBinding | null;
   readonly linkBasis: OutcomeLinkBasis | null;
@@ -62,7 +74,20 @@ const ingestedLiveIds = new Set<string>();
 const ingestedCsvKeys = new Set<string>();
 
 function contextKey(context: PostDecisionCaptureContext): string {
-  return context.executionId ?? context.decisionId ?? context.subjectId ?? "unscoped";
+  return `${context.workspaceId ?? "unscoped"}:${context.subjectId ?? "unscoped"}:${context.executionId ?? context.decisionId ?? "unscoped"}`;
+}
+
+function contextForExecutionSubject(
+  executionId: string,
+  subjectId: string | null,
+): PostDecisionCaptureContext | null {
+  const matches = [...contextsByExecution.values()].filter((item) => item.executionId === executionId);
+  if (subjectId) return matches.find((item) => item.subjectId === subjectId) ?? null;
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+function executionCaptureReady(): boolean {
+  return allContexts().some((context) => context.executionId != null && context.subjectId != null);
 }
 
 function listCsvImportsForOutcomeCapture(): readonly CsvCommittedImport[] {
@@ -92,9 +117,12 @@ function subjectsCompatible(contextSubject: string | null, kpiObjectId: string |
   const kpiIds = [kpiObjectId, objectKey, stageIdForDataObject(kpiObjectId), stageIdForDataObject(objectKey)].filter(
     (item): item is string => Boolean(item),
   );
-  if (kpiIds.includes(contextSubject)) return true;
-  const contextStage = stageIdForDataObject(contextSubject);
-  return Boolean(contextStage && kpiIds.includes(contextStage));
+  const contextIds = [
+    contextSubject,
+    stageIdForDataObject(contextSubject),
+    ...canonicalObjectIdsForManagementSubject(contextSubject).flatMap((id) => [id, stageIdForDataObject(id)]),
+  ].filter((item): item is string => Boolean(item));
+  return contextIds.some((id) => kpiIds.includes(id));
 }
 
 function kpisFromCsvImport(committed: CsvCommittedImport): readonly NexoraKPIResult[] {
@@ -235,6 +263,32 @@ function resolvePreExecutionBaseline(input: {
   return best ?? { observationId: null, measuredAt: null };
 }
 
+function approvedNumericBound(context: PostDecisionCaptureContext | null): boolean {
+  if (!context) return false;
+  return contextExpectations(context).some((item) =>
+    item.provenanceRefs.includes(MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE),
+  );
+}
+
+/**
+ * First eligible reading received for one execution and KPI.
+ * Receipt order is capturedAt, then observation id. Measurement time decides
+ * eligibility only. A later arrival with an earlier measurement does not
+ * replace the selection. Within one ingest call, KPI results are considered
+ * in the order supplied; the first that passes eligibility is the selection.
+ */
+export function firstReceivedEligibleObservation<T extends {
+  readonly capturedAt: string | null;
+  readonly observationId: string;
+}>(linked: readonly T[]): T | null {
+  if (linked.length === 0) return null;
+  return [...linked].sort((left, right) => {
+    const byReceipt = (left.capturedAt ?? "").localeCompare(right.capturedAt ?? "");
+    if (byReceipt !== 0) return byReceipt;
+    return left.observationId.localeCompare(right.observationId);
+  })[0]!;
+}
+
 function comparisonWindowOpenedAt(input: {
   readonly committedAt: string | null;
   readonly baselineMeasuredAt: string | null;
@@ -246,14 +300,34 @@ function comparisonWindowOpenedAt(input: {
   return input.committedAt ?? input.baselineMeasuredAt ?? input.latestPublished;
 }
 
+function contextExpectations(
+  context: PostDecisionCaptureContext,
+): readonly ExecutiveOutcomeExpectation[] {
+  if (context.expectations && context.expectations.length > 0) return context.expectations;
+  return context.expected ? Object.freeze([context.expected]) : Object.freeze([]);
+}
+
+function expectationForKpi(
+  context: PostDecisionCaptureContext,
+  kpiId: string,
+): ExecutiveOutcomeExpectation | null {
+  const exact = contextExpectations(context).filter((item) =>
+    item.provenanceRefs.includes(`data-reality-kpi:${kpiId}`),
+  );
+  if (exact.length === 1) return exact[0]!;
+  if (exact.length > 1) return null;
+  const pool = contextExpectations(context);
+  if (pool.length !== 1) return null;
+  return dimensionsCompatible(pool[0]!.dimension, outcomeComparisonDimension(kpiId)) ? pool[0]! : null;
+}
+
 function contextsForKpi(kpi: { readonly nexoraObjectId?: string; readonly objectKey?: string }): readonly PostDecisionCaptureContext[] {
   const contexts = allContexts();
   if (contexts.length === 0) return Object.freeze([]);
   const matched = contexts.filter((context) =>
     subjectsCompatible(context.subjectId, kpi.nexoraObjectId ?? null, kpi.objectKey ?? null),
   );
-  if (matched.length === 1) return Object.freeze(matched);
-  if (matched.length > 1) return Object.freeze([]);
+  if (matched.length > 0) return Object.freeze(matched);
   if (contexts.length === 1 && !(kpi.nexoraObjectId || kpi.objectKey)) return contexts;
   return Object.freeze([]);
 }
@@ -268,12 +342,13 @@ function onLiveJournalPublish(): void {
 }
 
 function ingestCsvCommitted(committed: CsvCommittedImport): void {
+  if (!executionCaptureReady()) return;
   const kpis = committed.prepared.dataReality?.kpis ?? [];
   const dataset = committed.prepared.handoff?.dataset ?? null;
   const observedAt = committed.prepared.handoff?.dataset.capturedAt ?? committed.committedAt;
   const sourceId = committed.sourceContextId;
   const datasetId = dataset?.id ?? committed.importId;
-  const key = `${sourceId}:${committed.committedAt}:${datasetId}`;
+  const key = `${committed.workspaceId}:${sourceId}:${committed.committedAt}:${datasetId}`;
   if (ingestedCsvKeys.has(key)) return;
   ingestedCsvKeys.add(key);
   const provenance = Object.freeze([committed.sourceContextId, committed.importId, committed.committedAt]);
@@ -284,8 +359,12 @@ function ingestCsvCommitted(committed: CsvCommittedImport): void {
       datasetId,
       observedAt,
       capturedAt: committed.committedAt,
-      provenanceRefs: provenance,
+      provenanceRefs: Object.freeze([
+        ...provenance,
+        ...(committed.prepared.mapping.mappingId ? [`mapping:${committed.prepared.mapping.mappingId}`] : []),
+      ]),
       validationState: committed.prepared.dataReality?.status === "resolved" ? "valid" : "partial",
+      workspaceId: committed.workspaceId,
     });
     return;
   }
@@ -310,13 +389,20 @@ function ingestCsvCommitted(committed: CsvCommittedImport): void {
     capturedAt: committed.committedAt,
     provenanceRefs: provenance,
     validationState: "partial",
+    workspaceId: committed.workspaceId,
   });
 }
 
-function onCsvDataRealityPublish(): void {
+function ingestCurrentWorkspaceCsv(): void {
   if (allContexts().length === 0) return;
-  const latest = listCsvImportsForOutcomeCapture().at(-1);
-  if (latest) ingestCsvCommitted(latest);
+  const imports = [...listCsvImportsForOutcomeCapture()].sort(
+    (left, right) => left.committedAt.localeCompare(right.committedAt) || left.sourceContextId.localeCompare(right.sourceContextId),
+  );
+  for (const committed of imports) ingestCsvCommitted(committed);
+}
+
+function onCsvDataRealityPublish(): void {
+  ingestCurrentWorkspaceCsv();
 }
 
 subscribeLiveDataConnections(onLiveJournalPublish);
@@ -330,23 +416,49 @@ function ensurePublicationSubscriptions(): void {
 export function registerPostDecisionCaptureContext(
   context: PostDecisionCaptureContext | null,
 ): void {
-  captureContext = context;
-  if (context?.executionId) contextsByExecution.set(context.executionId, context);
+  if (context?.executionId) {
+    const previous = contextForExecutionSubject(context.executionId, context.subjectId) ?? null;
+    const expectations =
+      context.expectations !== undefined ? context.expectations : previous?.expectations;
+    const next = Object.freeze({
+      ...context,
+      workspaceId: context.workspaceId ?? previous?.workspaceId ?? null,
+      ...(expectations !== undefined ? { expectations } : {}),
+    });
+    captureContext = next;
+    if (previous && contextKey(previous) !== contextKey(next)) contextsByExecution.delete(contextKey(previous));
+    contextsByExecution.set(contextKey(next), next);
+  } else {
+    captureContext = context;
+  }
   onLiveJournalPublish();
 }
 
+function expectationMatchesCapture(
+  expected: ExecutiveOutcomeExpectation,
+  metricId: string,
+  dimension: string,
+): boolean {
+  const named = expected.provenanceRefs.some((ref) => ref.startsWith("data-reality-kpi:"));
+  if (named) return expected.provenanceRefs.includes(`data-reality-kpi:${metricId}`);
+  return dimensionsCompatible(dimension, expected.dimension);
+}
+
 function bindLinkedObservations(context: PostDecisionCaptureContext): void {
-  if (context.binding?.status !== "bound" || context.expected == null) return;
-  for (const captured of listCapturedObservations()) {
-    if (captured.executionId !== context.executionId) continue;
-    if (captured.eligibleAsActualOutcome) continue;
-    if (!dimensionsCompatible(captured.dimension, context.expected.dimension)) continue;
-    bindOutcomeObservation({
-      observationId: captured.observationId,
-      expected: context.expected,
-      basis: context.linkBasis ?? "metric-binding",
-      window: context.window,
-    });
+  if (context.linkBasis == null) return;
+  for (const expected of contextExpectations(context)) {
+    for (const captured of listCapturedObservations()) {
+      if (captured.executionId !== context.executionId || captured.subjectId !== context.subjectId) continue;
+      if (captured.eligibleAsActualOutcome) continue;
+      if (captured.outcomeLink && captured.outcomeLink.expectedOutcomeId !== expected.expectationId) continue;
+      if (!expectationMatchesCapture(expected, captured.metricId, captured.dimension)) continue;
+      bindOutcomeObservation({
+        observationId: captured.observationId,
+        expected,
+        basis: context.linkBasis ?? "metric-binding",
+        window: context.window,
+      });
+    }
   }
 }
 
@@ -356,20 +468,23 @@ export function syncLiveExecutionCaptureContexts(input: {
     readonly decisionId: string;
     readonly title: string;
     readonly status: string;
+    readonly startedAt?: string | null;
   }[];
   readonly decisions: readonly {
     readonly decisionId: string;
     readonly subjectIds: readonly string[];
     readonly scenarioId?: string | null;
     readonly committedAt?: string | null;
+    readonly workspaceId?: string | null;
+    readonly approvedKpiTarget?: ApprovedKpiNumericTarget | null;
   }[];
   readonly scenarioSourceById?: Readonly<Record<string, string | null | undefined>>;
   readonly scenarioImpactsById?: Readonly<Record<string, readonly LiveScenarioImpactHint[] | undefined>>;
   readonly focusedSubjectId?: string | null;
+  readonly workspaceId?: string | null;
 }): void {
   const latestPublished = listCsvImportsForOutcomeCapture().at(-1)?.committedAt ?? null;
   for (const execution of input.executions) {
-    const existing = contextsByExecution.get(execution.executionId) ?? null;
     const decision = input.decisions.find((item) => item.decisionId === execution.decisionId) ?? null;
     const fromDecisionId = execution.decisionId.match(/obj-(?:capacity|delivery|revenue|inventory)/i)?.[0]?.toLowerCase() ?? null;
     const fromScenario = decision?.scenarioId
@@ -377,24 +492,44 @@ export function syncLiveExecutionCaptureContexts(input: {
       : null;
     const fromSubjects = decision?.subjectIds.find((id) => /^obj-(?:capacity|delivery|revenue|inventory)$/i.test(id)) ?? null;
     const fromFocus = input.focusedSubjectId && /^obj-/.test(input.focusedSubjectId) ? input.focusedSubjectId : null;
-    const subjectId =
-      existing?.subjectId ??
+    const hintedSubject =
       fromScenario ??
       fromDecisionId ??
       fromSubjects ??
       fromFocus ??
       decision?.subjectIds[0] ??
       null;
+    const existing = contextForExecutionSubject(execution.executionId, hintedSubject);
+    const subjectId = existing?.subjectId ?? hintedSubject;
     if (!subjectId) continue;
+    const subjectWorkspace = findWorkspaceManagementSubject(subjectId)?.workspaceId ?? null;
+    const decisionWorkspace = decision?.workspaceId && isRealManagerWorkspaceId(decision.workspaceId)
+      ? decision.workspaceId
+      : null;
+    const callerWorkspace = input.workspaceId && isRealManagerWorkspaceId(input.workspaceId)
+      ? input.workspaceId
+      : null;
+    if (
+      subjectWorkspace &&
+      ((callerWorkspace && callerWorkspace !== subjectWorkspace) ||
+        (decisionWorkspace && decisionWorkspace !== subjectWorkspace))
+    ) {
+      if (existing) contextsByExecution.delete(contextKey(existing));
+      if (captureContext?.executionId === execution.executionId && captureContext.subjectId === subjectId) captureContext = null;
+      continue;
+    }
+    const workspaceId = decisionWorkspace ?? callerWorkspace ?? subjectWorkspace ?? decision?.workspaceId ?? existing?.workspaceId ?? null;
     const expectedCapturedAt =
       (existing?.window?.status !== "timing-incomplete" ? existing?.window?.openedAt : null) ??
       decision?.committedAt ??
       latestPublished ??
       null;
-    const expected =
-      existing?.binding?.status === "bound"
-        ? existing.expected
-        : resolveLiveSubjectExpectedOutcome({
+    const expectations =
+      existing?.expectations && existing.expectations.length > 0
+        ? existing.expectations
+        : existing?.binding?.status === "bound" && existing.expected
+          ? Object.freeze([existing.expected])
+          : resolveLiveSubjectExpectedOutcomes({
             decisionId: execution.decisionId,
             subjectId,
             scenarioId: decision?.scenarioId ?? null,
@@ -402,55 +537,67 @@ export function syncLiveExecutionCaptureContexts(input: {
               ? input.scenarioImpactsById?.[decision.scenarioId] ?? []
               : [],
             capturedAt: expectedCapturedAt,
+            approvedTarget: decision?.approvedKpiTarget ?? null,
           });
+    const sole = expectations.length === 1 ? expectations[0]! : null;
     const binding = resolveDecisionExpectedOutcomeBinding({
       decisionId: execution.decisionId,
       subjectId,
-      explicitExpected: expected,
+      explicitExpected: sole,
     });
-    const boundExpected = binding.status === "bound" ? binding.expectation : expected;
-    const reuseWindow = existing?.window?.status !== "timing-incomplete" ? existing?.window : null;
+    const boundExpected = binding.status === "bound" ? binding.expectation : sole;
+    const priorWindow = existing?.window ?? null;
+    const reuseWindow = priorWindow && priorWindow.status !== "timing-incomplete" ? priorWindow : null;
+    const approvedStart = decision?.approvedKpiTarget
+      ? execution.startedAt ?? decision.committedAt ?? null
+      : null;
     const baseline =
       reuseWindow?.baselineObservationId
         ? { observationId: reuseWindow.baselineObservationId, measuredAt: reuseWindow.openedAt }
         : resolvePreExecutionBaseline({
             subjectId,
-            expectedDimension: boundExpected?.dimension ?? binding.dimension ?? null,
+            expectedDimension: boundExpected?.dimension ?? null,
+            notAfter: approvedStart,
           });
     const openedAt =
       reuseWindow?.openedAt ??
+      approvedStart ??
       comparisonWindowOpenedAt({
         committedAt: decision?.committedAt ?? null,
         baselineMeasuredAt: baseline.measuredAt,
         latestPublished,
       });
     const window =
-      reuseWindow ??
-      (openedAt
-        ? openOutcomeObservationWindow({
-            subjectId,
-            decisionId: execution.decisionId,
-            executionId: execution.executionId,
-            openedAt,
-            expectedStartAt: openedAt,
-            expectedEndAt: null,
-            baselineObservationId: baseline.observationId,
-            expectedOutcomeIds: boundExpected ? [boundExpected.expectationId] : [],
-          })
-        : null);
+      reuseWindow?.baselineObservationId
+        ? reuseWindow
+        : openedAt
+          ? openOutcomeObservationWindow({
+              subjectId,
+              decisionId: execution.decisionId,
+              executionId: execution.executionId,
+              openedAt,
+              expectedStartAt: openedAt,
+              expectedEndAt: null,
+              baselineObservationId: baseline.observationId,
+              expectedOutcomeIds: expectations.map((item) => item.expectationId),
+            })
+          : reuseWindow;
     const context: PostDecisionCaptureContext = Object.freeze({
       decisionId: execution.decisionId,
       executionId: execution.executionId,
       subjectId,
+      workspaceId,
       expected: boundExpected,
+      expectations,
       window,
       binding,
-      linkBasis: binding.status === "bound" ? "metric-binding" : null,
+      linkBasis: expectations.length > 0 ? "metric-binding" : null,
     });
-    contextsByExecution.set(execution.executionId, context);
+    contextsByExecution.set(contextKey(context), context);
     if (captureContext == null) captureContext = context;
     bindLinkedObservations(context);
   }
+  ingestCurrentWorkspaceCsv();
 }
 
 export function resetPostDecisionCaptureForTests(): void {
@@ -501,11 +648,11 @@ function ensureCaptureWindow(
     expectedStartAt: observedAt,
     expectedEndAt: null,
     baselineObservationId: baseline.observationId,
-    expectedOutcomeIds: context.expected ? [context.expected.expectationId] : [],
+    expectedOutcomeIds: contextExpectations(context).map((item) => item.expectationId),
   });
   const next: PostDecisionCaptureContext = Object.freeze({ ...context, window });
-  contextsByExecution.set(context.executionId, next);
-  if (captureContext?.executionId === context.executionId) captureContext = next;
+  contextsByExecution.set(contextKey(next), next);
+  if (captureContext?.executionId === context.executionId && captureContext.subjectId === context.subjectId) captureContext = next;
   return next;
 }
 
@@ -520,30 +667,50 @@ function captureKpiForContext(
     readonly provenanceRefs: readonly string[];
     readonly validationState: OutcomeObservationInput["validationState"];
     readonly freshnessState?: OutcomeObservationInput["freshnessState"];
+    readonly workspaceId?: string | null;
   },
 ): ReturnType<typeof captureOutcomeObservation> | null {
   const observedAt = input.observedAt ?? kpi.calculatedAt;
+  const expectedForMonth = context ? expectationForKpi(context, kpi.kpiId) : null;
+  const reportingMonth = expectedForMonth?.reportingMonth ?? null;
+  if (reportingMonth && (kpi.reportingMonth !== reportingMonth || (expectedForMonth?.unit != null && kpi.unit !== expectedForMonth.unit))) {
+    return null;
+  }
+  if (context?.workspaceId && input.workspaceId && context.workspaceId !== input.workspaceId) return null;
+  const approvedBound = approvedNumericBound(context);
   const openedNow = Boolean(
-    context &&
+    !approvedBound &&
+      context &&
       observedAt &&
       (context.window == null || context.window.status === "timing-incomplete"),
   );
   const scoped = context ? ensureCaptureWindow(context, observedAt) : null;
-  const boundary = scoped?.window?.openedAt ?? scoped?.window?.expectedStartAt ?? null;
-  const postBoundary = openedNow
-    ? true
-    : boundary
-      ? isPostBoundaryObservation(observedAt, boundary)
-      : true;
-  if (scoped && boundary && !postBoundary) {
+  const boundary = scoped?.window?.expectedStartAt ?? scoped?.window?.openedAt ?? null;
+  const postBoundary = approvedBound
+    ? isPostBoundaryObservation(observedAt, boundary)
+    : openedNow
+      ? true
+      : boundary
+        ? isPostBoundaryObservation(observedAt, boundary)
+        : true;
+  if (!reportingMonth && scoped && (approvedBound || boundary) && !postBoundary) {
     return null;
   }
+  if (scoped?.executionId && approvedBound && kpi.kpiId) {
+    const selected = firstReceivedEligibleObservation(
+      listCapturedObservations().filter(
+        (item) =>
+          item.executionId === scoped.executionId &&
+          item.subjectId === scoped.subjectId &&
+          item.metricId === kpi.kpiId &&
+          item.eligibleAsActualOutcome &&
+          item.outcomeLink != null,
+      ),
+    );
+    if (selected) return selected;
+  }
   const comparisonDimension = outcomeComparisonDimension(kpi.kpiId);
-  const expected =
-    scoped?.expected &&
-    dimensionsCompatible(comparisonDimension, scoped.expected.dimension)
-      ? scoped.expected
-      : null;
+  const expected = scoped ? expectationForKpi(scoped, kpi.kpiId) : null;
   const observation: OutcomeObservationInput = Object.freeze({
     subjectId: scoped?.subjectId || kpi.nexoraObjectId || "",
     metricId: kpi.kpiId,
@@ -563,12 +730,15 @@ function captureKpiForContext(
         factKey: kpi.kpiId,
       }),
     ]),
-    provenanceRefs: Object.freeze([...input.provenanceRefs]),
+    provenanceRefs: Object.freeze([
+      ...input.provenanceRefs,
+      ...(reportingMonth ? [`reporting-month:${reportingMonth}`] : []),
+    ]),
     validationState: input.validationState,
     freshnessState: input.freshnessState ?? "current",
     decisionId: scoped?.decisionId ?? null,
     executionId: scoped?.executionId ?? null,
-    expectedOutcomeId: expected?.expectationId ?? scoped?.binding?.expectedOutcomeId ?? null,
+    expectedOutcomeId: expected?.expectationId ?? null,
     observationWindowId: scoped?.window?.id ?? null,
   });
   return captureOutcomeObservation({
@@ -576,10 +746,8 @@ function captureKpiForContext(
     expected,
     window: scoped?.window ?? null,
     linkBasis:
-      expected != null &&
-      scoped?.binding?.status === "bound" &&
-      postBoundary
-        ? (scoped.linkBasis ?? "metric-binding")
+      expected != null && (Boolean(reportingMonth) || postBoundary)
+        ? (scoped?.linkBasis ?? "metric-binding")
         : null,
   });
 }
@@ -593,6 +761,7 @@ export function ingestDataRealityKpisForOutcomeCapture(input: {
   readonly provenanceRefs: readonly string[];
   readonly validationState: OutcomeObservationInput["validationState"];
   readonly freshnessState?: OutcomeObservationInput["freshnessState"];
+  readonly workspaceId?: string | null;
 }): readonly ReturnType<typeof captureOutcomeObservation>[] {
   ingestCount += 1;
   const captured: ReturnType<typeof captureOutcomeObservation>[] = [];
@@ -605,8 +774,10 @@ export function ingestDataRealityKpisForOutcomeCapture(input: {
         : !hasIdentity && captureContext
           ? [captureContext]
           : [];
-    if (targets.length === 0) continue;
-    for (const context of targets) {
+    const executionTargets = targets.filter((context) => context.executionId != null);
+    const selectedTargets = executionTargets.length > 0 ? executionTargets : targets;
+    if (selectedTargets.length === 0) continue;
+    for (const context of selectedTargets) {
       const capturedItem = captureKpiForContext(kpi, context, input);
       if (capturedItem) captured.push(capturedItem);
     }

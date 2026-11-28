@@ -9,12 +9,24 @@ import {
   getCsvImportCandidate,
   getCsvRealDataImportVersion,
   listCsvImportCandidates,
+  commitPreparedCsvRealDataImport,
+  exportCsvRealDataImportState,
+  hydrateCsvRealDataImportState,
   listCsvRealDataImports,
   removeCsvRealDataImport,
   subscribeCsvRealDataImports,
   type CsvCommittedImport,
 } from "../../../lib/data-reality/csvRealDataImportStore.ts";
+import { persistCsvRealDataImportDurabilityBrowser } from "../../../lib/data-reality/csvRealDataImportDurability.ts";
 import { analyzeCsvSourceRemovalImpact } from "../../../lib/data-reality/csvSourceRemovalImpact.ts";
+import {
+  CSV_MAPPING_TARGETS,
+  proposeCsvMeaningRevision,
+  updateCsvColumnMapping,
+  updateCsvQuantitySemantics,
+  type CsvMappingReview,
+  type CsvPreparedImport,
+} from "../../../lib/data-reality/csvRealDataVerticalSlice.ts";
 import {
   compareExecutiveSources,
   createExecutiveSourceAdvisorContext,
@@ -70,9 +82,17 @@ import { requestNexoraLiveObservation } from "../../../lib/data-reality/liveData
 import { cockpit } from "../../exs1/shell/executiveCockpitTheme.ts";
 import { describeCsvSourceForManager, csvConfirmedMappings, csvUncertainMeaningCopy, projectCsvDataRailSource, projectNexoraDataRailLibrary } from "./nexoraDataRailPresentation.ts";
 import { projectCsvImportAsDecisionTheatreDataObject } from "../../../lib/decision-theatre/nexoraDecisionTheatreDataObjectProjection.ts";
+import {
+  activateCapacityManagementSubject,
+  getWorkspaceManagementSubjectRevision,
+  proposeManagementSubjectActivation,
+  subscribeWorkspaceManagementSubjects,
+} from "../../../lib/managed-subject-identity/workspaceManagementSubject.ts";
+import { runFencedWorkspaceMutation } from "../../../lib/workspace/workspaceAuthorityFence.ts";
 
 export type NexoraExecutiveDataExplorerProps = Readonly<{
   workspaceId: string;
+  deckId?: string | null;
   activeImport: CsvCommittedImport | null;
   activeLiveObservation: NexoraLiveCommittedObservation | null;
   onImportCommitted: (committed: CsvCommittedImport) => void;
@@ -121,12 +141,49 @@ function stateLabel(state: ExecutiveSourceIntelligence["overallState"]): string 
   return state === "critical" ? "CRITICAL" : state === "attention" ? "WATCH" : "STABLE";
 }
 
+function CapacityActivation({
+  source,
+  workspaceId,
+  deckId,
+}: Readonly<{
+  source: CsvCommittedImport;
+  workspaceId: string;
+  deckId: string | null;
+}>): React.ReactElement | null {
+  const revision = useSyncExternalStore(subscribeWorkspaceManagementSubjects, getWorkspaceManagementSubjectRevision, () => 0);
+  void revision;
+  if (!deckId || source.workspaceId !== workspaceId) return null;
+  const workspace = getWorkspaceById(workspaceId);
+  const proposal = proposeManagementSubjectActivation({
+    workspaceId,
+    workspaceName: workspace?.workspaceName ?? workspaceId,
+    deckId,
+    source,
+  });
+  if (!proposal) return null;
+  return (
+    <div data-testid="capacity-activation-proposal" style={{ display: "grid", gap: "0.22rem", marginTop: "0.45rem" }}>
+      <span style={{ color: cockpit.lowMuted, fontSize: "0.55rem", letterSpacing: "0.1em", textTransform: "uppercase" }}>Management subject</span>
+      <p data-testid="capacity-activation-subject" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.62rem" }}>Subject {proposal.displayName}</p>
+      <p data-testid="capacity-activation-kpi" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.62rem" }}>KPI {proposal.kpiName}</p>
+      <p data-testid="capacity-activation-mapping" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.62rem" }}>Source mapping {proposal.fileName} · {proposal.mappingId}</p>
+      <p data-testid="capacity-activation-workspace" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.62rem" }}>Workspace {proposal.workspaceName}</p>
+      <p data-testid="capacity-activation-status" style={{ margin: 0, color: cockpit.muted, fontSize: "0.58rem" }}>{proposal.pending ? "Activation pending" : `Active · ${proposal.existingSubjectId}`}</p>
+      <button type="button" data-testid={proposal.displayName === "Capacity" ? "activate-capacity" : "activate-operating-cost"} style={actionStyle(true)} onClick={() => {
+        void runFencedWorkspaceMutation(workspaceId, () => activateCapacityManagementSubject(proposal, new Date().toISOString()));
+      }}>{`Activate ${proposal.displayName} in this workspace`}</button>
+    </div>
+  );
+}
+
 function SourceIntelligenceView({
-  source, intelligence, active, imports, onActivate, onShowDataObjectOnStage,
-  activeSourceContextId, onAdvisorContext, onUpdate, onRemoved, onSourceRemoved, onDismissRemovalReview, onCloseDetails, requestedReview,
+  source, intelligence, active, imports, workspaceId, deckId, onActivate, onShowDataObjectOnStage,
+  activeSourceContextId,   onAdvisorContext, onUpdate, onMeaningCommitted, onRemoved, onSourceRemoved, onDismissRemovalReview, onCloseDetails, requestedReview,
 }: Readonly<{
   source: CsvCommittedImport;
   intelligence: ExecutiveSourceIntelligence;
+  workspaceId: string;
+  deckId: string | null;
   active: boolean;
   activeSourceContextId: string | null;
   imports: readonly CsvCommittedImport[];
@@ -134,6 +191,7 @@ function SourceIntelligenceView({
   onShowDataObjectOnStage: (dataObjectId: string) => void;
   onAdvisorContext: (context: ExecutiveSourceAdvisorContext) => void;
   onUpdate: () => void;
+  onMeaningCommitted: (committed: CsvCommittedImport) => void;
   onRemoved: () => void;
   onSourceRemoved: (sourceContextId: string) => void;
   onDismissRemovalReview: () => void;
@@ -145,6 +203,9 @@ function SourceIntelligenceView({
   const [managementOpen, setManagementOpen] = useState(false);
   const [managementMessage, setManagementMessage] = useState<string | null>(null);
   const [meaningChangeOpen, setMeaningChangeOpen] = useState(false);
+  const [meaningDraft, setMeaningDraft] = useState<CsvMappingReview | null>(null);
+  const [meaningPrepared, setMeaningPrepared] = useState<CsvPreparedImport | null>(null);
+  const [meaningMessage, setMeaningMessage] = useState<string | null>(null);
   const [localRemovalReview, setLocalRemovalReview] = useState(false);
   const comparisonSource = imports.find((entry) => entry.sourceContextId === comparisonSourceId) ?? null;
   const comparison = comparisonSource ? compareExecutiveSources(source, comparisonSource) : null;
@@ -177,6 +238,7 @@ function SourceIntelligenceView({
             <div key={mapping.columnIndex} style={{ color: cockpit.textSoft, fontSize: "0.62rem" }}><span aria-hidden style={{ color: cockpit.success }}>✓</span> {mapping.sourceColumn} · {mapping.semantic?.confirmedMeaning ?? mapping.targetLabel}{mapping.semantic?.confirmationSource === "manager" ? " · Confirmed by manager" : mapping.semantic?.confirmationSource === "authoritative-mapping" ? " · Authoritative mapping" : ""}</div>
           ))}
         </div>
+        <CapacityActivation source={source} workspaceId={workspaceId} deckId={deckId} />
       </div>
 
       <details data-testid="nexora-csv-columns">
@@ -217,12 +279,19 @@ function SourceIntelligenceView({
         </div>
       </div>
 
-      {meaningChangeOpen ? <div data-testid="nexora-csv-change-meaning-review" style={{ display: "grid", gap: "0.35rem", border: `1px solid ${cockpit.warning}`, borderRadius: cockpit.radius.sm, padding: "0.5rem" }}>
+      {meaningChangeOpen && meaningDraft ? <div data-testid="nexora-csv-change-meaning-editor" style={{ display: "grid", gap: "0.4rem", border: `1px solid ${cockpit.warning}`, borderRadius: cockpit.radius.sm, padding: "0.5rem" }}>
         <span style={{ color: cockpit.lowMuted, fontSize: "0.55rem", letterSpacing: "0.1em", textTransform: "uppercase" }}>Change meaning</span>
-        <p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.62rem", lineHeight: 1.45 }}>{intelligence.affectedObjects.length > 0 ? `This meaning is currently used by ${intelligence.affectedObjects.map((entry) => entry.objectLabel).slice(0, 3).join(", ")}. Changing it may update how Nexora interprets this source.` : "Changing a confirmed meaning requires updating this source. Nexora will not silently rewrite business reality."}</p>
-        <p style={{ margin: 0, color: cockpit.muted, fontSize: "0.56rem" }}>{removalImpact.managerSummary}</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}><button type="button" data-testid="nexora-csv-change-meaning-confirm" style={actionStyle(true)} onClick={() => { setMeaningChangeOpen(false); onUpdate(); }}>Update source</button><button type="button" data-testid="nexora-csv-keep-current" style={actionStyle()} onClick={() => setMeaningChangeOpen(false)}>Keep current</button></div>
-      </div> : <button type="button" data-testid="nexora-csv-change-meaning" style={actionStyle()} onClick={() => setMeaningChangeOpen(true)}>Change meaning</button>}
+        <p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.62rem", lineHeight: 1.45 }}>Edit the meaning of the stored rows. This does not replace the file, the source identity, or the deck reference. Nothing is saved until you confirm.</p>
+        {meaningDraft.mappings.map((mapping) => <label key={mapping.columnIndex} style={{ display: "grid", gap: "0.15rem", color: cockpit.textSoft, fontSize: "0.6rem" }}>{mapping.sourceColumn}<span style={{ color: cockpit.muted, fontSize: "0.54rem" }}>{mapping.semantic?.confirmationSource === "manager" ? "Confirmed by manager" : mapping.semantic?.confirmationSource === "authoritative-mapping" ? "Authoritative mapping" : "Awaiting confirmation"} · {mapping.quantitySemantics ?? "period unless the header says cumulative"}</span><select aria-label={`Meaning for ${mapping.sourceColumn}`} data-testid={`nexora-csv-meaning-target-${mapping.sourceColumn}`} value={mapping.ignored ? "" : mapping.targetId ?? "pending"} onChange={(event) => { setMeaningPrepared(null); setMeaningDraft(updateCsvColumnMapping(meaningDraft, mapping.columnIndex, event.target.value === "" ? null : event.target.value === "pending" ? mapping.targetId : event.target.value)); }} style={{ width: "100%", background: cockpit.panel, color: cockpit.text, border: `1px solid ${cockpit.border}`, borderRadius: cockpit.radius.sm, fontFamily: "inherit", fontSize: "0.6rem", padding: "0.3rem" }}><option value="pending" disabled>Choose meaning…</option><option value="">Ignore this column</option>{CSV_MAPPING_TARGETS.map((target) => <option key={target.targetId} value={target.targetId}>{target.label}{target.unit ? ` · unit ${target.unit}` : " · unit unknown"} · {target.aggregation}</option>)}</select>{mapping.targetId?.startsWith("production.") && mapping.targetId !== "production.used" && mapping.targetId !== "production.total" ? <select aria-label={`Aggregation for ${mapping.sourceColumn}`} data-testid={`nexora-csv-meaning-aggregation-${mapping.sourceColumn}`} value={mapping.quantitySemantics ?? "period"} onChange={(event) => { setMeaningPrepared(null); setMeaningDraft(updateCsvQuantitySemantics(meaningDraft, mapping.columnIndex, event.target.value as "period" | "cumulative" | "unknown")); }} style={{ width: "100%", background: cockpit.panel, color: cockpit.text, border: `1px solid ${cockpit.border}`, borderRadius: cockpit.radius.sm, fontFamily: "inherit", fontSize: "0.6rem", padding: "0.3rem" }}><option value="period">Period quantities</option><option value="cumulative">Cumulative quantities</option><option value="unknown">Unknown — do not publish a total</option></select> : null}</label>)}
+        <p style={{ margin: 0, color: cockpit.muted, fontSize: "0.56rem", lineHeight: 1.4 }}>Operating cost keeps its existing currency contract. If the file does not state a currency, USD remains an assumption. Production quantities stay unit-unknown until you confirm a unit.</p>
+        {meaningPrepared ? <div data-testid="nexora-csv-meaning-impact" style={{ display: "grid", gap: "0.2rem" }}><span style={{ color: cockpit.textSoft, fontSize: "0.6rem" }}>{meaningPrepared.ready ? "Review impact. Confirmation is still required." : "The existing meaning stays in place."}</span>{meaningPrepared.errors.map((error) => <span key={error} style={{ color: cockpit.warning, fontSize: "0.58rem" }}>{error}</span>)}<span style={{ color: cockpit.muted, fontSize: "0.56rem" }}>Rows {meaningPrepared.parse.records.length}. Source {meaningPrepared.sourceContextId}. Workspace unchanged. Deck references stay on this source. Historical observations remain auditable. Current capacity facts stop being current production evidence when they are no longer calculated.</span><span style={{ color: cockpit.muted, fontSize: "0.56rem" }}>KPIs after confirmation: {(meaningPrepared.dataReality?.kpis.map((kpi) => kpi.kpiId).join(", ")) || "none"}.</span></div> : null}
+        {meaningMessage ? <span role="alert" style={{ color: cockpit.warning, fontSize: "0.58rem" }}>{meaningMessage}</span> : null}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+          <button type="button" data-testid="nexora-csv-meaning-review" style={actionStyle()} onClick={() => { const proposed = proposeCsvMeaningRevision({ workspaceId: source.workspaceId, fileName: source.prepared.fileName, sourceContextId: source.sourceContextId, parse: source.prepared.parse, mapping: meaningDraft, revisedAt: source.committedAt }); setMeaningPrepared(proposed); setMeaningMessage(proposed ? null : "The stored rows are not sufficient to recompute this meaning."); }}>Review impact</button>
+          <button type="button" data-testid="nexora-csv-change-meaning-confirm" style={actionStyle(true)} disabled={!meaningPrepared?.ready} title={meaningPrepared?.ready ? "Apply the reviewed meaning" : "Review a valid impact before confirming"} onClick={() => { if (!meaningPrepared?.ready) return; const prepared = meaningPrepared; void coordinateWorkspaceMutation({ workspaceId: source.workspaceId }, async () => { const previous = exportCsvRealDataImportState(); const result = commitPreparedCsvRealDataImport({ prepared, expectedWorkspaceId: source.workspaceId, mode: "replace", committedAt: new Date().toISOString() }); if (!result.committed || !result.current) { setMeaningMessage("The existing meaning was kept."); return; } const durable = await persistCsvRealDataImportDurabilityBrowser(); if (!durable.persisted) { hydrateCsvRealDataImportState(previous); setMeaningMessage("The change was not saved. The previous meaning remains."); return; } onMeaningCommitted(result.current); setMeaningChangeOpen(false); setMeaningDraft(null); setMeaningPrepared(null); }); }}>Confirm meaning changes</button>
+          <button type="button" data-testid="nexora-csv-keep-current" style={actionStyle()} onClick={() => { setMeaningChangeOpen(false); setMeaningDraft(null); setMeaningPrepared(null); setMeaningMessage(null); }}>Cancel — keep existing meaning</button>
+        </div>
+      </div> : <button type="button" data-testid="nexora-csv-change-meaning" style={actionStyle()} onClick={() => { setMeaningDraft(source.prepared.mapping); setMeaningPrepared(null); setMeaningMessage(null); setMeaningChangeOpen(true); }}>Change meaning</button>}
 
       <details data-testid="nexora-csv-committed-preview" style={{ minWidth: 0 }}>
         <summary style={{ color: cockpit.lowMuted, cursor: "pointer", fontSize: "0.55rem", letterSpacing: "0.1em", textTransform: "uppercase" }}>Data preview · {Math.min(5, source.prepared.parse.records.length)} rows</summary>
@@ -269,7 +338,7 @@ function SourceIntelligenceView({
       </section> : null}
 
       {managementShown ? <section data-testid="nexora-rdi3-source-management" style={{ display: "grid", gap: "0.35rem", borderTop: `1px solid ${cockpit.border}`, paddingTop: "0.55rem" }}>
-        <button type="button" style={actionStyle()} onClick={onUpdate}>Update source</button>
+        <button type="button" data-testid="nexora-csv-replace-source" style={actionStyle()} onClick={onUpdate}>Replace source</button>
         {!removalReviewOpen ? <button type="button" data-testid="nexora-data-source-remove-intent" style={actionStyle(false, true)} onClick={() => { setLocalRemovalReview(true); setManagementMessage(null); }}>Remove data source</button> : null}
         {removalReviewOpen ? <section data-testid="nexora-data-source-removal-review" data-removal-impact={removalImpact.impactClass} data-source-id={source.sourceContextId} style={{ display: "grid", gap: "0.4rem" }}>
           <strong style={{ color: cockpit.text, fontSize: "0.68rem" }}>Remove “{source.prepared.fileName}” from {getWorkspaceById(source.workspaceId)?.workspaceName ?? "this workspace"}?</strong>
@@ -417,7 +486,7 @@ function LiveSourceView({ connection, observations, activeSourceContextId, onAct
   </section>;
 }
 
-export function NexoraExecutiveDataExplorer({ workspaceId, activeImport, activeLiveObservation, onImportCommitted, onLiveObservationActivated, onViewOnStage, onShowDataObjectOnStage, onAdvisorContext, onDataObjectSelection, selectedDataObjectId, onSemanticClarificationRequest, onSemanticClarificationCancel, awaitingClarificationFieldId, onSourceRemoved, onDismissRemovalReview, removalReviewSourceId, selectedSourceId: selectedSourceIdProp, onSelectSource, workspaceKind = null }: NexoraExecutiveDataExplorerProps) {
+export function NexoraExecutiveDataExplorer({ workspaceId, deckId = null, activeImport, activeLiveObservation, onImportCommitted, onLiveObservationActivated, onViewOnStage, onShowDataObjectOnStage, onAdvisorContext, onDataObjectSelection, selectedDataObjectId, onSemanticClarificationRequest, onSemanticClarificationCancel, awaitingClarificationFieldId, onSourceRemoved, onDismissRemovalReview, removalReviewSourceId, selectedSourceId: selectedSourceIdProp, onSelectSource, workspaceKind = null }: NexoraExecutiveDataExplorerProps) {
   const [adding, setAdding] = useState(false);
   const [addKind, setAddKind] = useState<"csv" | "live" | null>(null);
   const [csvIntake, setCsvIntake] = useState<"new" | "resume" | "update">("new");
@@ -500,7 +569,8 @@ export function NexoraExecutiveDataExplorer({ workspaceId, activeImport, activeL
     {!adding ? <button type="button" data-testid="nexora-rdi2-add-data" style={{ ...actionStyle(false), border: "none", borderTop: `1px solid ${cockpit.border}`, borderBottom: `1px solid ${cockpit.border}`, borderRadius: 0, padding: "0.65rem 0.1rem", color: cockpit.accent, textAlign: "left" }} onClick={() => { setUpdatingSource(null); setCsvIntake("new"); setIntakeNonce((value) => value + 1); setAdding(true); setAddKind(null); }}>+ Add Data</button> : null}
     {managerDataWorkspace ? <p data-testid="manager-csv-storage-note" style={{ margin: 0, color: cockpit.muted, fontSize: "0.6rem", lineHeight: 1.45 }}>{hostedCustomer ? `Add data to ${getWorkspaceById(workspaceId)?.workspaceName ?? "this workspace"}. Accepted data is kept with your signed-in workspace.` : `Add data to ${getWorkspaceById(workspaceId)?.workspaceName ?? "this workspace"}. Your workspace data is stored in this browser for this MVP. Data added here belongs to this workspace and is not used by your other workspaces or Nexora demos. Data remains on this device until you remove it or clear the browser’s site data.`}</p> : null}
     {adding && addKind === null ? <section data-testid="nexora-rdi4-source-choice" style={{ display: "grid", gap: "0.42rem", border: `1px solid ${cockpit.border}`, borderRadius: cockpit.radius.md, padding: "0.62rem" }}><span style={{ color: cockpit.lowMuted, fontSize: "0.56rem", textTransform: "uppercase" }}>Add Data</span>{managerDataWorkspace ? <button type="button" style={actionStyle()} onClick={() => setAddKind("csv")}><strong>Upload File</strong><span style={{ display: "block", color: cockpit.muted, fontSize: "0.55rem", marginTop: "0.12rem" }}>CSV</span></button> : <p data-testid="demo-csv-upload-unavailable" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.64rem", lineHeight: 1.45 }}>This demo uses Nexora example data. Personal CSV files are not added here.</p>}<button type="button" style={actionStyle(true)} onClick={() => setAddKind("live")}><strong>Connect Source</strong><span style={{ display: "block", color: cockpit.muted, fontSize: "0.55rem", marginTop: "0.12rem" }}>GitHub Repository Health</span></button><button type="button" style={actionStyle()} onClick={() => setAdding(false)}>Cancel</button></section> : null}
-    {adding && addKind === "csv" ? <CsvRealDataImportFlow key={csvIntake === "new" ? `new-csv-${intakeNonce}` : resumingCandidate?.candidateId ?? updatingSource?.sourceContextId ?? "csv"} serverOwned={hostedCustomer} workspaceId={workspaceId} replacementSource={csvIntake === "update" ? updatingSource : null} initialCandidate={csvIntake === "resume" ? resumingCandidate : csvIntake === "update" ? updatingCandidate : null} intakeMode={csvIntake} onSemanticClarificationRequest={onSemanticClarificationRequest} onSemanticClarificationCancel={onSemanticClarificationCancel} awaitingClarificationFieldId={awaitingClarificationFieldId} onAdoptExistingSource={(source) => { setUpdatingSource(source); setCsvIntake("update"); }} onClose={() => { setAdding(false); setAddKind(null); setUpdatingSource(null); }} onCancelled={() => { if (csvIntake === "resume") setSelectedSourceId(null); }} onCompleted={(committed) => { onImportCommitted(committed); setAdding(false); setAddKind(null); setUpdatingSource(null); setSelectedSourceId(committed.sourceContextId); }} /> : null}
+    {adding && addKind === "csv" && csvIntake === "resume" && !resumingCandidate ? <section data-testid="nexora-csv-pending-unavailable" role="alert" style={{ display: "grid", gap: "0.45rem", border: `1px solid ${cockpit.border}`, borderRadius: cockpit.radius.md, padding: "0.62rem" }}><span style={{ color: cockpit.warning, fontSize: "0.62rem", letterSpacing: "0.08em", textTransform: "uppercase" }}>Pending review unavailable</span><p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.68rem", lineHeight: 1.45 }}>This pending import is no longer available in this workspace. Add Data starts a new source. It does not replace the missing review.</p><button type="button" style={actionStyle()} onClick={() => { setAdding(false); setAddKind(null); setCsvIntake("new"); setSelectedSourceId(null); }}>Close</button></section> : null}
+    {adding && addKind === "csv" && !(csvIntake === "resume" && !resumingCandidate) ? <CsvRealDataImportFlow key={csvIntake === "new" ? `new-csv-${intakeNonce}` : resumingCandidate?.candidateId ?? updatingSource?.sourceContextId ?? "csv"} serverOwned={hostedCustomer} workspaceId={workspaceId} replacementSource={csvIntake === "update" ? updatingSource : null} initialCandidate={csvIntake === "resume" ? resumingCandidate : csvIntake === "update" ? updatingCandidate : null} intakeMode={csvIntake} onSemanticClarificationRequest={onSemanticClarificationRequest} onSemanticClarificationCancel={onSemanticClarificationCancel} awaitingClarificationFieldId={awaitingClarificationFieldId} onAdoptExistingSource={(source) => { setUpdatingSource(source); setCsvIntake("update"); }} onClose={() => { setAdding(false); setAddKind(null); setUpdatingSource(null); }} onCancelled={() => { if (csvIntake === "resume") setSelectedSourceId(null); }} onCompleted={(committed) => { onImportCommitted(committed); setAdding(false); setAddKind(null); setUpdatingSource(null); setSelectedSourceId(committed.sourceContextId); }} /> : null}
     {adding && addKind === "live" ? <NexoraLiveDataConnectionFlow workspaceId={workspaceId} onClose={() => { setAdding(false); setAddKind(null); }} onObservationCommitted={(observation, activate) => { setSelectedSourceId(observation.connectionId); if (activate) onLiveObservationActivated(observation); }} /> : null}
 
     <section aria-label="CSV files" style={{ display: "grid", gap: "0.18rem" }}>
@@ -541,7 +611,7 @@ export function NexoraExecutiveDataExplorer({ workspaceId, activeImport, activeL
       {library.connectedCount === 0 ? <p style={{ margin: 0, color: cockpit.muted, fontSize: "0.66rem" }}>No connected sources in this workspace.</p> : library.connectedRows.map((row) => <button key={row.id} type="button" data-testid={`nexora-rdi4-connection-${liveConnections.find((entry) => entry.connectionId === row.id)?.providerId ?? row.id}`} data-source-active={row.active} data-source-kind="connected" data-source-selected={selectedSourceId === row.id} onClick={() => selectRow(row.id)} style={{ border: `1px solid ${selectedSourceId === row.id ? cockpit.borderStrong : cockpit.border}`, borderRadius: cockpit.radius.sm, background: selectedSourceId === row.id ? cockpit.accentSoft : cockpit.panelSoft, color: cockpit.text, cursor: "pointer", fontFamily: "inherit", padding: "0.5rem 0.58rem", textAlign: "left" }}><span style={{ display: "flex", justifyContent: "space-between", gap: "0.4rem" }}><strong style={{ fontSize: "0.69rem" }}>{row.label}</strong><strong style={{ color: row.attention ? cockpit.warning : cockpit.success, fontSize: "0.54rem", textTransform: "uppercase" }}>{row.statusLabel}</strong></span>{row.relatedObjectLabels.length > 0 ? <span style={{ display: "block", color: cockpit.muted, fontSize: "0.58rem", marginTop: "0.18rem" }}>{row.relatedObjectLabels.join(" · ")}</span> : null}{row.active ? <span style={{ display: "block", color: cockpit.accent, fontSize: "0.52rem", marginTop: "0.12rem", letterSpacing: "0.08em", textTransform: "uppercase" }}>Active</span> : null}</button>)}
     </section>
 
-    {selected && selectedIntelligence && !csvFlowOpen ? <SourceIntelligenceView key={selected.sourceContextId} source={selected} intelligence={selectedIntelligence} active={activeImport?.sourceContextId === selected.sourceContextId} activeSourceContextId={activeImport?.sourceContextId ?? null} imports={imports} onActivate={() => onImportCommitted(selected)} onShowDataObjectOnStage={onShowDataObjectOnStage} onAdvisorContext={onAdvisorContext} onUpdate={() => { setUpdatingSource(selected); setCsvIntake("update"); setAdding(true); setAddKind("csv"); }} onRemoved={() => setSelectedSourceId(null)} onSourceRemoved={(sourceContextId) => onSourceRemoved?.(sourceContextId)} onDismissRemovalReview={() => onDismissRemovalReview?.()} onCloseDetails={() => setSelectedSourceId(null)} requestedReview={removalReviewSourceId === selected.sourceContextId} /> : null}
+    {selected && selectedIntelligence && !csvFlowOpen ? <SourceIntelligenceView key={selected.sourceContextId} source={selected} intelligence={selectedIntelligence} workspaceId={workspaceId} deckId={deckId} active={activeImport?.sourceContextId === selected.sourceContextId} activeSourceContextId={activeImport?.sourceContextId ?? null} imports={imports} onActivate={() => onImportCommitted(selected)} onShowDataObjectOnStage={onShowDataObjectOnStage} onAdvisorContext={onAdvisorContext} onUpdate={() => { setUpdatingSource(selected); setCsvIntake("update"); setAdding(true); setAddKind("csv"); }} onMeaningCommitted={(committed) => { onImportCommitted(committed); setSelectedSourceId(committed.sourceContextId); }} onRemoved={() => setSelectedSourceId(null)} onSourceRemoved={(sourceContextId) => onSourceRemoved?.(sourceContextId)} onDismissRemovalReview={() => onDismissRemovalReview?.()} onCloseDetails={() => setSelectedSourceId(null)} requestedReview={removalReviewSourceId === selected.sourceContextId} /> : null}
     {selectedLive && !csvFlowOpen ? <LiveSourceView key={selectedLive.connectionId} connection={selectedLive} observations={readManagerLiveObservations(workspaceId, selectedLive.connectionId)} activeSourceContextId={activeLiveObservation?.sourceContextId ?? activeImport?.sourceContextId ?? null} onActivate={onLiveObservationActivated} onViewOnStage={onViewOnStage} onAdvisorContext={onAdvisorContext} onCloseDetails={() => setSelectedSourceId(null)} /> : null}
   </div>;
 }

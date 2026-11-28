@@ -366,11 +366,12 @@ export function composeNexoraProfessionalAdvisorPresentation(input: {
   const currentSubjectKind = isOverview
     ? null
     : (bridge?.subjectKind ?? input.advisor.subjectKind);
+  const suppliedSubjectLabel = looksTechnical(input.advisor.subjectLabel)
+    ? null
+    : input.advisor.subjectLabel;
   const currentSubjectLabel = isOverview
     ? null
-    : (humanLabel(currentSubjectId) ??
-      (looksTechnical(input.advisor.subjectLabel) ? null : input.advisor.subjectLabel) ??
-      humanLabel(currentSubjectId));
+    : (suppliedSubjectLabel ?? humanLabel(currentSubjectId));
   const grammarKind = resolveGrammarKind({
     isOverview,
     subjectKind: currentSubjectKind,

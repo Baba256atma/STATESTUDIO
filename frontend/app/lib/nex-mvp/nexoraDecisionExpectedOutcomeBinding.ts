@@ -2,16 +2,21 @@
  * MVP-OUT:1-R2 — Decision → measurable Expected Outcome binding.
  *
  * Connects an existing canonical expectation to a Decision.
+ * Copies a manager-approved numeric bound from the decision when one exists.
  * Does not invent targets, metrics, units, or evaluation rules.
  */
 
+import type { ApprovedKpiNumericTarget } from "../conversational-control/approvedKpiNumericTarget.ts";
+import { describeApprovedKpiTargetTerms } from "../conversational-control/approvedKpiNumericTarget.ts";
 import type { NexoraExecutiveEvidenceReference } from "../conversational-control/executiveRecommendation.ts";
 import { EXECUTIVE_OPERATIONS_KPI_DEFINITIONS } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
 import { EXECUTIVE_OPERATIONS_OBJECT_IDENTITY_MAP } from "../data-reality/demo/executiveOperationsObjectBindings.ts";
-import type {
-  ExecutiveOutcomeExpectation,
-  OutcomeNumericComparator,
-  OutcomeDirectionExpected,
+import { canonicalObjectIdsForManagementSubject } from "../managed-subject-identity/workspaceManagementSubject.ts";
+import {
+  MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE,
+  type ExecutiveOutcomeExpectation,
+  type OutcomeNumericComparator,
+  type OutcomeDirectionExpected,
 } from "../executive-intelligence/nexoraLiveOutcomeIntelligence.ts";
 import {
   canonicalExpectedOutcomeId,
@@ -66,19 +71,31 @@ function freezeList<T>(values: readonly T[]): readonly T[] {
 export type LiveScenarioImpactHint = Readonly<{
   readonly subjectId: string;
   readonly direction: string;
+  /** Modeled effect label. Not consulted as a KPI id. */
   readonly metricKey?: string;
+  /** Canonical KPI id. Absent means the impact stays unbound. */
+  readonly kpiId?: string;
+  /**
+   * Evaluator direction for this KPI. Pressure words on `direction` are not
+   * this field and are not translated into improve, reduce, or maintain.
+   */
+  readonly expectedDirection?: OutcomeDirectionExpected | null;
   readonly unit?: string;
   readonly evidenceRefs?: readonly NexoraExecutiveEvidenceReference[];
 }>;
 
 function objectIdentityForSubject(subjectId: string | null): (typeof EXECUTIVE_OPERATIONS_OBJECT_IDENTITY_MAP)[number] | null {
   if (!subjectId) return null;
+  const bound = canonicalObjectIdsForManagementSubject(subjectId);
   return (
     EXECUTIVE_OPERATIONS_OBJECT_IDENTITY_MAP.find(
       (item) =>
         item.mvpStageObjectId === subjectId ||
         item.nexoraObjectId === subjectId ||
-        item.objectKey === subjectId,
+        item.objectKey === subjectId ||
+        bound.includes(item.mvpStageObjectId ?? "") ||
+        bound.includes(item.nexoraObjectId) ||
+        bound.includes(item.objectKey),
     ) ?? null
   );
 }
@@ -92,18 +109,143 @@ function subjectsAlias(subjectId: string | null): readonly string[] {
   );
 }
 
-function expectedDirectionFromImpact(
-  direction: string,
+function explicitExpectedDirection(
+  impact: LiveScenarioImpactHint,
 ): OutcomeDirectionExpected | null {
-  if (direction === "increase") return "improve";
-  if (direction === "decrease") return "reduce";
-  if (direction === "stable") return "maintain";
+  if (
+    impact.expectedDirection === "improve" ||
+    impact.expectedDirection === "reduce" ||
+    impact.expectedDirection === "maintain"
+  ) {
+    return impact.expectedDirection;
+  }
   return null;
 }
 
+type ExpectedImpactResolution = Readonly<{
+  readonly impact: LiveScenarioImpactHint;
+  readonly kpi: (typeof EXECUTIVE_OPERATIONS_KPI_DEFINITIONS)[number];
+  readonly expectedDirection: OutcomeDirectionExpected | null;
+}>;
+
 /**
- * Live Decision expected Outcome from existing Scenario impact direction
- * plus the subject's unique Data Reality KPI. Does not invent numeric targets.
+ * One expectation per impact whose kpiId is exactly one canonical definition
+ * for this subject. metricKey, display name, registry order, and "the only
+ * KPI on the object" are not selectors. Duplicate kpiId values on one subject
+ * stay unbound.
+ */
+export function resolveLiveSubjectExpectedOutcomes(input: {
+  readonly decisionId?: string | null;
+  readonly subjectId?: string | null;
+  readonly scenarioId?: string | null;
+  readonly impacts?: readonly LiveScenarioImpactHint[];
+  readonly capturedAt?: string | null;
+  readonly approvedTarget?: ApprovedKpiNumericTarget | null;
+}): readonly ExecutiveOutcomeExpectation[] {
+  const subjectId = input.subjectId ?? null;
+  const identity = objectIdentityForSubject(subjectId);
+  if (!identity) return Object.freeze([]);
+  const aliases = subjectsAlias(subjectId);
+  const selected: ExpectedImpactResolution[] = [];
+  for (const impact of input.impacts ?? []) {
+    if (!aliases.includes(impact.subjectId)) continue;
+    const reference = impact.kpiId?.trim() ?? "";
+    if (!reference) continue;
+    const matches = EXECUTIVE_OPERATIONS_KPI_DEFINITIONS.filter((item) => item.id === reference);
+    if (matches.length !== 1) continue;
+    const kpi = matches[0]!;
+    if (kpi.objectKey !== identity.objectKey) continue;
+    if (!kpi.unit) continue;
+    selected.push(Object.freeze({
+      impact,
+      kpi,
+      expectedDirection: explicitExpectedDirection(impact),
+    }));
+  }
+  if (selected.length === 0 && input.approvedTarget && subjectId) {
+    const approved = input.approvedTarget;
+    const matches = EXECUTIVE_OPERATIONS_KPI_DEFINITIONS.filter((item) => item.id === approved.kpiId);
+    const kpi = matches.length === 1 ? matches[0]! : null;
+    if (
+      kpi?.unit &&
+      kpi.objectKey === identity.objectKey &&
+      approved.unit === kpi.unit &&
+      approved.scenarioId === (input.scenarioId ?? null)
+    ) {
+      selected.push(Object.freeze({
+        impact: Object.freeze({
+          subjectId,
+          kpiId: kpi.id,
+          direction: "stable",
+        }),
+        kpi,
+        expectedDirection: null,
+      }));
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const item of selected) counts.set(item.kpi.id, (counts.get(item.kpi.id) ?? 0) + 1);
+  return Object.freeze(
+    selected.flatMap((item) => {
+      if ((counts.get(item.kpi.id) ?? 0) !== 1) return [];
+      const verb =
+        item.expectedDirection === "improve"
+          ? "improve"
+          : item.expectedDirection === "reduce"
+            ? "reduce"
+            : item.expectedDirection === "maintain"
+              ? "hold"
+              : null;
+      const approved =
+        input.approvedTarget &&
+        input.approvedTarget.kpiId === item.kpi.id &&
+        input.approvedTarget.unit === item.kpi.unit &&
+        input.approvedTarget.scenarioId === (input.scenarioId ?? null)
+          ? input.approvedTarget
+          : null;
+      return [
+        Object.freeze({
+          expectationId: canonicalExpectedOutcomeId(
+            `${input.decisionId ?? subjectId ?? "none"}:${input.scenarioId ?? "none"}:${item.kpi.id}`,
+          ),
+          statement: approved
+            ? describeApprovedKpiTargetTerms(approved)
+            : verb
+              ? `${identity.caption} ${item.kpi.name} is expected to ${verb}.`
+              : `${identity.caption} ${item.kpi.name} is tracked. No directional expectation is established.`,
+          claimKind: "PREDICTION" as const,
+          dimension: outcomeComparisonDimension(item.kpi.id),
+          source: input.decisionId ? ("decision" as const) : ("scenario" as const),
+          numericTarget: approved?.numericTarget ?? null,
+          comparator: approved?.comparator ?? null,
+          unit: item.kpi.unit,
+          ...(approved?.reportingMonth ? { reportingMonth: approved.reportingMonth } : {}),
+          expectedDirection: item.expectedDirection,
+          capturedAt: input.capturedAt ?? null,
+          evidenceRefs: freezeList([
+            ...(item.impact.evidenceRefs ?? []),
+            Object.freeze({
+              sourceKind: "kpi" as const,
+              sourceId: item.kpi.id,
+              subjectId: subjectId ?? undefined,
+              factKey: outcomeComparisonDimension(item.kpi.id),
+            }),
+          ]),
+          provenanceRefs: freezeList([
+            `data-reality-kpi:${item.kpi.id}`,
+            ...(input.scenarioId ? [`scenario:${input.scenarioId}`] : []),
+            ...(input.decisionId ? [`decision:${input.decisionId}`] : []),
+            ...(approved ? [MANAGER_APPROVED_NUMERIC_BOUND_PROVENANCE] : []),
+          ]),
+        }),
+      ];
+    }),
+  );
+}
+
+/**
+ * The subject's single explicit KPI expectation.
+ * Zero or several eligible impacts return null. Does not invent numeric targets.
  */
 export function resolveLiveSubjectExpectedOutcome(input: {
   readonly decisionId?: string | null;
@@ -112,58 +254,8 @@ export function resolveLiveSubjectExpectedOutcome(input: {
   readonly impacts?: readonly LiveScenarioImpactHint[];
   readonly capturedAt?: string | null;
 }): ExecutiveOutcomeExpectation | null {
-  const subjectId = input.subjectId ?? null;
-  const identity = objectIdentityForSubject(subjectId);
-  if (!identity) return null;
-  const kpis = EXECUTIVE_OPERATIONS_KPI_DEFINITIONS.filter(
-    (item) => item.objectKey === identity.objectKey,
-  );
-  if (kpis.length !== 1) return null;
-  const kpi = kpis[0]!;
-  const aliases = subjectsAlias(subjectId);
-  const impact =
-    (input.impacts ?? []).find((item) => aliases.includes(item.subjectId)) ?? null;
-  const expectedDirection = impact
-    ? expectedDirectionFromImpact(impact.direction)
-    : null;
-  if (expectedDirection == null) return null;
-  const dimension = outcomeComparisonDimension(kpi.id);
-  const unit = kpi.unit || impact?.unit || null;
-  if (!unit) return null;
-  const verb =
-    expectedDirection === "improve"
-      ? "improve"
-      : expectedDirection === "reduce"
-        ? "reduce"
-        : "hold";
-  return Object.freeze({
-    expectationId: canonicalExpectedOutcomeId(
-      `${input.decisionId ?? subjectId ?? "none"}:${dimension}`,
-    ),
-    statement: `${identity.caption} ${kpi.name} is expected to ${verb}.`,
-    claimKind: "PREDICTION",
-    dimension,
-    source: input.decisionId ? "decision" : "scenario",
-    numericTarget: null,
-    comparator: null,
-    unit,
-    expectedDirection,
-    capturedAt: input.capturedAt ?? null,
-    evidenceRefs: freezeList([
-      ...(impact?.evidenceRefs ?? []),
-      Object.freeze({
-        sourceKind: "kpi" as const,
-        sourceId: kpi.id,
-        subjectId: subjectId ?? undefined,
-        factKey: dimension,
-      }),
-    ]),
-    provenanceRefs: freezeList([
-      `data-reality-kpi:${kpi.id}`,
-      ...(input.scenarioId ? [`scenario:${input.scenarioId}`] : []),
-      ...(input.decisionId ? [`decision:${input.decisionId}`] : []),
-    ]),
-  });
+  const resolved = resolveLiveSubjectExpectedOutcomes(input);
+  return resolved.length === 1 ? resolved[0]! : null;
 }
 
 function isMeasurable(expected: ExecutiveOutcomeExpectation): boolean {

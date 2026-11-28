@@ -528,6 +528,7 @@ export function NexoraStageScene({
               onSelect={onSelectDataObject}
               onReposition={onRepositionDataObject}
               spatialEpoch={spatialEpoch}
+              presentationOffset={visualPresentationOffset}
             />
           ))}
 

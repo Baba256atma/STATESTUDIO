@@ -18,6 +18,7 @@ import {
   type NexoraConversationalWorkspaceActionPayload,
   type NexoraConversationalTargetHint,
 } from "./conversationalIntent.ts";
+import { parseManagerKpiTargetUtterance } from "./approvedKpiNumericTarget.ts";
 import {
   isAmbiguousConversationalReference,
   isCurrentSubjectReassessmentUtterance,
@@ -2005,6 +2006,48 @@ function matchRecommendExplainPrioritize(
 }
 
 function matchDecisionCommitment(normalized: string): MatchResult | null {
+  const kpiTarget = parseManagerKpiTargetUtterance(normalized);
+  if (kpiTarget?.kind === "incompatible-unit") {
+    const primary = hint(kpiTarget.scenarioHint, "primary");
+    return {
+      kind: "commit-decision",
+      confidence: 0.9,
+      reasons: [
+        CONVERSATIONAL_INTENT_REASON.MATCHED_COMMIT_DECISION,
+        CONVERSATIONAL_INTENT_REASON.DETERMINISTIC,
+      ],
+      targetHints: Object.freeze(primary ? [primary] : []),
+      requiresContext: false,
+      requiresTarget: false,
+      candidateKinds: Object.freeze(["commit-decision"] as const),
+      decisionCommitmentPayload: Object.freeze({
+        action: "approve" as const,
+        strength: "soft" as const,
+        proposedKpiTargetRejection: "incompatible-unit" as const,
+      }),
+    };
+  }
+  if (kpiTarget?.kind === "proposal") {
+    const primary = hint(kpiTarget.scenarioHint, "primary");
+    return {
+      kind: "commit-decision",
+      confidence: 0.9,
+      reasons: [
+        CONVERSATIONAL_INTENT_REASON.MATCHED_COMMIT_DECISION,
+        CONVERSATIONAL_INTENT_REASON.DETERMINISTIC,
+      ],
+      targetHints: Object.freeze(primary ? [primary] : []),
+      requiresContext: false,
+      requiresTarget: false,
+      candidateKinds: Object.freeze(["commit-decision"] as const),
+      decisionCommitmentPayload: Object.freeze({
+        action: "approve" as const,
+        strength: "soft" as const,
+        proposedKpiTarget: kpiTarget.proposal,
+      }),
+    };
+  }
+
   const compound =
     /\band\s+(?:start\s+)?(?:execution|implementation|implement(?:ation)?)\b/.test(
       normalized,
@@ -2013,7 +2056,7 @@ function matchDecisionCommitment(normalized: string): MatchResult | null {
   // CC:10 confirmation is explicit here. Generic yes/no is interpreted by
   // CC:5 against a structured pending-turn expectation before reaching CC:10.
   if (
-    /^(?:confirm(?:\s+the)?\s+(?:decision|commitment)|confirm\s+decision\s+commitment|commit\s+it)$/.test(
+    /^(?:confirm(?:\s+the)?\s+(?:decision|commitment)|confirm\s+decision\s+commitment|confirm\s+this\s+target|commit\s+it)$/.test(
       normalized,
     ) ||
     /^(?:yes[,\s]+)?(?:make\s+that\s+the\s+decision|that(?:\s+is|\s+s)\s+the\s+decision)$/.test(

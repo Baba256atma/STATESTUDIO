@@ -74,6 +74,7 @@ import {
   presentWhyAOverB,
 } from "../executive-intelligence/nexoraExecutivePriorityIntelligence.ts";
 import {
+  productFixturesArePermitted,
   projectNexoraLiveCausalConstraintIntelligence,
   projectNexoraLiveExecutivePriorityIntelligence,
   projectNexoraLiveExecutiveTradeoffIntelligence,
@@ -371,6 +372,7 @@ function composeChange(
 function composeOptions(
   narrative: NexoraProfessionalAdvisorNarrative,
   prediction?: SharedEpistemicClaim | null,
+  admitFixtureRelationships = true,
 ): NexoraExiComposedField {
   if (narrative.grammarKind === "scenario") {
     return field(
@@ -382,7 +384,7 @@ function composeOptions(
     );
   }
   const subjectId = narrative.currentSubjectId;
-  const scenarios = relatedContextIds(subjectId).filter((id) =>
+  const scenarios = (admitFixtureRelationships ? relatedContextIds(subjectId) : []).filter((id) =>
     NEXORA_MVP_CONTEXT_SUBJECT_FIXTURES.some(
       (entry) => entry.id === id && entry.kind === "scenario",
     ),
@@ -537,6 +539,7 @@ export function composeNexoraExecutiveIntelligenceExperience(
   const coreTradeoffAssessment = projectNexoraLiveExecutiveTradeoffIntelligence({
     narrative: isOverview ? focusedNarrative : narrative,
     presentationMode: input.presentationMode,
+    productFixturesPermitted: fixtureSnapshot,
   });
   const tradeoffAssessment = composeNexoraExiTradeoffAssessment(
     isOverview ? focusedNarrative : narrative,
@@ -609,7 +612,11 @@ export function composeNexoraExecutiveIntelligenceExperience(
     attentionStatement,
     causes: causeAssessment.summary,
     constraints: constraintAssessment.summary,
-    options: composeOptions(focusedNarrative, predictionClaim),
+    options: composeOptions(
+      focusedNarrative,
+      predictionClaim,
+      productFixturesArePermitted(fixtureSnapshot),
+    ),
     tradeoffs: tradeoffAssessment.summary,
     recommendation,
     nextAction,

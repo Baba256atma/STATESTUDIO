@@ -18,7 +18,10 @@ import type {
   EvidenceStrength,
   SemanticConfidence,
 } from "./problemRiskOpportunityIntelligence.ts";
-import type { ExecutiveOutcomeAssessment } from "./nexoraLiveOutcomeIntelligence.ts";
+import {
+  describeNumericTargetJudgment,
+  type ExecutiveOutcomeAssessment,
+} from "./nexoraLiveOutcomeIntelligence.ts";
 import { nexoraLiveOutcomeIntelligenceIdentity } from "./nexoraLiveOutcomeIntelligence.ts";
 import type { OutcomeObservationCaptureAssessment } from "./nexoraLiveOutcomeObservationCapture.ts";
 import { nexoraLiveOutcomeObservationCaptureIdentity } from "./nexoraLiveOutcomeObservationCapture.ts";
@@ -356,7 +359,10 @@ function outcomeStatement(
     return "Outcome remains inconclusive. Nexora will not treat this as organizational policy.";
   }
   const comparison = assessment.comparison.result;
-  return `In this Decision context, the validated Outcome ${comparison} relative to the recorded expectation; causal attribution remains unestablished.`;
+  const numeric = describeNumericTargetJudgment(assessment);
+  return numeric
+    ? `In this Decision context, the validated Outcome ${comparison} relative to the recorded expectation. ${numeric} Causal attribution remains unestablished.`
+    : `In this Decision context, the validated Outcome ${comparison} relative to the recorded expectation; causal attribution remains unestablished.`;
 }
 
 function assessPromotion(input: {
