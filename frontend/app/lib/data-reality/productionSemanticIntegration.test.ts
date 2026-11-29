@@ -122,7 +122,9 @@ test("production headers map to quantity targets and stay distinct from capacity
   assert.equal(mapped("Actual_Production")?.targetId, "production.actual");
   assert.equal(mapped("Defective_Units")?.targetId, "production.defective");
   assert.equal(mapped("Operating_Cost")?.targetId, "cost.operating");
-  assert.equal(mapped("Product")?.targetId ?? null, null);
+  assert.equal(mapped("Product")?.targetId, "production.product");
+  assert.equal(mapped("Product")?.confirmed, false);
+  assert.equal(mapped("Defective_Units")?.targetId === "production.product", false);
   assert.equal(prepared.ready, true, prepared.errors.join("; "));
   const records = prepared.handoff?.dataset.records ?? [];
   assert.equal(records.find((record) => record.metricKey === "plannedProduction")?.value, 840);
@@ -172,8 +174,9 @@ test("ambiguous, cumulative, multi-product, and missing values do not publish a 
     "mixed.csv",
     "mixed",
   );
-  assert.equal(mixed.ready, false);
-  assert.match(mixed.errors.join("\n"), /more than one product/);
+  assert.equal(mixed.ready, true, mixed.errors.join("; "));
+  assert.equal(mixed.handoff?.dataset.records.find((record) => record.metricKey === "plannedProduction"), undefined);
+  assert.equal(mixed.parse.records.map((record) => record.values[1]).join(","), "Product_A,Product_B");
 
   const missing = prepareFixture(
     workspace.workspaceId,

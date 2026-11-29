@@ -218,6 +218,8 @@ import {
   composeWorkspaceReply,
   hydrateCanonicalCollectionMembers,
 } from "@/app/lib/manager-object/nexoraNcaPost3SemanticScopeMultiEntityCanonicalCollectionWorkspaceIntelligence.ts";
+import { directNexoParetoPresentation } from "../director/nexoParetoDirectorPresentation.ts";
+import { buildNexoFamilyAdvisorContext } from "../nexo-family/nexoFamilyAdvisorRoute.ts";
 import {
   answerAdvisorDataInquiry,
   nexoCauseEvidenceQuestion,
@@ -1720,6 +1722,12 @@ export function executeNexoraConversationalExperience(
       : boundDecisionRuntime
         ? createNexoraCanonicalExecutionRuntime({ decisionRuntime: boundDecisionRuntime })
         : null;
+  const nexoRoutingContext = buildNexoFamilyAdvisorContext({
+    workspaceId: input.advisorDataWorkspaceId || input.runtimeState.workspace,
+    focusedSubject: input.runtimeState.focusedSubject,
+    subjectReference: input.subjectReference ?? null,
+    selectedPeriod: input.selectedPeriod ?? null,
+  });
   const canonicalSubjectAnswer = answerCanonicalSubjectTurn({
     utterance,
     advisorDataWorkspaceId: input.advisorDataWorkspaceId,
@@ -1735,6 +1743,7 @@ export function executeNexoraConversationalExperience(
     focusedObjectLabel: input.runtimeState.focusedSubject?.label ?? null,
     conversationContinuity: input.previousManagerObjectSession?.conversationContinuity ?? null,
     selectedPeriod: input.selectedPeriod ?? null,
+    nexoRoutingContext,
   });
   const ids = deriveMessageIds(input.messageIdSeed);
   const persistEntranceSession = input.previousEntranceSession ?? null;
@@ -1773,6 +1782,7 @@ export function executeNexoraConversationalExperience(
       runtimeStateBeforeTurn: input.runtimeState,
       advisorDataWorkspaceId: input.advisorDataWorkspaceId ?? null,
       selectedPeriod: input.selectedPeriod ?? null,
+      nexoRoutingContext,
       nextEntranceSession:
         args.nextEntranceSession !== undefined
           ? args.nextEntranceSession
@@ -3688,6 +3698,7 @@ function finalize(args: {
   readonly historicalRead?: HistoricalConversationRead | null;
   readonly advisorDataWorkspaceId?: string | null;
   readonly selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  readonly nexoRoutingContext?: import("../nexo-family/nexoFamilyAdvisorRoute.ts").NexoFamilyAdvisorRoutingContext | null;
   readonly preservePresentedResponse?: boolean;
   readonly lockPresentedResponse?: boolean;
   readonly dataLibraryResponse?: string | null;
@@ -4762,6 +4773,7 @@ function finalize(args: {
     conversationContinuity:
       args.previousManagerObjectSession?.conversationContinuity ?? null,
     selectedPeriod: args.selectedPeriod ?? null,
+    nexoRoutingContext: args.nexoRoutingContext ?? null,
   });
   const dataLibraryTurn = args.canonicalSubjectOwnsResponse && args.dataLibraryResponse
     ? Object.freeze({
@@ -7520,6 +7532,11 @@ function finalize(args: {
     guidedAttention: args.guidedAttention ?? emptyNexoraGuidedAttentionRuntime(),
     visualView: args.visualView ?? emptyNexoraVisualViewRuntime(),
     visualizationRoute,
+    paretoDirectorPresentation: directNexoParetoPresentation(
+      dataLibraryTurn && "nexoFamilyRoute" in dataLibraryTurn
+        ? dataLibraryTurn.nexoFamilyRoute?.paretoPresentation ?? null
+        : null,
+    ),
     naturalLanguageUnderstanding,
     contextualManagerMeaning,
     clarificationTurn,

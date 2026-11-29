@@ -49,6 +49,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\b(meet|meets|meeting|hit|hits|achieve|achieves|attain|attained)\b[^.]*\bplan\b/i,
       /\b(daily|packaging|production|scheduled)\b[^.]*\bplan\b/i,
       /\b(scheduled|planned)\s+output\b/i,
+      /\bplanned production\b/i,
       /\boutput target\b/i,
       /\bplan attainment\b/i,
     ]),

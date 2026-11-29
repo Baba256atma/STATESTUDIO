@@ -62,6 +62,8 @@ import {
   type StageProdOverlayPlacement,
 } from "@/app/lib/stage-prod/stageProdOverlayPlacement.ts";
 import type { NexoraVisualView } from "@/app/lib/director/nexoraVisualIntelligence.ts";
+import type { NexoParetoDirectorPresentation } from "@/app/lib/director/nexoParetoDirectorPresentation.ts";
+import { NexoraParetoDirectorSurface } from "./NexoraParetoVisualView";
 import { NexoraStageContextualVisual } from "./NexoraStageContextualVisual";
 import { NexoraStagePerformanceProbe } from "./NexoraStagePerformanceProbe";
 import { useExecutiveStageSafeViewportInsets } from "./useExecutiveStageSafeViewportInsets";
@@ -239,6 +241,9 @@ export type Nexora3DExecutiveStageProps = {
   readonly theatreComposition?: NexoraDecisionTheatreFoundation | null;
   readonly dthExpSpatial?: DthExpSpatialLayoutProjection | null;
   readonly requestedVisual?: NexoraVisualView | null;
+  readonly paretoPresentation?: NexoParetoDirectorPresentation | null;
+  readonly paretoWorkspaceId?: string | null;
+  readonly paretoDeckId?: string | null;
   readonly overlayPlacement?: StageProdOverlayPlacement | null;
   readonly decisionComparison?: NexoraDecisionTheatreDecisionComparison | null;
   readonly decisionCommitment?: NexoraDecisionTheatreDecisionCommitment | null;
@@ -424,6 +429,9 @@ export function Nexora3DExecutiveStage({
   theatreComposition = null,
   dthExpSpatial = null,
   requestedVisual = null,
+  paretoPresentation = null,
+  paretoWorkspaceId = null,
+  paretoDeckId = null,
   overlayPlacement = null,
   decisionComparison = null,
   decisionCommitment = null,
@@ -2081,6 +2089,14 @@ export function Nexora3DExecutiveStage({
           spec={contextualVisuals.specs[0]}
           overlayPlacement={resolvedOverlayPlacement.chart ?? undefined}
           onDismiss={requestedVisual ? onDismissVisual : undefined}
+        />
+      ) : null}
+      {paretoPresentation && paretoWorkspaceId ? (
+        <NexoraParetoDirectorSurface
+          presentation={paretoPresentation}
+          workspaceId={paretoWorkspaceId}
+          deckId={paretoDeckId}
+          onDismiss={onDismissVisual}
         />
       ) : null}
 

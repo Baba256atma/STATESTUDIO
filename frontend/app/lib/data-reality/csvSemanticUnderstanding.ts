@@ -9,6 +9,7 @@ import {
   CSV_MAPPING_TARGETS,
   buildCsvMappingReview,
   csvCanonicalSourceContextId,
+  csvMappingRole,
   csvRealDataVerticalSliceIdentity,
   type CsvColumnMapping,
   type CsvFieldSemanticUnderstanding,
@@ -238,6 +239,36 @@ function semanticFor(input: {
   });
 
   const usableTarget = confirmedTargetId ? CSV_MAPPING_TARGETS.find((entry) => entry.targetId === confirmedTargetId) ?? null : null;
+  if (target && csvMappingRole(target) === "dimension") {
+    if (input.mapping.confirmed && input.mapping.targetId === target.targetId) {
+      return Object.freeze({
+        ...input.mapping,
+        semantic: input.mapping.semantic ?? semantic,
+        confirmed: true,
+        ignored: false,
+        targetId: target.targetId,
+        targetLabel: target.label,
+      });
+    }
+    return Object.freeze({
+      ...input.mapping,
+      status: "suggested" as const,
+      confirmed: false,
+      ignored: false,
+      targetId: target.targetId,
+      targetLabel: target.label,
+      reason: "Grouping dimension suggested. Manager confirmation is required.",
+      semantic: Object.freeze({
+        ...semantic,
+        state: "LIKELY" as const,
+        proposedMeaning: target.label,
+        confirmedMeaning: null,
+        confirmedTargetId: null,
+        confirmationSource: "none" as const,
+        unresolvedReason: "The manager has not confirmed this grouping dimension.",
+      }),
+    });
+  }
   return Object.freeze({
     ...input.mapping,
     semantic,

@@ -120,7 +120,17 @@ export type CsvMappingTarget = Readonly<{
   unit: string | null;
   aggregation: "sum" | "last" | "metadata";
   aliases: readonly string[];
+  /** Grouping meanings stay suggestions until the manager confirms them. */
+  role?: "dimension";
 }>;
+
+export function csvMappingRole(target: CsvMappingTarget): "dimension" | "temporal" | "identifier" | "additive-measure" | "nonadditive-measure" {
+  if (target.role === "dimension") return "dimension";
+  if (target.targetId === "date" || target.targetId.endsWith("-date")) return "temporal";
+  if (target.aggregation === "metadata") return "identifier";
+  if (target.aggregation === "sum" && target.unit !== "ratio" && target.unit !== "score" && target.unit !== "percent") return "additive-measure";
+  return "nonadditive-measure";
+}
 
 export type CsvColumnMapping = Readonly<{
   columnIndex: number;
@@ -351,6 +361,8 @@ export const CSV_MAPPING_TARGETS: readonly CsvMappingTarget[] = Object.freeze([
   Object.freeze({ targetId: "production.planned", label: "Planned Production", objectKey: "production", metricKey: "plannedProduction", unit: null, aggregation: "sum" as const, aliases: Object.freeze(["planned production", "production plan", "target production", "planned output"]) }),
   Object.freeze({ targetId: "production.actual", label: "Actual Production", objectKey: "production", metricKey: "actualProduction", unit: null, aggregation: "sum" as const, aliases: Object.freeze(["actual production", "production actual", "produced quantity"]) }),
   Object.freeze({ targetId: "production.defective", label: "Defective Units", objectKey: "production", metricKey: "defectiveUnits", unit: null, aggregation: "sum" as const, aliases: Object.freeze(["defective units", "defects"]) }),
+  Object.freeze({ targetId: "production.product", label: "Product", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, role: "dimension" as const, aliases: Object.freeze(["product"]) }),
+  Object.freeze({ targetId: "organization.department", label: "Department", objectKey: null, metricKey: null, unit: null, aggregation: "metadata" as const, role: "dimension" as const, aliases: Object.freeze(["department"]) }),
   Object.freeze({ targetId: "warehouse.used", label: "Warehouse Used Capacity", objectKey: "warehouse", metricKey: "usedCapacity", unit: "units", aggregation: "last" as const, aliases: Object.freeze(["warehouse used capacity", "inventory used", "warehouse used"]) }),
   Object.freeze({ targetId: "warehouse.total", label: "Warehouse Total Capacity", objectKey: "warehouse", metricKey: "totalCapacity", unit: "units", aggregation: "last" as const, aliases: Object.freeze(["warehouse total capacity", "warehouse capacity", "inventory capacity"]) }),
   Object.freeze({ targetId: "shipping.on-time", label: "On-Time Deliveries", objectKey: "shipping", metricKey: "onTimeDeliveries", unit: "deliveries", aggregation: "sum" as const, aliases: Object.freeze(["on time deliveries", "ontime deliveries", "on time orders"]) }),
@@ -388,6 +400,9 @@ function canonicalMetricName(target: CsvMappingTarget): string {
 export function suggestCsvColumnMappings(columns: readonly ParsedCsvColumn[], importId: string): CsvMappingReview {
   const mappings = columns.map((column): CsvColumnMapping => {
     const exact = CSV_MAPPING_TARGETS.find((target) => canonicalMetricName(target) === column.normalizedName || normalizeColumnName(target.label) === column.normalizedName);
+    if (exact && csvMappingRole(exact) === "dimension") {
+      return Object.freeze({ columnIndex: column.index, sourceColumn: column.name, status: "suggested", targetId: exact.targetId, targetLabel: exact.label, confirmed: false, ignored: false, reason: "Grouping dimension suggested. Manager confirmation is required." });
+    }
     if (exact) return Object.freeze({ columnIndex: column.index, sourceColumn: column.name, status: "recognized", targetId: exact.targetId, targetLabel: exact.label, confirmed: true, ignored: false, reason: "Exact canonical Data Reality name." });
     const alias = CSV_MAPPING_TARGETS.find((target) => target.aliases.some((entry) => normalizeColumnName(entry) === column.normalizedName));
     if (alias) return Object.freeze({ columnIndex: column.index, sourceColumn: column.name, status: "suggested", targetId: alias.targetId, targetLabel: alias.label, confirmed: false, ignored: false, reason: "Known deterministic alias; confirmation required." });
@@ -399,7 +414,12 @@ export function suggestCsvColumnMappings(columns: readonly ParsedCsvColumn[], im
 
 export function buildCsvMappingReview(mappingId: string, mappings: readonly CsvColumnMapping[]): CsvMappingReview {
   const frozen = Object.freeze(mappings.map((entry) => Object.freeze({ ...entry })));
-  const unresolvedCount = frozen.filter((entry) => !entry.ignored && (!entry.targetId || !entry.confirmed)).length;
+  const unresolvedCount = frozen.filter((entry) => {
+    if (entry.ignored) return false;
+    const target = entry.targetId ? CSV_MAPPING_TARGETS.find((item) => item.targetId === entry.targetId) ?? null : null;
+    if (target && csvMappingRole(target) === "dimension" && !entry.confirmed) return false;
+    return !entry.targetId || !entry.confirmed;
+  }).length;
   return Object.freeze({
     mappingId,
     mappings: frozen,
@@ -594,10 +614,11 @@ export function productionQuantityAggregate(
   recordIds: readonly string[];
   reportingPeriod: string;
   productScope: string | null;
-}> | Readonly<{ ok: false; message: string }> {
+}> | Readonly<{ ok: false; message: string; publication: "rejected" | "withheld" }> {
   if (quantitySemantics === "unknown") {
     return Object.freeze({
       ok: false,
+      publication: "rejected" as const,
       message: `${sourceColumn} has no confirmed period or cumulative meaning, so no total was published.`,
     });
   }
@@ -607,10 +628,11 @@ export function productionQuantityAggregate(
     entry.confirmed && !entry.ignored && entry.targetId === "date",
   );
   if (!dateColumn) {
-    return Object.freeze({
-      ok: false,
-      message: `${sourceColumn} needs a confirmed date before its quantities can be added.`,
-    });
+      return Object.freeze({
+        ok: false,
+        publication: "rejected" as const,
+        message: `${sourceColumn} needs a confirmed date before its quantities can be added.`,
+      });
   }
   const productColumn = parsed.columns.find((column) => column.normalizedName === "product") ?? null;
   const seen = new Set<string>();
@@ -624,6 +646,7 @@ export function productionQuantityAggregate(
     if (!/^\d{4}-\d{2}-\d{2}/.test(date)) {
       return Object.freeze({
         ok: false,
+        publication: "rejected" as const,
         message: `${sourceColumn} needs a readable date on every row before its quantities can be added.`,
       });
     }
@@ -632,6 +655,7 @@ export function productionQuantityAggregate(
     if (productColumn && !product) {
       return Object.freeze({
         ok: false,
+        publication: "rejected" as const,
         message: `${sourceColumn} is missing a product on at least one row, so the quantities were not added.`,
       });
     }
@@ -640,6 +664,7 @@ export function productionQuantityAggregate(
     if (seen.has(identity)) {
       return Object.freeze({
         ok: false,
+        publication: "rejected" as const,
         message: `${sourceColumn} has more than one row for the same date and product, so the rows were not added.`,
       });
     }
@@ -648,6 +673,7 @@ export function productionQuantityAggregate(
     if (typeof value !== "number" || !Number.isFinite(value)) {
       return Object.freeze({
         ok: false,
+        publication: "rejected" as const,
         message: `${sourceColumn} has a missing or invalid value. It was not treated as zero, and no total was published.`,
       });
     }
@@ -658,7 +684,8 @@ export function productionQuantityAggregate(
   if (products.size > 1) {
     return Object.freeze({
       ok: false,
-      message: `${sourceColumn} includes more than one product, so those quantities were not added together.`,
+      publication: "withheld" as const,
+      message: `${sourceColumn} includes more than one product, so no dataset-wide total was published.`,
     });
   }
   const ordered = [...dates].sort();
@@ -688,7 +715,7 @@ function buildMapper(input: CsvVerticalSliceInput, parsed: CsvParseResult, mappi
         if (PRODUCTION_QUANTITY_TARGET_IDS.has(target.targetId)) {
           const aggregate = productionQuantityAggregate(parsed, mapping, entry.columnIndex, entry.sourceColumn, entry.quantitySemantics);
           if (!aggregate.ok) {
-            limitations.push(aggregate.message);
+            if (aggregate.publication !== "withheld") limitations.push(aggregate.message);
             continue;
           }
           datasetRecords.push(Object.freeze({
@@ -828,7 +855,12 @@ function resolveSourceScopedExecutiveReality(
     mapping.mappings.flatMap((entry) => {
       if (!entry.confirmed || entry.ignored || !entry.targetId) return [];
       const target = CSV_MAPPING_TARGETS.find((candidate) => candidate.targetId === entry.targetId);
-      return target?.objectKey ? [target.objectKey] : [];
+      if (!target?.objectKey) return [];
+      if (PRODUCTION_QUANTITY_TARGET_IDS.has(target.targetId)) {
+        const aggregate = productionQuantityAggregate(parsed, mapping, entry.columnIndex, entry.sourceColumn, entry.quantitySemantics);
+        if (!aggregate.ok && aggregate.publication === "withheld") return [];
+      }
+      return [target.objectKey];
     }),
   );
   const definitions = getExecutiveOperationsKpiDefinitions().filter((definition) =>

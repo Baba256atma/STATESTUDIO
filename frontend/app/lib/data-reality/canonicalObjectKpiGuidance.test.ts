@@ -48,6 +48,17 @@ test("a differently worded plan responsibility matches the same catalog KPI", ()
   assert.match(guidance.suggestions[0]?.explanation ?? "", /not mapped for Packaging Line A/);
 });
 
+test("planned production responsibility suggests plan attainment", () => {
+  const guidance = adviseCanonicalObjectResponsibility({
+    canonicalObjectId: LINE,
+    displayName: "Production Cell A",
+    objectType: "ORGANIZATION_UNIT",
+    responsibility: "Meet the planned production quantity for Product A, monitor actual production output, and identify production performance deviations.",
+  });
+  assert.equal(guidance.suggestions[0]?.kpiId, "kpi.production.plan-attainment");
+  assert.equal(guidance.suggestions.length, 1);
+});
+
 test("a production line without an outcome asks one question", () => {
   const guidance = adviseCanonicalObjectResponsibility({
     canonicalObjectId: LINE,

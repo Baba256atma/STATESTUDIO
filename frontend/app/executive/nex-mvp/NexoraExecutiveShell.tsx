@@ -41,6 +41,7 @@ import { nexoraManagerMvpReleaseBaselineIdentity } from "@/app/lib/nex-mvp/nexor
 import { classifyDeckStageParticipant, type StageInventoryMember } from "@/app/lib/nex-mvp/nexoraMvpComposedPopulation";
 import type { NexoraMVPDataRealityDatasetScenario } from "@/app/lib/nex-mvp/nexoraMVPDataRealityStageBridge";
 import {
+  getCsvRealDataImport,
   getCsvRealDataImportVersion,
   listCsvImportCandidates,
   listCsvRealDataImports,
@@ -64,6 +65,7 @@ import { ensureCsvMvpDemoBootstrap } from "@/app/lib/data-reality/csvRealDataMvp
 import { deckIdentityForDemoProfile, NEXORA_EXECUTIVE_DECK_ID } from "@/app/lib/deck/nexoraDeckIdentityContract";
 import { ensureManagerExecutiveDeck, managerDeckWorkspaceEligible } from "@/app/lib/deck/nexoraDeckRegistryAuthority";
 import { listManagerDeckDatasetIds } from "@/app/lib/deck/nexoraDeckDatasetReferenceAuthority";
+import { recognizesNexoFamilyAdvisorInquiry } from "@/app/lib/nexo-family/nexoFamilyAdvisorRoute";
 import { resolveDeckStageProjection, retainDeckStageSelection } from "@/app/lib/deck/nexoraDeckStageProjection";
 import { getDeckDatasetReferenceSnapshot, recoverDeckDatasetReferencesFromStorage, subscribeDeckDatasetReferences } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { getDeckRegistrySnapshot, recoverDeckRegistryFromStorage, subscribeDeckRegistry } from "@/app/lib/deck/nexoraDeckRegistry";
@@ -1869,6 +1871,17 @@ export function NexoraExecutiveShell({
   const [visualizationRoute, setVisualizationRoute] = useState<
     import("@/app/lib/stage-prod/stageProdExecutiveVisualizationRoute").StageProdExecutiveVisualizationRoute | null
   >(null);
+  const [paretoPresentation, setParetoPresentation] = useState<
+    import("@/app/lib/director/nexoParetoDirectorPresentation").NexoParetoDirectorPresentation | null
+  >(null);
+  useEffect(() => {
+    setParetoPresentation((current) => {
+      if (!current) return current;
+      if (current.workspaceId !== dataWorkspaceId) return null;
+      if (current.deckId && current.deckId !== activeDeckId) return null;
+      return current;
+    });
+  }, [dataWorkspaceId, activeDeckId]);
   const canStepBackRef = useRef(false);
   useEffect(() => {
     const presentation = guidedAttention.presentation;
@@ -3690,6 +3703,34 @@ export function NexoraExecutiveShell({
         deckId: sceneDeckContextRef.current.activeDeckId,
       });
       if (subjectReference) latestAskedSubjectRef.current = subjectReference;
+      const deckId = sceneDeckContextRef.current.activeDeckId;
+      const deckDatasetIds = deckId
+        ? listManagerDeckDatasetIds(dataWorkspaceIdRef.current, deckId).filter((id) => id.startsWith("csv:"))
+        : [];
+      const activeSourceId = activeCsvImport?.sourceContextId?.startsWith("csv:")
+        && deckDatasetIds.includes(activeCsvImport.sourceContextId)
+        ? activeCsvImport.sourceContextId
+        : deckDatasetIds.length === 1
+          ? deckDatasetIds[0]!
+          : null;
+      const activeSource = activeSourceId
+        ? getCsvRealDataImport(dataWorkspaceIdRef.current, activeSourceId)
+        : null;
+      const deckDatasetSubject = !carriedSubject
+        && activeSource
+        && recognizesNexoFamilyAdvisorInquiry(trimmed)
+        && deckId
+        ? Object.freeze({
+          workspaceId: dataWorkspaceIdRef.current,
+          deckId,
+          kind: "data-source" as const,
+          canonicalObjectId: null,
+          sourceId: activeSource.sourceContextId,
+          label: activeSource.prepared.fileName,
+          intent: "explain" as const,
+        })
+        : null;
+      const routedSubject = carriedSubject ?? deckDatasetSubject;
       conversationalProcessingRef.current = true;
       setConversationalProcessing(true);
       conversationalMessageSeqRef.current += 1;
@@ -3802,7 +3843,7 @@ export function NexoraExecutiveShell({
             "production-unavailable",
             "specific-source",
           ].includes(classifyAdvisorDataConversation(trimmed) ?? "");
-          if (dataObjectAnswer && !libraryOwns && !isStageMembershipQuestion(trimmed)) {
+          if (dataObjectAnswer && !libraryOwns && !isStageMembershipQuestion(trimmed) && !recognizesNexoFamilyAdvisorInquiry(trimmed)) {
             setConversationalMessages((messages) => Object.freeze([...messages, Object.freeze({
               id: `${seed}-nexora`,
               role: "nexora" as const,
@@ -3823,7 +3864,7 @@ export function NexoraExecutiveShell({
           const deicticFollowUp =
             /\b(?:it|that|this)\b/i.test(trimmed) &&
             !/\b(?:csv|file|source|data|field|column)\b/i.test(trimmed);
-          if (!libraryClass && !deicticFollowUp) {
+          if (!libraryClass && !deicticFollowUp && !recognizesNexoFamilyAdvisorInquiry(trimmed)) {
             const semanticAnswer = answerCsvSemanticInquiry({
               review: activeCsvImport.prepared.mapping,
               fileName: activeCsvImport.prepared.fileName,
@@ -3882,7 +3923,7 @@ export function NexoraExecutiveShell({
           historicalAnchorIso: turnNow,
           selectedPeriod: historicalLensRange(timelineLens, turnNow),
           advisorDataWorkspaceId: dataWorkspaceIdRef.current,
-          subjectReference: carriedSubject,
+          subjectReference: routedSubject,
           historicalRead: ({ subjectId, subjectLabel, range }) => {
             const decisions = decisionRuntime.adapter.listDecisions();
             const executions = executionRuntime.listExecutions();
@@ -3977,6 +4018,7 @@ export function NexoraExecutiveShell({
           setVisualView(result.visualView);
         }
         setVisualizationRoute(result.visualizationRoute ?? null);
+        setParetoPresentation(result.paretoDirectorPresentation ?? null);
         const acceptedVisualPresentation = nexoraMVPAcceptedVisualPresentationChanged(
           previousVisualView,
           result.visualView,
@@ -6133,9 +6175,13 @@ export function NexoraExecutiveShell({
               sceneScriptId={theatreProjection.sceneScript.scriptId}
               theatreComposition={theatreProjection}
               requestedVisual={visualView.view}
+              paretoPresentation={paretoPresentation}
+              paretoWorkspaceId={dataWorkspaceId}
+              paretoDeckId={activeDeckId}
               onDismissVisual={() => {
                 setVisualView(emptyNexoraVisualViewRuntime());
                 setVisualizationRoute(null);
+                setParetoPresentation(null);
               }}
               objectInvestigation={theatreProjection.objectInvestigation}
               investigationVisible={

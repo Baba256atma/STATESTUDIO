@@ -509,6 +509,8 @@ export type NexoraConversationalExperienceResult = {
   readonly guidedAttention?: import("@/app/lib/director/nexoraGuidedAttentionPresentation.ts").NexoraGuidedAttentionRuntime | null;
   readonly visualView?: import("@/app/lib/director/nexoraVisualIntelligence.ts").NexoraVisualViewRuntime | null;
   readonly visualizationRoute?: import("@/app/lib/stage-prod/stageProdExecutiveVisualizationRoute.ts").StageProdExecutiveVisualizationRoute | null;
+  /** NF-04R read-only Pareto chart instruction. Null when this turn has no current chart. */
+  readonly paretoDirectorPresentation?: import("@/app/lib/director/nexoParetoDirectorPresentation.ts").NexoParetoDirectorPresentation | null;
 };
 
 export const CONVERSATIONAL_EXPERIENCE_REASON = Object.freeze({

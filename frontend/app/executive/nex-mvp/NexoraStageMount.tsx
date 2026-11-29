@@ -86,6 +86,9 @@ type Props = {
   readonly sceneScriptId?: string | null;
   readonly theatreComposition?: NexoraDecisionTheatreFoundation | null;
   readonly requestedVisual?: NexoraVisualView | null;
+  readonly paretoPresentation?: import("@/app/lib/director/nexoParetoDirectorPresentation").NexoParetoDirectorPresentation | null;
+  readonly paretoWorkspaceId?: string | null;
+  readonly paretoDeckId?: string | null;
   readonly onDismissVisual?: () => void;
   readonly objectInvestigation?: NexoraDecisionTheatreObjectInvestigation | null;
   readonly investigationVisible?: boolean;
@@ -160,6 +163,9 @@ export function NexoraStageMount({
   sceneScriptId = null,
   theatreComposition = null,
   requestedVisual = null,
+  paretoPresentation = null,
+  paretoWorkspaceId = null,
+  paretoDeckId = null,
   onDismissVisual,
   objectInvestigation = null,
   investigationVisible = true,
@@ -437,6 +443,9 @@ export function NexoraStageMount({
         theatreComposition={theatreComposition}
         dthExpSpatial={dthExpSpatial}
         requestedVisual={requestedVisual}
+        paretoPresentation={paretoPresentation}
+        paretoWorkspaceId={paretoWorkspaceId}
+        paretoDeckId={paretoDeckId}
         overlayPlacement={overlayPlacement}
         decisionComparison={decisionComparison}
         decisionCommitment={decisionCommitment}

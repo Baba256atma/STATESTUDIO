@@ -23,6 +23,7 @@ import {
   listExecutionPlans,
 } from "@/app/lib/scene-org/canonicalDecisionDomain.ts";
 import { nexoCauseEvidenceQuestion, nexoCauseShowQuestion } from "@/app/lib/manager-object/nexoraAdvisorDataInquiry.ts";
+import { recognizesNexoFamilyAdvisorInquiry } from "@/app/lib/nexo-family/nexoFamilyAdvisorRoute.ts";
 import { getCanonicalObjectKpiSelection } from "@/app/lib/scene-org/canonicalObjectKpiSelection.ts";
 import {
   getCanonicalObject,
@@ -481,6 +482,7 @@ export function answerCanonicalSubjectTurn(input: TurnInput): AdvisorDataInquiry
   const workspaceId = workspaceOf(input);
   const utterance = input.utterance;
   if (nexoCauseEvidenceQuestion(utterance)) return null;
+  if (recognizesNexoFamilyAdvisorInquiry(utterance)) return null;
   if (requestedAccountsPayableKpiId(utterance) != null) return null;
   const named = namedObjects(utterance, activeObjects(workspaceId));
   if (named.length > 1 && !showRequest(utterance)) {

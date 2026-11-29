@@ -37,6 +37,10 @@ import {
 } from "./nexoraAdvisorDataContext.ts";
 import type { ConversationContinuitySnapshot } from "./contextualManagerMeaning.ts";
 import type { WorkspaceId } from "../workspace/workspaceRegistryContract.ts";
+import {
+  routeNexoFamilyAdvisorInquiry,
+  type NexoFamilyAdvisorRoutingContext,
+} from "../nexo-family/nexoFamilyAdvisorRoute.ts";
 
 export const nexoraAdvisorDataInquiryIdentity = "DATA-ADV:1/AdvisorDataInquiry" as const;
 
@@ -109,6 +113,7 @@ export type AdvisorDataInquiryAnswer = Readonly<{
   mutatesStage: false;
   mutatesDataReality: false;
   diagnostics?: AdvisorDataInquiryDiagnostics;
+  nexoFamilyRoute?: import("../nexo-family/nexoFamilyAdvisorRoute.ts").NexoFamilyAdvisorRouteRecord;
 }>;
 
 const ASSISTANT_INTRODUCED_DATA_KINDS = new Set<AdvisorDataConversationKind>([
@@ -1428,6 +1433,7 @@ export function answerAdvisorDataInquiry(input: Readonly<{
   conversationContinuity?: ConversationContinuitySnapshot | null;
   authorizedSourceIds?: readonly string[] | null;
   selectedPeriod?: Readonly<{ from: string; to: string }> | null;
+  nexoRoutingContext?: NexoFamilyAdvisorRoutingContext | null;
 }>): AdvisorDataInquiryAnswer | null {
   const context = input.context ?? projectAdvisorDataContext(input.workspaceId);
   const listed = input.dialogue?.listedSourceContextIds ?? emptyAdvisorDataDialogue.listedSourceContextIds;
@@ -1488,6 +1494,13 @@ export function answerAdvisorDataInquiry(input: Readonly<{
       context,
     );
   }
+  const nexoFamily = routeNexoFamilyAdvisorInquiry({
+    workspaceId: input.workspaceId,
+    utterance: input.utterance,
+    dialogue,
+    routingContext: input.nexoRoutingContext ?? null,
+  });
+  if (nexoFamily) return nexoFamily;
   const listedCsv = csvSources(context);
   const activeCsv = resolveActiveCsv(context, query, dialogue);
   const bind = (source: AdvisorDataSource, fieldColumn: string | null = dialogue.fieldColumn): AdvisorDataDialogue => Object.freeze({
