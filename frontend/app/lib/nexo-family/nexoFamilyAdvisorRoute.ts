@@ -25,7 +25,7 @@ import {
   type NexoFamilyAnalyticalResult,
   type NexoFamilyCapabilityId,
 } from "./nexoFamilyBoundary.ts";
-import { resolveNexoFamilyEvidence, type NexoFamilyEvidenceReadiness } from "./nexoFamilyEvidenceReadiness.ts";
+import { asksHighestDailyTotal, resolveNexoFamilyEvidence, type NexoFamilyEvidenceReadiness } from "./nexoFamilyEvidenceReadiness.ts";
 import { calculateNexoPareto, formatAnalyticalPercent, NEXO_PARETO_ENGINE_IMPLEMENTED, type NexoParetoResult } from "./nexoParetoEngine.ts";
 import { presentNexoPareto, type NexoParetoPresentation } from "./nexoParetoPresentation.ts";
 
@@ -65,7 +65,7 @@ export type NexoFamilyAdvisorRouteAnswer = Readonly<{
 
 const EXPLICIT: readonly { capabilityId: NexoFamilyCapabilityId; pattern: RegExp }[] = [
   { capabilityId: "NexoSync", pattern: /\bnexosync\b|\b(?:synchroniz\w*|sync)\b[\s\S]{0,40}\b(?:external|google drive|data source|dataset)\b|\b(?:external|google drive)\b[\s\S]{0,40}\b(?:synchroniz\w*|sync)\b/ },
-  { capabilityId: "NexoPareto", pattern: /\bnexopareto\b|\bpareto analysis\b|\bcontribute most\b[\s\S]{0,60}\b(?:defect|operating costs?)|\blargest contributors?\b[\s\S]{0,40}\bdefect|\bcumulative contribution\b[\s\S]{0,40}\bdefect/ },
+  { capabilityId: "NexoPareto", pattern: /\bnexopareto\b|\bpareto analysis\b|\bcontribute most\b[\s\S]{0,60}\b(?:defect|operating costs?)|\blargest contributors?\b[\s\S]{0,40}\bdefect|\bcumulative contribution\b[\s\S]{0,40}\bdefect|\b(?:highest|maximum)\b[\s\S]{0,80}\boperating costs?\b[\s\S]{0,80}\b(?:day|daily)\b|\bhighest daily operating costs?\b/ },
   { capabilityId: "NexoLoop", pattern: /\bnexoloop\b|\brecurring\b[\s\S]{0,40}\bpatterns?\b/ },
   { capabilityId: "NexoTime", pattern: /\bnexotime\b|\bperformance trend\b|\b(?:last|past) six months\b/ },
   { capabilityId: "NexoImpact", pattern: /\bnexoimpact\b|\bconsequences of\b[\s\S]{0,40}\b(?:proposed|change)\b/ },
@@ -413,7 +413,9 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
   const executionSucceeded = paretoResult?.status === "calculated" || paretoResult?.status === "no-contribution";
   return Object.freeze({
     text: paretoResult && executionSucceeded
-      ? explainPareto(paretoResult, evidence)
+      ? asksHighestDailyTotal(input.utterance)
+        ? explainHighestDay(paretoResult, evidence)
+        : explainPareto(paretoResult, evidence)
       : speak(admitted, requestRouting.dataObjectId, droppedFocus, evidence),
     dialogue: input.dialogue,
     clarification: null,
@@ -449,6 +451,19 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
       }) : null,
     }),
   });
+}
+
+function explainHighestDay(result: NexoParetoResult, evidence: NexoFamilyEvidenceReadiness): string {
+  const top = result.groups[0];
+  if (!top || result.total == null) return explainPareto(result, evidence);
+  const tied = result.groups.filter((group) => group.contribution === top.contribution);
+  const days = tied.map((group) => group.displayValue).join(" and ");
+  const totals = [...result.groups]
+    .sort((left, right) => left.displayValue.localeCompare(right.displayValue))
+    .map((group) => `${group.displayValue}: ${group.contribution}`)
+    .join(", ");
+  const unit = result.unit ? ` ${result.unit}` : "";
+  return `Across ${evidence.recordIds.length} records in dataset ${evidence.datasetId} revision ${evidence.importId}, daily ${result.measureLabel} is ${totals}${unit}. The highest is ${top.contribution}${unit} on ${days}.`;
 }
 
 function explainPareto(result: NexoParetoResult, evidence: NexoFamilyEvidenceReadiness): string {

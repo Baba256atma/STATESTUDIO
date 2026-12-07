@@ -226,6 +226,14 @@ function finish(
   });
 }
 
+export function asksHighestDailyTotal(utterance: string): boolean {
+  const text = utterance.toLowerCase();
+  const cost = /\boperating costs?\b/.test(text);
+  const day = /\b(?:daily|on which day|which day)\b/.test(text);
+  const highest = /\b(?:highest|maximum)\b/.test(text);
+  return cost && day && highest;
+}
+
 function namedDimension(utterance: string): "production.product" | "organization.department" | "both" | "none" {
   const product = /\bproducts?\b/i.test(utterance);
   const department = /\bdepartments?\b/i.test(utterance);
@@ -288,7 +296,19 @@ function inspectDataset(
   const needsBars = base.capabilityId === "NexoBars";
   let paretoDimension: CsvColumnMapping | null = null;
   let paretoMeasure: CsvColumnMapping | null = null;
-  if (needsPareto) {
+  if (needsPareto && asksHighestDailyTotal(utterance)) {
+    const dateGrouping = confirmedMapping(imported, DATE_TARGET);
+    if (dateGrouping) paretoDimension = dateGrouping;
+    else limitations.push("missing-confirmed-dimension");
+    const measureName = namedMeasure(utterance);
+    const additiveMeasures = inputs.filter((entry) => entry.role === "measure" && entry.additive);
+    const selectedMeasureId = measureName === "both" || measureName === "none"
+      ? null
+      : additiveMeasures.some((entry) => entry.targetId === measureName) ? measureName : null;
+    if (measureName === "both") limitations.push("ambiguous-measure");
+    else if (selectedMeasureId) paretoMeasure = confirmedMapping(imported, selectedMeasureId);
+    else limitations.push("missing-confirmed-measure");
+  } else if (needsPareto) {
     const named = namedDimension(utterance);
     const selectedId = named === "both" || named === "none"
       ? null
@@ -314,10 +334,14 @@ function inspectDataset(
     : null;
   const defective = confirmedMapping(imported, DEFECTIVE_TARGET);
   const date = confirmedMapping(imported, DATE_TARGET);
-  const defectiveTarget = defective ? targetFor(DEFECTIVE_TARGET) : null;
-  if (defectiveTarget && !additive(defectiveTarget)) limitations.push("nonadditive-measure");
-
-  const measureTargets = inputs.filter((entry) => entry.role === "measure");
+  const selectedMeasureTarget = paretoMeasure?.targetId ? targetFor(paretoMeasure.targetId) : null;
+  const measureTargets = selectedMeasureTarget
+    ? inputs.filter((entry) => entry.role === "measure" && entry.targetId === selectedMeasureTarget.targetId)
+    : inputs.filter((entry) => entry.role === "measure");
+  if (!selectedMeasureTarget) {
+    const defectiveTarget = defective ? targetFor(DEFECTIVE_TARGET) : null;
+    if (defectiveTarget && !additive(defectiveTarget)) limitations.push("nonadditive-measure");
+  }
   const units = unique(measureTargets.map((entry) => entry.unit ?? ""));
   if (measureTargets.some((entry) => !entry.additive)) limitations.push("nonadditive-measure");
   if (units.filter((unit) => unit.length > 0).length > 1) limitations.push("incompatible-units");

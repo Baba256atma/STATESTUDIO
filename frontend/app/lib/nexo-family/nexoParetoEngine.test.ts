@@ -699,3 +699,108 @@ test("a named CSV governs Pareto when another CSV is the previous focus", () => 
   assert.equal(missing?.text.includes(previous.sourceContextId), false);
   assert.equal(missing?.nexoFamilyRoute?.paretoResult, null);
 });
+
+test("the highest daily operating cost uses every committed row of the named CSV", () => {
+  isolate();
+  const workspace = company("NDW Daily Cost");
+  const deck = createManagerDeck({ workspaceId: workspace.workspaceId, name: "Operations", kind: "DEPARTMENT" });
+  assert.equal(deck.ok, true);
+  if (!deck.ok) return;
+  assert.equal(selectManagerDeck(workspace.workspaceId, deck.value.deckId).ok, true);
+  const other = commitMapped(
+    workspace.workspaceId,
+    "Date,Product,Planned_Production,Actual_Production,Defective_Units,Operating_Cost\n2026-11-01,A,1,1,1,9\n",
+    "nf05_production.csv",
+    "import-other",
+    ["Product"],
+  );
+  const named = commitMapped(
+    workspace.workspaceId,
+    `Date,Product,Planned_Production,Actual_Production,Defective_Units,Operating_Cost
+2026-11-01,A,100,60,1,1000
+2026-11-01,B,100,60,1,1500
+2026-11-02,A,100,60,1,900
+2026-11-02,B,100,60,1,900
+2026-11-03,A,100,60,1,4000
+2026-11-04,A,100,60,1,200
+2026-11-04,B,100,60,1,300
+`,
+    "production.csv",
+    "import-production",
+    ["Product"],
+  );
+  assert.equal(named.prepared.parse.records.length, 7);
+  assert.equal(assignManagerDatasetReference({
+    workspaceId: workspace.workspaceId,
+    deckId: deck.value.deckId,
+    datasetId: other.sourceContextId,
+  }).ok, true);
+  assert.equal(assignManagerDatasetReference({
+    workspaceId: workspace.workspaceId,
+    deckId: deck.value.deckId,
+    datasetId: named.sourceContextId,
+  }).ok, true);
+  const answer = ask(
+    workspace.workspaceId,
+    "Using only production.csv, what was the highest daily operating cost across all seven rows, and on which day did it occur?",
+    other.sourceContextId,
+  );
+  assert.equal(answer?.nexoFamilyRoute?.evidence?.datasetId, named.sourceContextId);
+  assert.equal(answer?.nexoFamilyRoute?.evidence?.importId, named.importId);
+  assert.equal(answer?.nexoFamilyRoute?.evidence?.recordIds.length, named.prepared.parse.records.length);
+  assert.equal(answer?.nexoFamilyRoute?.paretoResult?.groups.find((group) => group.displayValue === "2026-11-03")?.contribution, 4000);
+  assert.match(answer?.text ?? "", /The highest is 4000 USD on 2026-11-03/);
+  assert.equal(answer?.text.includes("is ready"), false);
+  assert.deepEqual(
+    answer?.nexoFamilyRoute?.paretoPresentation?.bars.map((bar) => [bar.label, bar.contribution]),
+    [["2026-11-03", 4000], ["2026-11-01", 2500], ["2026-11-02", 1800], ["2026-11-04", 500]],
+  );
+  const explained = ask(workspace.workspaceId, "Explain production.csv.", named.sourceContextId);
+  assert.match(explained?.text ?? "", /production\.csv is ready/);
+  assert.equal(explained?.text.includes("The highest is"), false);
+});
+
+test("highest daily operating cost validates only Date and Operating Cost", () => {
+  isolate();
+  const workspace = company("NDW Measure Selection");
+  const deck = createManagerDeck({ workspaceId: workspace.workspaceId, name: "Operations", kind: "DEPARTMENT" });
+  assert.equal(deck.ok, true);
+  if (!deck.ok) return;
+  assert.equal(selectManagerDeck(workspace.workspaceId, deck.value.deckId).ok, true);
+  const named = commitMapped(
+    workspace.workspaceId,
+    `Date,Product,Planned_Production,Actual_Production,Defective_Units,Operating_Cost,Current Revenue,Previous Revenue,Customer Satisfaction,Maximum Satisfaction Score
+2026-11-01,A,100,60,1,1000,50,40,4,5
+2026-11-01,B,100,60,1,500,40,30,5,5
+2026-11-02,A,100,60,1,700,30,20,3,5
+2026-11-03,A,100,60,1,200,10,8,2,5
+2026-11-04,A,100,60,1,100,10,8,2,5
+2026-11-05,A,100,60,1,100,10,8,2,5
+2026-11-06,A,100,60,1,100,10,8,2,5
+`,
+    "production.csv",
+    "import-mixed-measures",
+    ["Product"],
+  );
+  assert.equal(named.prepared.parse.records.length, 7);
+  assert.equal(assignManagerDatasetReference({
+    workspaceId: workspace.workspaceId,
+    deckId: deck.value.deckId,
+    datasetId: named.sourceContextId,
+  }).ok, true);
+  const answer = ask(
+    workspace.workspaceId,
+    "Using only production.csv, what was the highest daily operating cost across all seven rows, and on which day did it occur?",
+    named.sourceContextId,
+  );
+  const evidence = answer?.nexoFamilyRoute?.evidence;
+  assert.equal(evidence?.analyticalDimension?.targetId, "date");
+  assert.equal(evidence?.analyticalMeasure?.targetId, "cost.operating");
+  assert.equal(evidence?.analyticalMeasure?.unit, "USD");
+  assert.equal(evidence?.limitations.includes("nonadditive-measure"), false);
+  assert.equal(evidence?.limitations.includes("incompatible-units"), false);
+  assert.equal(evidence?.limitations.includes("unit-unknown"), false);
+  assert.equal(answer?.nexoFamilyRoute?.paretoResult?.groups.find((group) => group.displayValue === "2026-11-01")?.contribution, 1500);
+  assert.match(answer?.text ?? "", /The highest is 1500 USD on 2026-11-01/);
+  assert.equal(evidence?.recordIds.length, 7);
+});

@@ -299,7 +299,7 @@ function SourceIntelligenceView({
       </div> : <button type="button" data-testid="nexora-csv-change-meaning" style={actionStyle()} onClick={() => { setMeaningDraft(source.prepared.mapping); setMeaningPrepared(null); setMeaningMessage(null); setMeaningChangeOpen(true); }}>Change meaning</button>}
 
       <details data-testid="nexora-csv-committed-preview" style={{ minWidth: 0 }}>
-        <summary style={{ color: cockpit.lowMuted, cursor: "pointer", fontSize: "0.55rem", letterSpacing: "0.1em", textTransform: "uppercase" }}>Data preview · {Math.min(5, source.prepared.parse.records.length)} rows</summary>
+        <summary style={{ color: cockpit.lowMuted, cursor: "pointer", fontSize: "0.55rem", letterSpacing: "0.1em", textTransform: "uppercase" }}>Data preview · {source.prepared.parse.records.length > 5 ? `5 of ${source.prepared.parse.records.length} rows` : `${source.prepared.parse.records.length} rows`}</summary>
         <div style={{ width: "100%", overflowX: "auto", marginTop: "0.35rem", border: `1px solid ${cockpit.border}`, borderRadius: cockpit.radius.sm }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.55rem" }}>
             <thead><tr>{source.prepared.parse.columns.map((column) => <th key={column.index} style={{ color: cockpit.muted, textAlign: "left", padding: "0.32rem 0.4rem", borderBottom: `1px solid ${cockpit.border}` }}>{column.name}</th>)}</tr></thead>
