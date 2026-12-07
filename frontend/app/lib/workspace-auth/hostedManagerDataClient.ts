@@ -85,6 +85,30 @@ export async function discardHostedPendingReview(workspaceId: string, pendingId:
   }
 }
 
+export async function reviseHostedSourceSemantics(
+  workspaceId: string,
+  sourceId: string,
+  expectedImportId: string,
+  mapping: CsvMappingReview,
+): Promise<SnapshotBody> {
+  const response = await fetch(
+    `/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/data/sources/${encodeURIComponent(sourceId)}/semantics`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedImportId, mapping, confirmed: true }),
+    },
+  );
+  const body = await response.json().catch(() => ({})) as SnapshotBody & { error?: string };
+  if (!response.ok || !body.sources) {
+    const error = new Error(body.error ?? "invalid_csv") as Error & { code?: string };
+    error.code = body.error;
+    throw error;
+  }
+  applyHostedManagerSnapshot(workspaceId as WorkspaceId, body.sources, new Date().toISOString());
+  return body;
+}
+
 export async function removeHostedManagerSource(workspaceId: string, sourceId: string): Promise<void> {
   const response = await fetch(`/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/data/sources/${encodeURIComponent(sourceId)}`, {
     method: "DELETE",

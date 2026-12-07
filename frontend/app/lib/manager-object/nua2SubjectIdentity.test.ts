@@ -202,6 +202,45 @@ test("Ask Nexora on an organizational card carries the canonical Object into the
   assert.equal(getCanonicalObject(workspaceId, created.canonicalObjectId)?.displayName, "Producs");
 });
 
+test("Ask Nexora on a CSV card keeps that source when another filename contains it", () => {
+  isolate();
+  const workspaceId = workspace("NUA Overlapping CSV");
+  const production = commit(workspaceId, "production.csv");
+  const nf05 = commit(workspaceId, "nf05_production.csv");
+  const referenceFor = (source: typeof production) => Object.freeze({
+    workspaceId,
+    deckId: NEXORA_EXECUTIVE_DECK_ID,
+    kind: "data-source" as const,
+    canonicalObjectId: null,
+    sourceId: source.sourceContextId,
+    label: source.prepared.fileName,
+    intent: "explain" as const,
+  });
+  const productionAnswer = ask({
+    workspaceId,
+    utterance: "Explain production.csv.",
+    reference: referenceFor(production),
+  });
+  assert.match(productionAnswer.response, /production\.csv is ready/);
+  assert.equal(productionAnswer.response.includes("nf05_production.csv"), false);
+  assert.equal(productionAnswer.response.includes("matches more than one source"), false);
+  const nf05Answer = ask({
+    workspaceId,
+    utterance: "Explain nf05_production.csv.",
+    reference: referenceFor(nf05),
+  });
+  assert.match(nf05Answer.response, /nf05_production\.csv is ready/);
+  assert.equal(nf05Answer.response.includes("matches more than one source"), false);
+  const typed = ask({ workspaceId, utterance: "Explain production.csv." });
+  assert.match(typed.response, /production\.csv is ready/);
+  assert.equal(typed.response.includes("nf05_production.csv"), false);
+  assert.equal(typed.response.includes("matches more than one source"), false);
+  commit(workspaceId, "west_data.csv");
+  commit(workspaceId, "east_data.csv");
+  const fuzzy = ask({ workspaceId, utterance: "Explain data.csv." });
+  assert.match(fuzzy.response, /matches more than one source/);
+});
+
 test("Ask Nexora on a CSV card explains that source", () => {
   isolate();
   const workspaceId = workspace("NUA Source Card");

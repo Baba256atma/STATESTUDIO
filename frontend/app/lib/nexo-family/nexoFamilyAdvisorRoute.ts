@@ -4,6 +4,7 @@
  * NexoCause routes have already declined it. It does not execute an engine.
  */
 
+import { listCsvRealDataImports } from "../data-reality/csvRealDataImportStore.ts";
 import { readActiveDeckId } from "../deck/nexoraDeckRegistry.ts";
 import type { NexoraMVPInteractionSubject } from "../nex-mvp/nexoraMVPObjectInteraction.ts";
 import {
@@ -126,6 +127,21 @@ export function buildNexoFamilyAdvisorContext(input: Readonly<{
   });
 }
 
+function namedFileSource(workspaceId: string, utterance: string):
+  | { kind: "absent" }
+  | { kind: "resolved"; sourceId: string }
+  | { kind: "missing"; fileName: string }
+  | { kind: "ambiguous"; fileName: string } {
+  if ((utterance.match(/csv:[^\s,;]+/g) ?? []).length > 0) return { kind: "absent" };
+  const fileName = utterance.match(/([a-z0-9._-]+\.csv)/i)?.[1] ?? null;
+  if (!fileName) return { kind: "absent" };
+  const matches = listCsvRealDataImports(workspaceId).filter((source) =>
+    source.prepared.fileName.toLowerCase() === fileName.toLowerCase());
+  if (matches.length === 1) return { kind: "resolved", sourceId: matches[0]!.sourceContextId };
+  if (matches.length === 0) return { kind: "missing", fileName };
+  return { kind: "ambiguous", fileName };
+}
+
 function deletedNamedObject(workspaceId: string, utterance: string) {
   const text = utterance.toLowerCase();
   const named = listCanonicalObjects(workspaceId).filter((object) =>
@@ -198,7 +214,7 @@ function speak(
       if (limitation === "synchronization-not-enabled") return "NexoSync did not synchronize an external source.";
       if (limitation === "deck-context-required") return "A Deck is required before a dataset reference can be used.";
       if (limitation === "missing-dataset") return "No authorized dataset is selected for this request.";
-      if (limitation === "unit-unknown") return "The measure does not have a confirmed unit.";
+      if (limitation === "unit-unknown") return "";
       if (limitation === "engine-not-implemented") return paretoAvailable ? "" : "Execution remains unavailable.";
       if (/^[a-z0-9-]+$/.test(limitation)) return "";
       return limitation;
@@ -300,13 +316,47 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
       }),
     });
   }
+  const namedFile = namedFileSource(input.workspaceId, input.utterance);
+  if (namedFile.kind === "missing" || namedFile.kind === "ambiguous") {
+    const text = namedFile.kind === "missing"
+      ? `I don't have ${namedFile.fileName} in this Workspace. I did not use another file.`
+      : `${namedFile.fileName} matches more than one source in this Workspace. I did not choose one.`;
+    return Object.freeze({
+      text,
+      dialogue: input.dialogue,
+      clarification: null,
+      mutatesStage: false as const,
+      mutatesDataReality: false as const,
+      nexoFamilyRoute: Object.freeze({
+        requestId: `nf02-named-source-${input.workspaceId}`,
+        capabilityId,
+        workspaceId: input.workspaceId,
+        deckId: routing.deckId,
+        canonicalObjectId: null,
+        dataObjectId: null,
+        admissionCalled: false,
+        executionStatus: "not-admitted" as const,
+        executionEligible: false,
+        limitations: Object.freeze([namedFile.kind === "missing" ? "missing-named-source" : "ambiguous-named-source"]),
+        executionSucceeded: false,
+        evidence: null,
+        paretoResult: null,
+        paretoPresentation: null,
+      }),
+    });
+  }
+  const requestRouting = namedFile.kind === "resolved"
+    ? Object.freeze({ ...routing, dataObjectId: namedFile.sourceId })
+    : routing;
   const explicit = explicitObjectIds(input.workspaceId, input.utterance);
   const canonicalObjectIds = explicit.length > 0
     ? explicit
-    : routing.canonicalObjectId
-      ? [routing.canonicalObjectId]
+    : requestRouting.canonicalObjectId
+      ? [requestRouting.canonicalObjectId]
       : [];
-  const datasetIds = input.utterance.match(/csv:[^\s,;]+/g) ?? [];
+  const datasetIds = namedFile.kind === "resolved"
+    ? [namedFile.sourceId]
+    : input.utterance.match(/csv:[^\s,;]+/g) ?? [];
   const explicitKpiIds = input.utterance.match(/kpi\.[a-z0-9.-]+/gi) ?? [];
   const droppedFocus = explicit.length === 0 && routing.previousObjectRejected;
   const evidence = resolveNexoFamilyEvidence({
@@ -314,7 +364,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
     workspaceId: input.workspaceId,
     deckId: routing.deckId,
     canonicalObjectId: canonicalObjectIds[0] ?? null,
-    dataObjectId: routing.dataObjectId,
+    dataObjectId: requestRouting.dataObjectId,
     explicitDatasetIds: datasetIds,
     explicitKpiIds,
     utterance: input.utterance,
@@ -364,7 +414,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
   return Object.freeze({
     text: paretoResult && executionSucceeded
       ? explainPareto(paretoResult, evidence)
-      : speak(admitted, routing.dataObjectId, droppedFocus, evidence),
+      : speak(admitted, requestRouting.dataObjectId, droppedFocus, evidence),
     dialogue: input.dialogue,
     clarification: null,
     mutatesStage: false as const,
@@ -375,7 +425,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
       workspaceId: input.workspaceId,
       deckId: routing.deckId,
       canonicalObjectId: canonicalObjectIds[0] ?? null,
-      dataObjectId: routing.dataObjectId,
+      dataObjectId: requestRouting.dataObjectId,
       admissionCalled: true,
       executionStatus: admitted.executionStatus,
       executionEligible: admitted.executionEligible,

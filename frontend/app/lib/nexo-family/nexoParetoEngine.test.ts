@@ -642,3 +642,60 @@ test("NF04-T03 T05 T06 T25 T28 T32 T40 T59 admission stays closed without author
   assert.ok(signed?.nexoFamilyRoute?.evidence?.limitations.includes("negative-measure"));
   assert.equal(signed?.nexoFamilyRoute?.paretoResult, null);
 });
+
+test("a named CSV governs Pareto when another CSV is the previous focus", () => {
+  isolate();
+  const workspace = company("NDW03 Named CSV");
+  const deck = createManagerDeck({ workspaceId: workspace.workspaceId, name: "Operations", kind: "DEPARTMENT" });
+  assert.equal(deck.ok, true);
+  if (!deck.ok) return;
+  assert.equal(selectManagerDeck(workspace.workspaceId, deck.value.deckId).ok, true);
+  const previous = commitMapped(
+    workspace.workspaceId,
+    "Date,Product,Planned_Production,Actual_Production,Defective_Units\n2026-11-01,A,1,1,1\n",
+    "production.csv",
+    "import-production",
+    ["Product"],
+  );
+  const named = commitMapped(
+    workspace.workspaceId,
+    `Date,Product,Planned_Production,Actual_Production,Defective_Units,Operating_Cost
+2026-11-01,A,100,60,8,1000
+2026-11-01,B,200,180,3,1500
+2026-11-01,C,150,140,1,1200
+2026-11-02,A,100,80,5,1100
+2026-11-02,B,220,200,4,1600
+`,
+    "nf05_production.csv",
+    "import-nf05",
+    ["Product"],
+  );
+  assert.equal(assignManagerDatasetReference({
+    workspaceId: workspace.workspaceId,
+    deckId: deck.value.deckId,
+    datasetId: previous.sourceContextId,
+  }).ok, true);
+  assert.equal(assignManagerDatasetReference({
+    workspaceId: workspace.workspaceId,
+    deckId: deck.value.deckId,
+    datasetId: named.sourceContextId,
+  }).ok, true);
+  const answer = ask(
+    workspace.workspaceId,
+    "Using only nf05_production.csv, which products contribute most to defective units across all five rows?",
+    previous.sourceContextId,
+  );
+  assert.equal(answer?.nexoFamilyRoute?.evidence?.datasetId, named.sourceContextId);
+  assert.equal(answer?.nexoFamilyRoute?.dataObjectId, named.sourceContextId);
+  assert.equal(answer?.text.includes(previous.sourceContextId), false);
+  assert.equal(answer?.nexoFamilyRoute?.paretoResult?.total, 21);
+  assert.deepEqual(answer?.nexoFamilyRoute?.paretoResult?.groups.map((group) => [group.displayValue, group.contribution]), [["A", 13], ["B", 7], ["C", 1]]);
+  const missing = ask(
+    workspace.workspaceId,
+    "Using only missing.csv, which products contribute most to defective units?",
+    previous.sourceContextId,
+  );
+  assert.match(missing?.text ?? "", /missing\.csv/);
+  assert.equal(missing?.text.includes(previous.sourceContextId), false);
+  assert.equal(missing?.nexoFamilyRoute?.paretoResult, null);
+});

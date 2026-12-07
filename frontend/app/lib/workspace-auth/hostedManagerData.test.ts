@@ -10,7 +10,7 @@ import {
   listCsvRealDataImports,
   resetCsvRealDataImportStoreForTests,
 } from "../data-reality/csvRealDataImportStore.ts";
-import { prepareCsvRealDataImport, updateCsvColumnMapping } from "../data-reality/csvRealDataVerticalSlice.ts";
+import { CSV_MAPPING_TARGETS, csvMappingRole, prepareCsvRealDataImport, updateCsvColumnMapping } from "../data-reality/csvRealDataVerticalSlice.ts";
 import { projectNexoraLlmManagementContext } from "../conversational-control/nexoraLlmManagementContext.ts";
 import { projectAdvisorDataContext } from "../manager-object/nexoraAdvisorDataContext.ts";
 import { createHostedWorkspace } from "./hostedWorkspaceCommands.ts";
@@ -18,7 +18,7 @@ import { authorizeNexoraWorkspace } from "./authorizeNexoraWorkspace.ts";
 import { applyHostedManagerSnapshot } from "./hostedManagerDataClient.ts";
 import { selectAuthorizedHostedWorkspace } from "./hostedActiveWorkspace.ts";
 import { projectHostedWorkspace } from "./hostedWorkspaceRecord.ts";
-import { ownershipShaped, postPending } from "./hostedManagerDataHttp.ts";
+import { ownershipShaped, postPending, postSourceRevision, semanticRevisionRequestError } from "./hostedManagerDataHttp.ts";
 import {
   HOSTED_CSV_MAX_BYTES,
   acceptHostedPendingCsv,
@@ -29,6 +29,7 @@ import {
   readHostedManagerDataSnapshot,
   readHostedPendingCsv,
   removeHostedDataSource,
+  reviseHostedSourceSemantics,
   validateHostedCsvText,
 } from "./hostedManagerData.ts";
 import {
@@ -258,5 +259,229 @@ test("hosted manager data is workspace-owned, temporary, and server-authoritativ
     await closeHostedWorkspaceDatabaseForTests();
     await rm(directory, { recursive: true, force: true });
     resetCsvRealDataImportStoreForTests();
+  }
+});
+
+const NDW02 = `Date,Product,Planned_Production,Actual_Production,Defective_Units,Operating_Cost
+2026-11-01,A,100,60,8,1000
+2026-11-01,B,200,180,3,1500
+2026-11-01,C,150,140,1,1200
+2026-11-02,A,100,80,5,1100
+2026-11-02,B,220,200,4,1600
+`;
+
+test("hosted semantic revision stays on the same source and survives an independent read", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nexora-hosted-revision-"));
+  await openHostedWorkspaceDatabaseForTests(directory);
+  resetCsvRealDataImportStoreForTests();
+  try {
+    assert.equal(csvMappingRole(CSV_MAPPING_TARGETS.find((entry) => entry.targetId === "production.product")!), "dimension");
+    assert.equal(csvMappingRole(CSV_MAPPING_TARGETS.find((entry) => entry.targetId === "organization.department")!), "dimension");
+    assert.equal(csvMappingRole(CSV_MAPPING_TARGETS.find((entry) => entry.targetId === "production.defective")!), "additive-measure");
+    const refused = await postSourceRevision("ws_not_a_real_workspace1", "csv:missing", { confirmed: true, expectedImportId: "x", mapping: {} });
+    assert.equal(refused.status, 401);
+    assert.equal(semanticRevisionRequestError({ confirmed: true, expectedImportId: "x", mapping: {}, deckId: "deck" }), "invalid_csv");
+    assert.equal(semanticRevisionRequestError({ confirmed: true, expectedImportId: "x", mapping: {}, csvText: "Date\n1\n" }), "invalid_csv");
+    assert.equal(semanticRevisionRequestError({ confirmed: false, expectedImportId: "x", mapping: {} }), "invalid_csv");
+    assert.equal(semanticRevisionRequestError({ confirmed: true, mapping: {} }), "stale_revision");
+    assert.equal(semanticRevisionRequestError({ ownerUserId: "other", confirmed: true, expectedImportId: "x", mapping: {} }), "invalid_csv");
+    const company = await workspace(userA, "NDW02", "BUSINESS");
+    const other = await workspace(userB, "NDW02 Other", "BUSINESS");
+    const pending = await createHostedPendingCsv({
+      workspaceId: company.workspaceId,
+      fileName: "ndw02_production.csv",
+      csvText: NDW02,
+    });
+    const accepted = await acceptHostedPendingCsv({
+      workspaceId: company.workspaceId,
+      pendingId: pending.pendingId,
+      mapping: pending.prepared.mapping,
+    });
+    const source = accepted.sources[0]!;
+    const product = source.mapping.mappings.find((entry) => entry.sourceColumn === "Product");
+    assert.equal(product?.targetId, "production.product");
+    assert.equal(product?.confirmed, false);
+    const beforeIds = source.parse.records.map((record) => record.recordId);
+    const confirmed = updateCsvColumnMapping(source.mapping, product!.columnIndex, "production.product");
+    const revised = await reviseHostedSourceSemantics({
+      workspaceId: company.workspaceId,
+      sourceId: source.sourceContextId,
+      expectedImportId: source.importId,
+      mapping: confirmed,
+      now: new Date("2026-12-05T00:00:00.000Z"),
+    });
+    assert.equal(revised.sources.length, 1);
+    assert.equal(revised.sources[0]!.sourceContextId, source.sourceContextId);
+    assert.notEqual(revised.sources[0]!.importId, source.importId);
+    const again = await readHostedManagerDataSnapshot(company.workspaceId);
+    const restored = again.sources[0]!;
+    const restoredProduct = restored.mapping.mappings.find((entry) => entry.sourceColumn === "Product");
+    assert.equal(restoredProduct?.confirmed, true);
+    assert.equal(restoredProduct?.targetId, "production.product");
+    assert.equal(restored.importId, revised.sources[0]!.importId);
+    assert.deepEqual(restored.parse.records.map((record) => record.recordId), beforeIds);
+    assert.equal(restored.parse.records[0]?.values[1], "A");
+    assert.equal(restored.fileName, "ndw02_production.csv");
+    const duplicate = await reviseHostedSourceSemantics({
+      workspaceId: company.workspaceId,
+      sourceId: source.sourceContextId,
+      expectedImportId: restored.importId,
+      mapping: restored.mapping,
+    });
+    assert.equal(duplicate.sources[0]!.importId, restored.importId);
+    await assert.rejects(
+      () => reviseHostedSourceSemantics({
+        workspaceId: company.workspaceId,
+        sourceId: source.sourceContextId,
+        expectedImportId: source.importId,
+        mapping: confirmed,
+      }),
+      /stale_revision/,
+    );
+    const afterStale = await readHostedManagerDataSnapshot(company.workspaceId);
+    assert.equal(afterStale.sources[0]!.importId, restored.importId);
+    await assert.rejects(
+      () => reviseHostedSourceSemantics({
+        workspaceId: other.workspaceId,
+        sourceId: source.sourceContextId,
+        expectedImportId: restored.importId,
+        mapping: confirmed,
+      }),
+      /source_not_found/,
+    );
+    const broken = {
+      ...confirmed,
+      mappings: confirmed.mappings.map((entry) => entry.sourceColumn === "Product"
+        ? { ...entry, targetId: "production.not-a-measure", confirmed: true }
+        : entry),
+    };
+    await assert.rejects(
+      () => reviseHostedSourceSemantics({
+        workspaceId: company.workspaceId,
+        sourceId: source.sourceContextId,
+        expectedImportId: restored.importId,
+        mapping: broken,
+      }),
+      /invalid_csv/,
+    );
+    const smuggled = await postSourceRevision(company.workspaceId, source.sourceContextId, {
+      confirmed: true,
+      expectedImportId: restored.importId,
+      mapping: confirmed,
+      deckId: "deck-smuggled",
+      csvText: NDW02,
+    });
+    assert.equal(smuggled.status, 401);
+    resetCsvRealDataImportStoreForTests();
+    const independent = await readHostedManagerDataSnapshot(company.workspaceId);
+    applyHostedManagerSnapshot(company.workspaceId, independent.sources, "2026-12-05T00:00:00.000Z");
+    const { adoptAuthorizedHostedWorkspace } = await import("../workspace/workspaceRegistryStore.ts");
+    const { createManagerDeck, selectManagerDeck } = await import("../deck/nexoraDeckRegistryAuthority.ts");
+    const { assignManagerDatasetReference } = await import("../deck/nexoraDeckDatasetReferenceAuthority.ts");
+    const { setDeckRegistryStorageForTests, resetDeckRegistryForTests } = await import("../deck/nexoraDeckRegistry.ts");
+    const { setDeckDatasetReferenceStorageForTests, resetDeckDatasetReferencesForTests } = await import("../deck/nexoraDeckDatasetReferenceRegistry.ts");
+    const { routeNexoFamilyAdvisorInquiry } = await import("../nexo-family/nexoFamilyAdvisorRoute.ts");
+    const { emptyAdvisorDataDialogue } = await import("../manager-object/nexoraAdvisorDataInquiry.ts");
+    const values = new Map<string, string>();
+    const memory = {
+      get length() { return values.size; },
+      clear: () => values.clear(),
+      getItem: (key: string) => values.get(key) ?? null,
+      key: (index: number) => [...values.keys()][index] ?? null,
+      removeItem: (key: string) => values.delete(key),
+      setItem: (key: string, value: string) => values.set(key, value),
+    } as Storage;
+    setDeckRegistryStorageForTests(memory);
+    setDeckDatasetReferenceStorageForTests(memory);
+    resetDeckRegistryForTests();
+    resetDeckDatasetReferencesForTests();
+    assert.equal(adoptAuthorizedHostedWorkspace({
+      workspaceId: company.workspaceId,
+      workspaceName: company.name,
+      kind: company.kind,
+      status: "active",
+      createdAt: company.createdAt,
+      updatedAt: company.updatedAt,
+      lastOpenedAt: company.updatedAt,
+    }), true);
+    const deck = createManagerDeck({ workspaceId: company.workspaceId, name: "Operations", kind: "DEPARTMENT" });
+    assert.equal(deck.ok, true);
+    if (!deck.ok) return;
+    assert.equal(selectManagerDeck(company.workspaceId, deck.value.deckId).ok, true);
+    assert.equal(assignManagerDatasetReference({
+      workspaceId: company.workspaceId,
+      deckId: deck.value.deckId,
+      datasetId: source.sourceContextId,
+    }).ok, true);
+    const answer = routeNexoFamilyAdvisorInquiry({
+      workspaceId: company.workspaceId,
+      utterance: "Which products contribute most to defective units?",
+      dialogue: emptyAdvisorDataDialogue,
+      routingContext: {
+        deckId: deck.value.deckId,
+        canonicalObjectId: null,
+        dataObjectId: source.sourceContextId,
+        previousObjectRejected: false,
+        selectedPeriod: null,
+      },
+    });
+    assert.equal(answer?.nexoFamilyRoute?.paretoResult?.total, 21);
+    assert.deepEqual(answer?.nexoFamilyRoute?.paretoResult?.groups.map((group) => [group.displayValue, group.contribution]), [["A", 13], ["B", 7], ["C", 1]]);
+    assert.equal(answer?.text.includes("does not have a confirmed unit"), false);
+    await removeHostedDataSource(company.workspaceId, source.sourceContextId);
+    await assert.rejects(
+      () => reviseHostedSourceSemantics({
+        workspaceId: company.workspaceId,
+        sourceId: source.sourceContextId,
+        expectedImportId: restored.importId,
+        mapping: confirmed,
+      }),
+      /source_not_found/,
+    );
+    assert.equal((await readHostedManagerDataSnapshot(company.workspaceId)).sources.length, 0);
+    resetDeckRegistryForTests();
+    resetDeckDatasetReferencesForTests();
+  } finally {
+    failHostedWorkspaceDatabaseForTests(false);
+    await closeHostedWorkspaceDatabaseForTests();
+    await rm(directory, { recursive: true, force: true });
+    resetCsvRealDataImportStoreForTests();
+  }
+});
+
+test("hosted semantic revision does not report success when storage is unavailable", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nexora-hosted-revision-fail-"));
+  await openHostedWorkspaceDatabaseForTests(directory);
+  try {
+    const company = await workspace(userA, "NDW02 Fail", "BUSINESS");
+    const pending = await createHostedPendingCsv({
+      workspaceId: company.workspaceId,
+      fileName: "ndw02_production.csv",
+      csvText: NDW02,
+    });
+    const accepted = await acceptHostedPendingCsv({
+      workspaceId: company.workspaceId,
+      pendingId: pending.pendingId,
+      mapping: pending.prepared.mapping,
+    });
+    const source = accepted.sources[0]!;
+    failHostedWorkspaceDatabaseForTests(true);
+    await assert.rejects(
+      () => reviseHostedSourceSemantics({
+        workspaceId: company.workspaceId,
+        sourceId: source.sourceContextId,
+        expectedImportId: source.importId,
+        mapping: source.mapping,
+      }),
+      /data_store_unavailable/,
+    );
+    failHostedWorkspaceDatabaseForTests(false);
+    const stored = await readHostedManagerDataSnapshot(company.workspaceId);
+    assert.equal(stored.sources[0]!.importId, source.importId);
+    assert.equal(stored.sources[0]!.mapping.mappings.find((entry) => entry.sourceColumn === "Product")?.confirmed, false);
+  } finally {
+    failHostedWorkspaceDatabaseForTests(false);
+    await closeHostedWorkspaceDatabaseForTests();
+    await rm(directory, { recursive: true, force: true });
   }
 });

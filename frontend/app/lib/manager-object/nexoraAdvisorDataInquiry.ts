@@ -1623,16 +1623,29 @@ export function answerAdvisorDataInquiry(input: Readonly<{
   const namedFile = query.match(/([a-z0-9._-]+\.csv)/i)?.[1]
     ?? (/\b(?:that file|this (?:csv|file|source)|the file we were discussing|this source)\b/.test(query) ? sourceById(context, dialogue.sourceContextId)?.label ?? activeCsv?.label ?? null : null);
   const fileSources = namedFile ? findSourcesByLabel(context, namedFile.replace(/ file$/, "")) : [];
-  const uniqueFile = fileSources.length === 1 ? fileSources[0] : dialogue.sourceContextId && /\b(?:that file|this (?:csv|file|source)|the file)\b/.test(query)
-    ? sourceById(context, dialogue.sourceContextId)
-    : activeCsv && /\bi mean\b/.test(query)
-      ? activeCsv
-      : null;
+  const exactNamed = namedFile
+    ? fileSources.filter((source) => source.label.toLowerCase() === namedFile.toLowerCase())
+    : [];
+  const explicitSource = dialogue.sourceContextId ? sourceById(context, dialogue.sourceContextId) : null;
+  const explicitNamed = explicitSource && exactNamed.some((source) => source.sourceContextId === explicitSource.sourceContextId)
+    ? explicitSource
+    : null;
+  const uniqueFile = exactNamed.length === 1
+    ? exactNamed[0]
+    : explicitNamed
+      ? explicitNamed
+      : fileSources.length === 1
+        ? fileSources[0]
+        : dialogue.sourceContextId && /\b(?:that file|this (?:csv|file|source)|the file)\b/.test(query)
+          ? sourceById(context, dialogue.sourceContextId)
+          : activeCsv && /\bi mean\b/.test(query)
+            ? activeCsv
+            : null;
 
   if (namedFile && fileSources.length === 0) {
     return answer(`I don't currently have a source named ${namedFile}.`, dialogue, "specific-source", context);
   }
-  if (namedFile && fileSources.length > 1) {
+  if (namedFile && !uniqueFile && fileSources.length > 1) {
     return answer(`${namedFile} matches more than one source. Which source do you mean?`, dialogue, "specific-source", context, fileSources);
   }
   if (uniqueFile && (kind === "specific-source" || /\bi mean\b/.test(query)) && !/\b(?:what does|which columns|kpi|evidence|conclude|contain|explain|values?|range|rows?|objects?|related|use)\b/.test(query)) {

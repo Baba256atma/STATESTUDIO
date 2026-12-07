@@ -10,6 +10,10 @@ import { randomBytes } from "node:crypto";
 
 import type { WorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 import {
+  CSV_MAPPING_TARGETS,
+  buildCsvMappingReview,
+  csvMappingRole,
+  csvTextFromStoredParse,
   parseCsvDeterministically,
   prepareCsvRealDataImport,
   type CsvMappingReview,
@@ -31,6 +35,7 @@ export type HostedManagerDataErrorCode =
   | "field_limit_exceeded"
   | "pending_not_found"
   | "source_not_found"
+  | "stale_revision"
   | "data_store_unavailable";
 
 export class HostedManagerDataError extends Error {
@@ -136,6 +141,7 @@ function prepareOwned(input: {
   csvText: string;
   importId: string;
   importedAt: string;
+  sourceContextId?: string;
   mapping?: CsvMappingReview;
 }): CsvPreparedImport {
   return prepareCsvRealDataImport({
@@ -145,6 +151,7 @@ function prepareOwned(input: {
     csvText: input.csvText,
     importId: input.importId,
     importedAt: input.importedAt,
+    ...(input.sourceContextId ? { sourceContextId: input.sourceContextId } : {}),
   }, input.mapping);
 }
 
@@ -405,6 +412,113 @@ export async function readHostedManagerDataSnapshot(workspaceId: string): Promis
     );
     const sources = result.rows.map((row) => JSON.parse(row.prepared_json) as CsvPreparedImport);
     return Object.freeze({ workspaceId, sources: Object.freeze(sources) });
+  } catch (error) {
+    storeFailure(error);
+  }
+}
+
+const QUANTITY_SEMANTICS = new Set(["period", "cumulative", "unknown"]);
+
+function validatedSemanticMapping(mapping: CsvMappingReview): CsvMappingReview {
+  for (const entry of mapping.mappings) {
+    if (entry.ignored || !entry.targetId) continue;
+    const target = CSV_MAPPING_TARGETS.find((item) => item.targetId === entry.targetId);
+    if (!target) throw new HostedManagerDataError("invalid_csv");
+    if (entry.quantitySemantics && !QUANTITY_SEMANTICS.has(entry.quantitySemantics)) {
+      throw new HostedManagerDataError("invalid_csv");
+    }
+    if (csvMappingRole(target) !== "additive-measure" && entry.quantitySemantics && entry.quantitySemantics !== "unknown") {
+      throw new HostedManagerDataError("invalid_csv");
+    }
+  }
+  return buildCsvMappingReview(mapping.mappingId, mapping.mappings);
+}
+
+function mappingSignature(mapping: CsvMappingReview): string {
+  return JSON.stringify(mapping.mappings.map((entry) => ({
+    columnIndex: entry.columnIndex,
+    targetId: entry.targetId,
+    confirmed: entry.confirmed,
+    ignored: entry.ignored,
+    quantitySemantics: entry.quantitySemantics ?? null,
+  })));
+}
+
+/**
+ * Replaces the semantic mapping on an existing hosted source.
+ * The source id and stored rows stay. importId is the revision precondition.
+ */
+export async function reviseHostedSourceSemantics(input: {
+  workspaceId: string;
+  sourceId: string;
+  expectedImportId: string;
+  mapping: unknown;
+  now?: Date;
+}): Promise<HostedManagerDataSnapshot> {
+  const now = input.now ?? new Date();
+  if (typeof input.expectedImportId !== "string" || input.expectedImportId.trim().length === 0) {
+    throw new HostedManagerDataError("stale_revision");
+  }
+  try {
+    const db = await hostedWorkspaceDatabase();
+    await db.transaction(async (tx) => {
+      const existing = await tx.query<{ import_id: string; file_name: string; prepared_json: string }>(
+        `SELECT import_id, file_name, prepared_json
+         FROM hosted_data_source
+         WHERE workspace_id = $1 AND source_id = $2
+         FOR UPDATE`,
+        [input.workspaceId, input.sourceId],
+      );
+      const row = existing.rows[0];
+      if (!row) throw new HostedManagerDataError("source_not_found");
+      if (row.import_id !== input.expectedImportId) throw new HostedManagerDataError("stale_revision");
+      const stored = JSON.parse(row.prepared_json) as CsvPreparedImport;
+      const supplied = mappingFromClient(input.mapping, stored.parse.columns.length);
+      if (!supplied) throw new HostedManagerDataError("invalid_csv");
+      const mapping = validatedSemanticMapping(supplied);
+      if (mappingSignature(mapping) === mappingSignature(stored.mapping)) return;
+      const csvText = csvTextFromStoredParse(stored.parse);
+      if (!csvText) throw new HostedManagerDataError("invalid_csv");
+      const prepared = prepareOwned({
+        workspaceId: input.workspaceId,
+        fileName: row.file_name,
+        csvText,
+        importId: `${input.sourceId}:meaning:${now.toISOString()}`,
+        importedAt: now.toISOString(),
+        sourceContextId: input.sourceId,
+        mapping,
+      });
+      if (!prepared.ready || prepared.sourceContextId !== input.sourceId) {
+        throw new HostedManagerDataError("invalid_csv");
+      }
+      const accepted = acceptedPrepared(prepared);
+      if (accepted.parse.records.length !== stored.parse.records.length) {
+        throw new HostedManagerDataError("invalid_csv");
+      }
+      for (let index = 0; index < stored.parse.records.length; index += 1) {
+        const before = stored.parse.records[index]!;
+        const after = accepted.parse.records[index]!;
+        if (before.recordId !== after.recordId || before.rowNumber !== after.rowNumber) {
+          throw new HostedManagerDataError("invalid_csv");
+        }
+      }
+      const updated = await tx.query<{ import_id: string }>(
+        `UPDATE hosted_data_source
+         SET import_id = $3, mapping_json = $4, prepared_json = $5
+         WHERE workspace_id = $1 AND source_id = $2 AND import_id = $6
+         RETURNING import_id`,
+        [
+          input.workspaceId,
+          input.sourceId,
+          accepted.importId,
+          JSON.stringify(accepted.mapping),
+          JSON.stringify(accepted),
+          input.expectedImportId,
+        ],
+      );
+      if (updated.rows.length === 0) throw new HostedManagerDataError("stale_revision");
+    });
+    return readHostedManagerDataSnapshot(input.workspaceId);
   } catch (error) {
     storeFailure(error);
   }
