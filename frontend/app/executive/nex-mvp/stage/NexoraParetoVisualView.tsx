@@ -12,6 +12,15 @@ function percentLabel(value: number | null): string {
   return value == null ? "—" : `${value.toFixed(2)}%`;
 }
 
+export function paretoCategoryAxis(labels: readonly string[]): Readonly<{
+  angled: boolean;
+  viewHeight: number;
+}> {
+  const slot = labels.length === 0 ? 360 : 360 / labels.length;
+  const angled = labels.some((label) => label.length * 5.6 > slot - 6);
+  return Object.freeze({ angled, viewHeight: angled ? 268 : 210 });
+}
+
 function scopeLabel(presentation: NexoParetoDirectorPresentation): string {
   const parts = [
     presentation.dimensionLabel,
@@ -79,14 +88,17 @@ export function NexoraParetoVisualView({
   onDismiss?: () => void;
 }>) {
   const [selectedRank, setSelectedRank] = useState<number | null>(null);
+  const [minimized, setMinimized] = useState(false);
   const selected = presentation.bars.find((bar) => bar.rank === selectedRank) ?? null;
   const drawChart = presentation.status === "calculated" && presentation.bars.length > 0 && presentation.total != null && presentation.total > 0;
   const max = drawChart ? Math.max(...presentation.bars.map((bar) => bar.contribution), 0) : 0;
+  const axis = paretoCategoryAxis(presentation.bars.map((bar) => bar.label));
   const reaching = presentation.bars.filter((bar) => bar.reachesThreshold).length;
   return (
     <aside
       data-testid="nexora-pareto-visual"
-      data-pareto-rendered={drawChart ? "true" : "false"}
+      data-pareto-rendered={drawChart && !minimized ? "true" : "false"}
+      data-pareto-minimized={minimized ? "true" : "false"}
       data-pareto-renderer={presentation.rendererId}
       data-pareto-recalculates="false"
       data-pareto-status={presentation.status}
@@ -101,7 +113,7 @@ export function NexoraParetoVisualView({
         bottom: "4.5rem",
         zIndex: 5,
         width: "min(560px, calc(100% - 2.5rem))",
-        maxHeight: "70%",
+        maxHeight: "62%",
         overflow: "auto",
         padding: "0.9rem 1rem",
         borderRadius: "0.85rem",
@@ -115,7 +127,10 @@ export function NexoraParetoVisualView({
           <p style={{ margin: 0, fontSize: "0.62rem", letterSpacing: "0.12em", textTransform: "uppercase", color: cockpit.muted }}>Pareto · {presentation.dimensionLabel}</p>
           <h2 style={{ margin: "0.2rem 0 0", fontSize: "0.92rem" }}>{presentation.measureLabel}</h2>
         </div>
-        {onDismiss ? <button type="button" onClick={onDismiss} style={{ background: "transparent", color: cockpit.muted, border: `1px solid ${cockpit.border}`, borderRadius: "999px" }}>Close</button> : null}
+        <div style={{ display: "flex", gap: "0.35rem" }}>
+          <button type="button" data-testid="nexora-pareto-minimize" onClick={() => setMinimized((current) => !current)} style={{ background: "transparent", color: cockpit.muted, border: `1px solid ${cockpit.border}`, borderRadius: "999px" }}>{minimized ? "Restore" : "Minimize"}</button>
+          {onDismiss ? <button type="button" onClick={onDismiss} style={{ background: "transparent", color: cockpit.muted, border: `1px solid ${cockpit.border}`, borderRadius: "999px" }}>Close</button> : null}
+        </div>
       </header>
       <p style={{ margin: "0.45rem 0 0", color: cockpit.textSoft, fontSize: "0.72rem" }}>{scopeLabel(presentation)}</p>
       <p data-testid="nexora-pareto-summary" style={{ margin: "0.35rem 0 0", fontSize: "0.75rem" }}>
@@ -124,8 +139,8 @@ export function NexoraParetoVisualView({
       {presentation.limitations.includes("single-group") ? <p>One group accounts for the entire analytical total, so this is not a comparison across groups.</p> : null}
       {presentation.limitations.includes("tied-contribution") ? <p>Equal contributions are ordered by name. That order is not a judgment of importance.</p> : null}
       {presentation.status === "no-contribution" ? <p>No positive contribution exists. No contribution percentage is shown.</p> : null}
-      {drawChart ? (
-        <svg role="img" aria-label={`${presentation.measureLabel} Pareto chart`} viewBox="0 0 480 210" width="100%" style={{ display: "block" }}>
+      {!minimized && drawChart ? (
+        <svg role="img" aria-label={`${presentation.measureLabel} Pareto chart`} data-pareto-axis={axis.angled ? "angled" : "horizontal"} viewBox={`0 0 480 ${axis.viewHeight}`} width="100%" style={{ display: "block" }}>
           <line x1={46} y1={24} x2={46} y2={156} stroke={cockpit.borderStrong} />
           <line x1={430} y1={24} x2={430} y2={156} stroke={cockpit.borderStrong} />
           <text data-testid="nexora-pareto-primary-max" data-pareto-primary-max={String(max)} x={4} y={28} fill={cockpit.muted} fontSize="10">{max}</text>
@@ -156,9 +171,16 @@ export function NexoraParetoVisualView({
             return (
               <g key={`${bar.rank}-${bar.label}`} data-testid="nexora-pareto-bar" data-pareto-label={bar.label} data-pareto-rank={String(bar.rank)} data-pareto-contribution={String(bar.contribution)} data-pareto-percent={percentLabel(bar.contributionPercent)} data-pareto-cumulative={percentLabel(bar.cumulativePercent)} data-pareto-threshold-member={bar.reachesThreshold ? "yes" : "no"} data-pareto-records={bar.recordIds.join(",")}>
                 <rect x={x} y={y} width={width} height={height} fill={cockpit.accentSoft} stroke={cockpit.accent} />
-                <text x={x + width / 2} y={174} textAnchor="middle" fill={cockpit.text} fontSize="10">
+                <text
+                  x={x + width / 2}
+                  y={axis.angled ? 168 : 174}
+                  textAnchor={axis.angled ? "start" : "middle"}
+                  transform={axis.angled ? `rotate(55 ${x + width / 2} 168)` : undefined}
+                  fill="#f8fafc"
+                  fontSize="10"
+                >
                   <title>{bar.label}</title>
-                  {bar.label.length > 12 ? `${bar.label.slice(0, 12)}…` : bar.label}
+                  {axis.angled || bar.label.length <= 12 ? bar.label : `${bar.label.slice(0, 12)}…`}
                 </text>
                 {lineY != null ? <circle data-testid="nexora-pareto-line-point" cx={lineX} cy={lineY} r={3.5} fill={cockpit.success} /> : null}
                 {lineY != null && nextX != null && nextY != null ? <line data-testid="nexora-pareto-line" x1={lineX} y1={lineY} x2={nextX} y2={nextY} stroke={cockpit.success} strokeWidth={2} /> : null}

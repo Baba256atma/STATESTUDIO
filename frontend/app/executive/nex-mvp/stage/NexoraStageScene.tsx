@@ -41,6 +41,7 @@ import { NexoraStageDeepZEnvironment } from "./NexoraStageDeepZEnvironment";
 import { NexoraStageMotionController } from "./NexoraStageMotionController";
 import { NexoraStageObject } from "./NexoraStageObject";
 import { NexoraStageDataObject } from "./NexoraStageDataObject";
+import { StageCaptionLayout } from "./StageCaptionLayout";
 import { NexoraOrganizationalSolarGuides } from "./NexoraOrganizationalSolarGuides";
 import { NexoraDecisionSolarGuides } from "./NexoraDecisionSolarGuides";
 import type { DecisionSolarLayout } from "@/app/lib/scene-org/decisionSolarProjection";
@@ -521,16 +522,32 @@ export function NexoraStageScene({
           <NexoraOrganizationalSolarGuides layout={solarLayout} />
           <NexoraDecisionSolarGuides layout={decisionSolarLayout} />
 
-          {dataObjectStage.participants.map((participant) => (
-            <NexoraStageDataObject
-              key={participant.dataObject.id}
-              participant={participant}
-              onSelect={onSelectDataObject}
-              onReposition={onRepositionDataObject}
-              spatialEpoch={spatialEpoch}
-              presentationOffset={visualPresentationOffset}
-            />
-          ))}
+          <StageCaptionLayout
+            origin={visualPresentationOffset}
+            exclusions={[
+              ...(solarLayout ? [
+                { worldX: 0, worldY: 0.28, width: 96, height: 18 },
+                ...solarLayout.rings.map((ring) => ({ worldX: ring.radius, worldY: 0.22, width: 120, height: 16 })),
+              ] : []),
+              ...(decisionSolarLayout ? decisionSolarLayout.rings.map((ring) => ({
+                worldX: ring.radius,
+                worldY: 0.22,
+                width: 120,
+                height: 16,
+              })) : []),
+            ]}
+          >
+            {dataObjectStage.participants.map((participant) => (
+              <NexoraStageDataObject
+                key={participant.dataObject.id}
+                participant={participant}
+                onSelect={onSelectDataObject}
+                onReposition={onRepositionDataObject}
+                spatialEpoch={spatialEpoch}
+                presentationOffset={visualPresentationOffset}
+              />
+            ))}
+          </StageCaptionLayout>
 
           <NexoraStageContextNodes
             nodes={presentation.contextNodes.filter(

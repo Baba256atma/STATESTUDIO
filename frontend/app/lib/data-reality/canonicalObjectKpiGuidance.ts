@@ -18,6 +18,9 @@ export type ResponsibilityMetricEvidence = Readonly<{
   scopeId: string;
   value: number | null;
   inputGap?: "ambiguous" | "incomplete" | null;
+  /** Set only when the approved object link supplied this count. */
+  reportingMonth?: string | null;
+  sourceDatasetId?: string | null;
 }>;
 
 export type ResponsibilityKpiSuggestion = Readonly<{
@@ -39,6 +42,8 @@ type OutcomeRule = Readonly<{
   kpiId: string;
   fitLead: string;
   patterns: readonly RegExp[];
+  /** Outcome phrases a Decision Goal must use. The KPI's catalog name is not enough. */
+  goalPatterns: readonly RegExp[];
 }>;
 
 const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
@@ -53,6 +58,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\boutput target\b/i,
       /\bplan attainment\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bplan attainment\b/i, /\bplanned production\b/i, /\boutput target\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.production.variance",
@@ -61,6 +67,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\bproduction variance\b/i,
       /\bvariance from (the )?plan\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bproduction variance\b/i, /\bvariance from (the )?plan\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.production.capacity-utilization",
@@ -70,6 +77,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\bcapacity utilization\b/i,
       /\bused capacity\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bproduction capacity utilization\b/i, /\bcapacity utilization\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.warehouse.capacity-utilization",
@@ -77,12 +85,21 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
     patterns: Object.freeze([
       /\bwarehouse capacity\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bwarehouse capacity\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.shipping.on-time-rate",
     fitLead: "On-time delivery",
     patterns: Object.freeze([
       /\bon-time delivery\b/i,
+      /\bdelivery rate\b/i,
+    ]),
+    goalPatterns: Object.freeze([
+      /\bon-time delivery\b/i,
+      /\bdeliveries on time\b/i,
+      /\bdelivery on time\b/i,
+      /\bdeliver on time\b/i,
+      /\btimely delivery\b/i,
       /\bdelivery rate\b/i,
     ]),
   }),
@@ -92,6 +109,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
     patterns: Object.freeze([
       /\bcustomer satisfaction\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bcustomer satisfaction\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.revenue.growth",
@@ -99,6 +117,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
     patterns: Object.freeze([
       /\brevenue growth\b/i,
     ]),
+    goalPatterns: Object.freeze([/\brevenue growth\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.cost.monthly-operating-cost",
@@ -107,6 +126,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\bmonthly operating cost\b/i,
       /\boperating cost\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bmonthly operating cost\b/i, /\boperating cost\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.finance.on-time-invoice-payment-rate",
@@ -117,6 +137,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\bpay(?:s|ing)? invoices on time\b/i,
       /\binvoices on time\b/i,
     ]),
+    goalPatterns: Object.freeze([/\bon-time invoice payment\b/i, /\binvoice payment rate\b/i, /\binvoices on time\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.finance.outstanding-payables",
@@ -126,6 +147,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\boutstanding balances\b/i,
       /\bunpaid (?:balances|invoices)\b/i,
     ]),
+    goalPatterns: Object.freeze([/\boutstanding payables\b/i, /\boutstanding balances\b/i]),
   }),
   Object.freeze({
     kpiId: "kpi.finance.overdue-payables",
@@ -134,6 +156,7 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\boverdue payables\b/i,
       /\boverdue invoices\b/i,
     ]),
+    goalPatterns: Object.freeze([/\boverdue payables\b/i, /\boverdue invoices\b/i]),
   }),
 ]);
 
@@ -168,6 +191,53 @@ function uncoveredLabel(clause: string): string | null {
 }
 
 const OBJECT_QUANTITY_TARGETS = new Set(["production.planned", "production.actual", "production.defective"]);
+const DELIVERY_COUNT_TARGETS = new Set(["shipping.on-time", "shipping.total"]);
+
+function reportingMonthFromLinkedRows(
+  mapping: { mappings: readonly { confirmed: boolean; ignored: boolean; targetId?: string | null; columnIndex: number }[] },
+  records: readonly { values: readonly unknown[] }[],
+): { ok: true; reportingMonth: string } | { ok: false; gap: "ambiguous" | "incomplete" } {
+  const dateColumn = mapping.mappings.find((entry) => entry.confirmed && !entry.ignored && entry.targetId === "date");
+  if (!dateColumn) return { ok: false, gap: "incomplete" };
+  const months = new Set<string>();
+  for (const record of records) {
+    const raw = record.values[dateColumn.columnIndex];
+    const day = typeof raw === "string" ? raw.trim().slice(0, 10) : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, gap: "incomplete" };
+    months.add(day.slice(0, 7));
+  }
+  if (months.size !== 1) return { ok: false, gap: "ambiguous" };
+  return { ok: true, reportingMonth: [...months][0]! };
+}
+
+function collapseCompetingDeliverySources(evidence: ResponsibilityMetricEvidence[]): ResponsibilityMetricEvidence[] {
+  const deliveryKeys = new Set(["onTimeDeliveries", "totalDeliveries"]);
+  const kept: ResponsibilityMetricEvidence[] = [];
+  const grouped = new Map<string, ResponsibilityMetricEvidence[]>();
+  for (const entry of evidence) {
+    if (!deliveryKeys.has(entry.metricKey) || entry.scopeId.length === 0) {
+      kept.push(entry);
+      continue;
+    }
+    const key = `${entry.scopeId}\0${entry.metricKey}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), entry]);
+  }
+  for (const group of grouped.values()) {
+    if (group.length === 1) {
+      kept.push(group[0]!);
+      continue;
+    }
+    const sample = group[0]!;
+    kept.push(Object.freeze({
+      metricKey: sample.metricKey,
+      confirmation: "confirmed" as const,
+      scopeId: sample.scopeId,
+      value: null,
+      inputGap: "ambiguous" as const,
+    }));
+  }
+  return kept;
+}
 
 function linkedObjectMetricEvidence(workspaceId: string): readonly ResponsibilityMetricEvidence[] {
   const objects = listCanonicalObjects(workspaceId).filter((object) => object.lifecycleStatus === "ACTIVE");
@@ -185,7 +255,8 @@ function linkedObjectMetricEvidence(workspaceId: string): readonly Responsibilit
         return keys.has(product);
       });
       for (const mapping of imported.prepared.mapping.mappings) {
-        if (!mapping.confirmed || mapping.ignored || !OBJECT_QUANTITY_TARGETS.has(mapping.targetId ?? "")) continue;
+        const delivery = DELIVERY_COUNT_TARGETS.has(mapping.targetId ?? "");
+        if (!mapping.confirmed || mapping.ignored || (!OBJECT_QUANTITY_TARGETS.has(mapping.targetId ?? "") && !delivery)) continue;
         const target = CSV_MAPPING_TARGETS.find((entry) => entry.targetId === mapping.targetId);
         if (!target?.metricKey) continue;
         if (records.length === 0) {
@@ -195,6 +266,19 @@ function linkedObjectMetricEvidence(workspaceId: string): readonly Responsibilit
             scopeId: object.canonicalObjectId,
             value: null,
             inputGap: "incomplete" as const,
+            sourceDatasetId: imported.sourceContextId,
+          }));
+          continue;
+        }
+        const period = delivery ? reportingMonthFromLinkedRows(imported.prepared.mapping, records) : null;
+        if (period && !period.ok) {
+          evidence.push(Object.freeze({
+            metricKey: target.metricKey,
+            confirmation: "confirmed" as const,
+            scopeId: object.canonicalObjectId,
+            value: null,
+            inputGap: period.gap,
+            sourceDatasetId: imported.sourceContextId,
           }));
           continue;
         }
@@ -211,11 +295,13 @@ function linkedObjectMetricEvidence(workspaceId: string): readonly Responsibilit
           scopeId: object.canonicalObjectId,
           value: aggregated.ok ? aggregated.value : null,
           inputGap: aggregated.ok ? null : "ambiguous" as const,
+          ...(period && period.ok ? { reportingMonth: period.reportingMonth } : {}),
+          ...(delivery ? { sourceDatasetId: imported.sourceContextId } : {}),
         }));
       }
     }
   }
-  return Object.freeze(evidence);
+  return Object.freeze(collapseCompetingDeliverySources(evidence));
 }
 
 export function readWorkspaceProductionMetricEvidence(workspaceId: string): readonly ResponsibilityMetricEvidence[] {
@@ -253,12 +339,17 @@ function evidenceFor(
   broader: string[];
   gaps: string[];
   broaderScope: "company" | "other-object";
+  value: number | null;
+  unit: string | null;
+  reportingMonth: string | null;
+  contributingDatasetId: string | null;
 }> {
   const missing: string[] = [];
   const awaiting: string[] = [];
   const broader: string[] = [];
   const gaps: string[] = [];
   const objectFacts: NexoraBoundBusinessFact[] = [];
+  const factScope: { reportingMonth: string | null; sourceDatasetId: string | null }[] = [];
   let broaderScope: "company" | "other-object" = "company";
   for (const metricKey of definition.requiredMetrics) {
     const matches = evidence.filter((entry) => entry.metricKey === metricKey);
@@ -274,8 +365,12 @@ function evidenceFor(
         objectKey: definition.objectKey,
         metricKey,
         value: forObject.value ?? Number.NaN,
-        sourceDatasetId: "responsibility-evidence",
+        sourceDatasetId: forObject.sourceDatasetId ?? "responsibility-evidence",
         nexoraObjectId: canonicalObjectId,
+      });
+      factScope.push({
+        reportingMonth: forObject.reportingMonth ?? null,
+        sourceDatasetId: forObject.sourceDatasetId ?? null,
       });
       continue;
     }
@@ -291,22 +386,48 @@ function evidenceFor(
     }
     missing.push(label);
   }
+  const blank = { missing, awaiting, broader, gaps, broaderScope, value: null, unit: null, reportingMonth: null, contributingDatasetId: null };
   if (missing.length === 0 && awaiting.length === 0 && broader.length === 0 && gaps.length === 0 && objectFacts.length === definition.requiredMetrics.length) {
+    const months = new Set(factScope.map((entry) => entry.reportingMonth ?? ""));
+    const sources = new Set(factScope.map((entry) => entry.sourceDatasetId ?? ""));
+    const periodBound = factScope.some((entry) => entry.reportingMonth != null);
+    const sourceBound = factScope.some((entry) => entry.sourceDatasetId != null);
+    if (periodBound && (months.size !== 1 || [...months][0] === "")) {
+      return { readiness: "not-calculated", ...blank, gaps: [...gaps, "reporting period"] };
+    }
+    if (sourceBound && (sources.size !== 1 || [...sources][0] === "")) {
+      return { readiness: "not-calculated", ...blank, gaps: [...gaps, "evidence source"] };
+    }
     if (definition.computationKind === "period-total" && definition.id !== "kpi.cost.monthly-operating-cost") {
-      return { readiness: "ready", missing, awaiting, broader, gaps, broaderScope };
+      return { readiness: "ready", ...blank };
     }
     const computed = computeNexoraKPI(definition, objectFacts, { calculatedAt: "1970-01-01T00:00:00.000Z" });
-    if (computed.status === "computed" && computed.kpis.some((entry) => entry.kpiId === definition.id && entry.value != null)) {
-      return { readiness: "ready", missing, awaiting, broader, gaps, broaderScope };
+    const result = computed.status === "computed"
+      ? computed.kpis.find((entry) => entry.kpiId === definition.id && entry.value != null) ?? null
+      : null;
+    if (result) {
+      return {
+        readiness: "ready",
+        ...blank,
+        value: result.value,
+        unit: result.unit,
+        reportingMonth: periodBound ? [...months][0]! : result.reportingMonth ?? null,
+        contributingDatasetId: sourceBound ? [...sources][0]! : null,
+      };
     }
-    return { readiness: "not-calculated", missing, awaiting, broader, gaps, broaderScope };
+    const denominator = definition.requiredMetrics[1];
+    const zeroDenominator = computed.issues.some((issue) => issue.code === "ZERO_DENOMINATOR");
+    if (zeroDenominator && denominator) {
+      return { readiness: "not-calculated", ...blank, gaps: [...gaps, `${metricLabel(definition, denominator)} is zero`] };
+    }
+    return { readiness: "not-calculated", ...blank };
   }
   if (gaps.length > 0 && missing.length === 0 && awaiting.length === 0 && broader.length === 0) {
-    return { readiness: "not-calculated", missing, awaiting, broader, gaps, broaderScope };
+    return { readiness: "not-calculated", ...blank };
   }
-  if (missing.length > 0) return { readiness: "missing", missing, awaiting, broader, gaps, broaderScope };
-  if (awaiting.length > 0) return { readiness: "awaiting-confirmation", missing, awaiting, broader, gaps, broaderScope };
-  return { readiness: "broader-scope", missing, awaiting, broader, gaps, broaderScope };
+  if (missing.length > 0) return { readiness: "missing", ...blank };
+  if (awaiting.length > 0) return { readiness: "awaiting-confirmation", ...blank };
+  return { readiness: "broader-scope", ...blank };
 }
 
 function explanationFor(
@@ -374,6 +495,10 @@ export function assessCanonicalObjectKpi(input: {
   awaiting: readonly string[];
   broader: readonly string[];
   gaps: readonly string[];
+  value: number | null;
+  unit: string | null;
+  reportingMonth: string | null;
+  contributingDatasetId: string | null;
 }> | null {
   const definition = getExecutiveOperationsKpiDefinitions().find((entry) => entry.id === input.kpiId);
   if (!definition) return null;
@@ -386,6 +511,10 @@ export function assessCanonicalObjectKpi(input: {
     awaiting: Object.freeze(assessed.awaiting),
     broader: Object.freeze(assessed.broader),
     gaps: Object.freeze(assessed.gaps),
+    value: assessed.value,
+    unit: assessed.unit,
+    reportingMonth: assessed.reportingMonth,
+    contributingDatasetId: assessed.contributingDatasetId,
   });
 }
 
@@ -431,4 +560,44 @@ export function adviseCanonicalObjectResponsibility(input: {
     suggestions: Object.freeze(suggestions),
     uncovered: Object.freeze(uncovered.map((entry) => Object.freeze(entry))),
   });
+}
+
+export type GoalKpiRelation = Readonly<{
+  goalName: string;
+  kpiId: string;
+  kpiName: string;
+  reason: string;
+  readiness: ResponsibilityKpiSuggestion["readiness"];
+}>;
+
+function quotedClause(reason: string): string {
+  const match = reason.match(/“([^”]+)”/);
+  return match?.[1] ?? reason;
+}
+
+/**
+ * A goal relates to a suggested KPI only when the same catalog rule matches
+ * both the Object responsibility and an outcome phrase in the goal.
+ * Matching the KPI's display name is not a relationship.
+ */
+export function relateDecisionGoalToResponsibilityKpis(input: {
+  readonly goalName: string;
+  readonly suggestions: readonly ResponsibilityKpiSuggestion[];
+}): readonly GoalKpiRelation[] {
+  const goalName = input.goalName.trim();
+  if (goalName.length === 0) return Object.freeze([]);
+  const relations: GoalKpiRelation[] = [];
+  for (const suggestion of input.suggestions) {
+    const rule = OUTCOME_RULES.find((entry) => entry.kpiId === suggestion.kpiId);
+    if (!rule || !rule.goalPatterns.some((pattern) => pattern.test(goalName))) continue;
+    const clause = quotedClause(suggestion.reason);
+    relations.push(Object.freeze({
+      goalName,
+      kpiId: suggestion.kpiId,
+      kpiName: suggestion.name,
+      readiness: suggestion.readiness,
+      reason: `${suggestion.name} measures ${rule.fitLead.toLowerCase()}. It relates to “${goalName}” and to this Object’s responsibility “${clause}”.`,
+    }));
+  }
+  return Object.freeze(relations);
 }

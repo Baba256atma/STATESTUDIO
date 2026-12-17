@@ -49,6 +49,7 @@ import {
   minimizeStageCard,
   moveStageCard,
   openStageCard,
+  placeStageCardsClearOfChart,
   reconcileStageCardViewport,
   restoreStageCard,
   retainStageCards,
@@ -113,6 +114,9 @@ type Props = {
   readonly onRequestStartExecution?: () => void;
   readonly onShowDecisionHistory?: () => void;
   readonly dataObjectStage: NexoraDecisionTheatreDataObjectStageProjection;
+  readonly showDataSources?: boolean;
+  readonly hiddenDataSourceCount?: number;
+  readonly onShowDataSourcesChange?: (visible: boolean) => void;
   readonly onSelectDataObject: (dataObjectId: string) => void;
   readonly onRepositionDataObject?: (
     dataObjectId: string,
@@ -179,6 +183,9 @@ export function NexoraStageMount({
   outcomeObservation = null,
   learningReassessment = null,
   dataObjectStage,
+  showDataSources = true,
+  hiddenDataSourceCount = 0,
+  onShowDataSourcesChange,
   onSelectDataObject,
   onRepositionDataObject,
   spatialEpoch,
@@ -214,7 +221,30 @@ export function NexoraStageMount({
   const selectedDataObjectId = dataObjectStage.diagnostics.selectedDataObjectId;
   const [cards, setCards] = useState<readonly StageCardWindow[]>([]);
   const stageRegionRef = useRef<HTMLDivElement | null>(null);
+  const chartHeldCardIds = useRef<ReadonlySet<string>>(new Set());
   const [viewport, setViewport] = useState<StageCardViewport>(Object.freeze({ width: 1280, height: 800 }));
+  const chartOpen = paretoPresentation != null;
+  useEffect(() => {
+    setCards((current) => {
+      if (!chartOpen) {
+        if (chartHeldCardIds.current.size === 0) return current;
+        const held = chartHeldCardIds.current;
+        chartHeldCardIds.current = new Set();
+        return current.map((card) => held.has(card.cardId) && card.status === "minimized"
+          ? Object.freeze({ ...card, status: "normal" as const, position: card.normalPosition })
+          : card);
+      }
+      const placed = placeStageCardsClearOfChart(current, viewport, true);
+      if (placed === current) return current;
+      const held = new Set(chartHeldCardIds.current);
+      for (const card of placed) {
+        const before = current.find((item) => item.cardId === card.cardId);
+        if (before && before.status !== "minimized" && card.status === "minimized") held.add(card.cardId);
+      }
+      chartHeldCardIds.current = held;
+      return placed;
+    });
+  }, [cards, chartOpen, viewport]);
   useEffect(() => {
     const node = stageRegionRef.current;
     if (!node) return;
@@ -454,6 +484,9 @@ export function NexoraStageMount({
         onReviewDecision={onReviewDecision}
         onDismissVisual={onDismissVisual}
         dataObjectStage={dataObjectStage}
+        showDataSources={showDataSources}
+        hiddenDataSourceCount={hiddenDataSourceCount}
+        onShowDataSourcesChange={onShowDataSourcesChange}
         onSelectDataObject={selectDataObject}
         onRepositionDataObject={onRepositionDataObject}
         spatialEpoch={spatialEpoch}

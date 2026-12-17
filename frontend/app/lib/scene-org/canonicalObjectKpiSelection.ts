@@ -34,7 +34,8 @@ export type CanonicalObjectKpiSelectionFailure =
   | "corrupt"
   | "unsupported-version";
 
-type StoredSelection = Readonly<{ kpiIds: readonly string[] }>;
+type KpiContinuity = Readonly<{ generation: number; withdrawals: number }>;
+type StoredSelection = Readonly<{ kpiIds: readonly string[]; continuity: Readonly<Record<string, KpiContinuity>> }>;
 type Snapshot = Readonly<{
   identity: typeof SELECTION_IDENTITY;
   schemaVersion: typeof SELECTION_SCHEMA_VERSION;
@@ -42,7 +43,15 @@ type Snapshot = Readonly<{
 }>;
 
 type Listener = () => void;
+export type KpiApprovalContinuity = Readonly<{ generation: number; withdrawals: number; approved: boolean }>;
+export type KpiSelectionCommit = Readonly<{
+  workspaceId: string;
+  canonicalObjectId: string;
+  withdrawn: readonly Readonly<{ kpiId: string; generation: number; withdrawals: number }>[];
+}>;
+type CommitListener = (commit: KpiSelectionCommit) => void;
 const listeners = new Set<Listener>();
+const commitListeners = new Set<CommitListener>();
 let revision = 0;
 let storageOverride: Storage | null | undefined;
 let hydrated = false;
@@ -72,6 +81,17 @@ function notify(): void {
 export function subscribeCanonicalObjectKpiSelections(listener: Listener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Problem integrity observes successful selection writes. This store does not import Problem records. */
+export function subscribeCanonicalObjectKpiSelectionCommits(listener: CommitListener): () => void {
+  commitListeners.add(listener);
+  return () => commitListeners.delete(listener);
+}
+
+export function canonicalObjectKpiSelectionAuthority(): "ready" | "empty" | "corrupt" | "unsupported-version" {
+  hydrate();
+  return authority;
 }
 
 export function canonicalObjectKpiSelectionRevision(): number {
@@ -115,7 +135,9 @@ function parseSnapshot(raw: string): { authority: typeof authority; snapshot: Sn
       if (!isRecord(entry) || !Array.isArray(entry.kpiIds)) return { authority: "corrupt", snapshot: emptySnapshot() };
       const kpiIds = normalizeKpiIds(entry.kpiIds.filter((kpiId): kpiId is string => typeof kpiId === "string"));
       if (!kpiIds) return { authority: "corrupt", snapshot: emptySnapshot() };
-      nextObjects[canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds) });
+      const continuity = parseContinuity(entry.continuity);
+      if (continuity == null) return { authority: "corrupt", snapshot: emptySnapshot() };
+      nextObjects[canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity });
     }
     workspaces[workspaceId] = Object.freeze(nextObjects);
   }
@@ -144,11 +166,64 @@ function hydrate(): void {
   snapshot = parsed.snapshot;
 }
 
+function parseContinuity(value: unknown): Readonly<Record<string, KpiContinuity>> | null {
+  if (value == null) return Object.freeze({});
+  if (!isRecord(value)) return null;
+  const continuity: Record<string, KpiContinuity> = {};
+  for (const [kpiId, entry] of Object.entries(value)) {
+    if (!isRecord(entry) || typeof entry.generation !== "number" || typeof entry.withdrawals !== "number") return null;
+    if (!Number.isInteger(entry.generation) || !Number.isInteger(entry.withdrawals) || entry.generation < 1 || entry.withdrawals < 0) return null;
+    continuity[kpiId] = Object.freeze({ generation: entry.generation, withdrawals: entry.withdrawals });
+  }
+  return Object.freeze(continuity);
+}
+
+function advanceContinuity(previousIds: readonly string[], previous: Readonly<Record<string, KpiContinuity>>, nextIds: readonly string[]) {
+  const continuity: Record<string, KpiContinuity> = { ...previous };
+  const withdrawn: { kpiId: string; generation: number; withdrawals: number }[] = [];
+  const previousSet = new Set(previousIds);
+  const nextSet = new Set(nextIds);
+  for (const kpiId of previousIds) {
+    if (nextSet.has(kpiId)) continue;
+    const current = continuity[kpiId] ?? { generation: 1, withdrawals: 0 };
+    const updated = Object.freeze({ generation: current.generation, withdrawals: current.withdrawals + 1 });
+    continuity[kpiId] = updated;
+    withdrawn.push({ kpiId, generation: updated.generation, withdrawals: updated.withdrawals });
+  }
+  for (const kpiId of nextIds) {
+    if (previousSet.has(kpiId)) {
+      if (!continuity[kpiId]) continuity[kpiId] = Object.freeze({ generation: 1, withdrawals: 0 });
+      continue;
+    }
+    const current = continuity[kpiId];
+    continuity[kpiId] = Object.freeze(current
+      ? { generation: current.generation + 1, withdrawals: current.withdrawals }
+      : { generation: 1, withdrawals: 0 });
+  }
+  return { continuity: Object.freeze(continuity), withdrawn: Object.freeze(withdrawn) };
+}
+
 function refresh(): void {
   const raw = storage()?.getItem(CANONICAL_OBJECT_KPI_SELECTION_STORAGE_KEY) ?? null;
   if (hydrated && raw === baseRaw) return;
   hydrated = false;
   hydrate();
+}
+
+export function getKpiApprovalContinuity(workspaceId: string, canonicalObjectId: string, kpiId: string):
+  | Readonly<{ status: "unverified" }>
+  | Readonly<{ status: "untracked" }>
+  | Readonly<{ status: "tracked"; continuity: KpiApprovalContinuity }> {
+  hydrate();
+  if (authority === "corrupt" || authority === "unsupported-version") return Object.freeze({ status: "unverified" });
+  const entry = snapshot.workspaces[workspaceId]?.[canonicalObjectId];
+  if (!entry) return Object.freeze({ status: "untracked" });
+  const tracked = entry.continuity[kpiId];
+  if (!tracked) return Object.freeze({ status: "untracked" });
+  return Object.freeze({
+    status: "tracked",
+    continuity: Object.freeze({ ...tracked, approved: entry.kpiIds.includes(kpiId) }),
+  });
 }
 
 export function getCanonicalObjectKpiSelection(workspaceId: string, canonicalObjectId: string): CanonicalObjectKpiSelection | null {
@@ -192,9 +267,10 @@ export function saveCanonicalObjectKpiSelection(input: {
     hydrate();
     return { ok: false, reason: "revision-conflict" };
   }
-  const previous = snapshot;
+  const previous = snapshot.workspaces[workspaceId]?.[input.canonicalObjectId];
+  const advanced = advanceContinuity(previous?.kpiIds ?? [], previous?.continuity ?? {}, kpiIds);
   const objects = { ...(snapshot.workspaces[workspaceId] ?? {}) };
-  objects[input.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds) });
+  objects[input.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity: advanced.continuity });
   const next = Object.freeze({
     identity: SELECTION_IDENTITY,
     schemaVersion: SELECTION_SCHEMA_VERSION,
@@ -213,8 +289,11 @@ export function saveCanonicalObjectKpiSelection(input: {
   snapshot = next;
   baseRaw = encoded;
   authority = "ready";
-  void previous;
   notify();
+  if (advanced.withdrawn.length > 0) {
+    const commit = Object.freeze({ workspaceId, canonicalObjectId: input.canonicalObjectId, withdrawn: advanced.withdrawn });
+    for (const listener of commitListeners) listener(commit);
+  }
   return {
     ok: true,
     value: Object.freeze({ workspaceId, canonicalObjectId: input.canonicalObjectId, kpiIds: Object.freeze(kpiIds) }),

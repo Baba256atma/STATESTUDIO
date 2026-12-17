@@ -624,6 +624,15 @@ function LocalWorkspaceDeletionPreview({
   );
 }
 
+function WorkspaceKindIcon({ role }: { readonly role: string }) {
+  const project = role === "project";
+  return (
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.2">
+      {project ? <path d="M1.5 4.2h4l1.2 1.4h6.8v7.2H1.5z" /> : <path d="M2 6.2 7.5 2.2 13 6.2V13H2zM6 13V9h3v4" />}
+    </svg>
+  );
+}
+
 export function NexoraManagerWorkspaceControl({
   deploymentMode = "local",
   session = ANONYMOUS_NEXORA_SESSION,
@@ -631,6 +640,7 @@ export function NexoraManagerWorkspaceControl({
   authError = null,
   hostedWorkspaces = [],
   hostedWorkspaceStatus = "ready",
+  beforeWorkspaceChange,
 }: {
   readonly deploymentMode?: NexoraDeploymentMode;
   readonly session?: NexoraClientSessionProjection;
@@ -638,6 +648,7 @@ export function NexoraManagerWorkspaceControl({
   readonly authError?: string | null;
   readonly hostedWorkspaces?: readonly HostedWorkspaceProjection[];
   readonly hostedWorkspaceStatus?: "ready" | "unavailable";
+  readonly beforeWorkspaceChange?: (workspaceId: string, commit: () => void) => void;
 } = {}) {
   const snapshot = useSyncExternalStore(
     subscribeWorkspaceRegistry,
@@ -777,14 +788,18 @@ export function NexoraManagerWorkspaceControl({
 
   const selectEntry = (workspaceId: string) => {
     if (hosted) return;
-    void coordinateCanonicalStoreMutation(() => {
-      const accepted = selectManagerWorkspaceEntry(workspaceId);
-      if (!accepted) {
-        setFailure("That workspace could not be opened.");
-        return;
-      }
-      close();
-    });
+    const commit = () => {
+      void coordinateCanonicalStoreMutation(() => {
+        const accepted = selectManagerWorkspaceEntry(workspaceId);
+        if (!accepted) {
+          setFailure("That workspace could not be opened.");
+          return;
+        }
+        close();
+      });
+    };
+    if (beforeWorkspaceChange) beforeWorkspaceChange(workspaceId, commit);
+    else commit();
   };
 
   const openLibraryItem = (id: DemoProfileId) => {
@@ -902,30 +917,34 @@ export function NexoraManagerWorkspaceControl({
         onKeyDown={(event) => {
           if (event.key === "Escape") close();
         }}
+        title={headerLabel}
         style={{
           display: "flex",
-          alignItems: "baseline",
+          alignItems: "center",
           gap: "0.45rem",
-          maxWidth: "18rem",
+          maxWidth: "16rem",
+          height: "2.4rem",
           border: `1px solid ${cockpit.border}`,
           background: "transparent",
           color: cockpit.text,
           font: "inherit",
-          fontSize: "0.78rem",
+          fontSize: "0.95rem",
           fontWeight: 560,
-          padding: "0.28rem 0.55rem",
-          borderRadius: "0.35rem",
+          padding: "0 0.7rem",
+          borderRadius: "0.55rem",
           cursor: "pointer",
         }}
       >
+        <WorkspaceKindIcon role={view.active.role} />
         <span
+          dir="auto"
           style={{
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
           }}
         >
-          {headerLabel}
+          {headerLabel.endsWith(" · Business") || headerLabel.endsWith(" · Project") ? view.active.name : headerLabel}
         </span>
         {businessDemoActive && (businessDemoStatus === "failed_validation" || businessDemoStatus === "failed_persistence") ? (
           <span role="alert" data-testid="business-demo-load-failure" style={{ fontSize: "0.58rem", letterSpacing: "0.04em", textTransform: "uppercase", color: cockpit.warning, flexShrink: 0 }}>

@@ -110,6 +110,9 @@ export type NexoraConversationalMessage = {
   readonly createdAt?: string;
   readonly status?: NexoraConversationalExperienceStatus;
   readonly commandId?: string;
+  /** Subject shown when the manager sent the turn. Not a second conversation store. */
+  readonly aboutSubjectId?: string;
+  readonly aboutSubjectTitle?: string;
   /** Explicit manager-selectable replies. Never auto-submitted. */
   readonly suggestedActions?: readonly {
     readonly id: string;

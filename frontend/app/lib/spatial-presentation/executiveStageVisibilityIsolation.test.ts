@@ -81,7 +81,7 @@ test("A — Capacity Expansion remains a Stage Object, not caption-only (generic
     assert.equal(layout.positions[id]!.z, 0);
   }
   assert.match(environment, /depthWrite=\{false\}/);
-  assert.match(environment, /depthTest=\{false\}/);
+  assert.doesNotMatch(environment, /depthTest=\{false\}/);
 });
 
 test("B/C — Demand Surge and Pricing Response keep semantic Z 0; field cannot depth-occlude", () => {
@@ -104,8 +104,8 @@ test("E — Horizontal field is VS:3 merged-ground, not a depth wall", () => {
   assert.equal(NEXORA_MVP_STAGE_ATMOSPHERE_FIELD.mergesIntoBackground, true);
 });
 
-test("F/G/H — Detail Workspace isolates Stage Canvas, Html, and pointers", () => {
-  assert.match(shell, /stageSurfaceActive=\{!detailWorkspaceOpen\}/);
+test("F/G/H — Detail Workspace and Problem management hide the Stage canvas and pointers", () => {
+  assert.match(shell, /stageSurfaceActive=\{!detailWorkspaceOpen && application\.workspace !== "problem"\}/);
   assert.match(stageMount, /data-stage-surface-active/);
   assert.match(stageMount, /visibility: stageSurfaceActive \? "visible" : "hidden"/);
   assert.match(stageMount, /pointerEvents: stageSurfaceActive \? "auto" : "none"/);

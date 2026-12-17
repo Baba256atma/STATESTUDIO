@@ -14,6 +14,10 @@ type Props = {
   /** Existing management-level navigation. Not a second process trail. */
   readonly context?: ReactNode;
   readonly onStageSlotRef?: Ref<HTMLDivElement>;
+  /** The shell hosts On Stage in the Stage toolbar. The slot stays here for direct callers. */
+  readonly hostOnStage?: boolean;
+  /** Removes the empty process band. A chain with links stays visible. */
+  readonly collapsed?: boolean;
 };
 
 /**
@@ -25,6 +29,8 @@ export function NexoraExecutiveFlowContextIndicator({
   onSelectLink,
   context = null,
   onStageSlotRef,
+  hostOnStage = true,
+  collapsed = false,
 }: Props) {
   const empty = chain.links.length === 0;
   return (
@@ -49,7 +55,7 @@ export function NexoraExecutiveFlowContextIndicator({
         workflow?.learningAvailability ?? "unavailable"
       }
       aria-label={empty ? "Executive flow overview" : "Executive flow chain"}
-      style={barStyle}
+      style={collapsed ? { ...barStyle, minHeight: 0, height: 0, padding: 0, borderBottom: "none", overflow: "hidden" } : barStyle}
     >
       {empty ? (
         <span style={{ ...cockpit.visuallyHidden, color: cockpit.lowMuted, fontSize: "0.68rem" }}>
@@ -144,17 +150,19 @@ export function NexoraExecutiveFlowContextIndicator({
         </span>
       ) : null}
       {context}
-      <div
-        ref={onStageSlotRef}
-        id="nexora-process-on-stage-slot"
-        data-testid="nexora-process-on-stage-slot"
-        style={{
-          marginLeft: "auto",
-          flex: "0 0 auto",
-          minWidth: "7.5rem",
-          position: "relative",
-        }}
-      />
+      {hostOnStage ? (
+        <div
+          ref={onStageSlotRef}
+          id="nexora-process-on-stage-slot"
+          data-testid="nexora-process-on-stage-slot"
+          style={{
+            marginLeft: "auto",
+            flex: "0 0 auto",
+            minWidth: "7.5rem",
+            position: "relative",
+          }}
+        />
+      ) : null}
     </nav>
   );
 }
@@ -164,10 +172,10 @@ const barStyle: CSSProperties = {
   flexWrap: "wrap",
   alignItems: "center",
   gap: "0.35rem",
-  padding: "0.35rem 0.75rem",
+  padding: "0.15rem 0.75rem",
   borderBottom: `1px solid ${cockpit.border}`,
   background: "var(--nx-bg-hud)",
-  minHeight: "1.75rem",
+  minHeight: "1.4rem",
   minWidth: 0,
   position: "relative",
   zIndex: 5,

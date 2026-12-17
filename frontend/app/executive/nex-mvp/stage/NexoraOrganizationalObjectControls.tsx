@@ -24,6 +24,7 @@ import {
   adviseCanonicalObjectResponsibility,
   preselectResponsibilityKpis,
   readWorkspaceProductionMetricEvidence,
+  relateDecisionGoalToResponsibilityKpis,
 } from "@/app/lib/data-reality/canonicalObjectKpiGuidance";
 import { getExecutiveOperationsKpiDefinitions } from "@/app/lib/data-reality/demo/executiveOperationsKPIDefinitions";
 import {
@@ -38,6 +39,17 @@ import {
   saveCanonicalObjectKpiSelection,
   subscribeCanonicalObjectKpiSelections,
 } from "@/app/lib/scene-org/canonicalObjectKpiSelection";
+import {
+  decisionDomainRevision,
+  listDecisionGoals,
+  subscribeDecisionDomain,
+} from "@/app/lib/scene-org/canonicalDecisionDomain";
+import {
+  approveDeckGoalKpiRelationship,
+  deckGoalKpiRelationshipRevision,
+  listActiveDeckGoalKpiRelationships,
+  subscribeDeckGoalKpiRelationships,
+} from "@/app/lib/scene-org/deckGoalKpiRelationship";
 import { getWorkspaceById } from "@/app/lib/workspace/workspaceRegistryStore";
 import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
 import {
@@ -77,10 +89,11 @@ type Props = Readonly<{
   committedDatasets?: readonly { sourceContextId: string; fileName: string }[];
   onInspect: (canonicalObjectId: string) => void;
   kpiFocus?: Readonly<{ canonicalObjectId: string; request: number }> | null;
+  onAdvisorSelection?: (canonicalObjectId: string | null) => void;
 }>;
 
 /** Manager creation and approved mapping of a committed Dataset. Preview writes nothing. */
-export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckName, committedDatasets = [], onInspect, kpiFocus = null }: Props) {
+export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckName, committedDatasets = [], onInspect, kpiFocus = null, onAdvisorSelection }: Props) {
   const revision = useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
   const referenceVersion = useSyncExternalStore(
     subscribeDeckDatasetReferences,
@@ -108,6 +121,10 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
     setSelectedId(kpiFocus.canonicalObjectId);
   }
   const visibleSelectedId = objects.some((object) => object.canonicalObjectId === selectedId) ? selectedId : null;
+  useEffect(() => {
+    onAdvisorSelection?.(visibleSelectedId);
+    return () => onAdvisorSelection?.(null);
+  }, [onAdvisorSelection, visibleSelectedId]);
   useEffect(() => {
     if (!kpiFocus || visibleSelectedId !== kpiFocus.canonicalObjectId || typeof document === "undefined") return;
     document.getElementById(`nexora-org-kpi-section-${kpiFocus.canonicalObjectId}`)?.scrollIntoView({ block: "nearest" });
@@ -276,6 +293,8 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                   <ObjectResponsibilityGuidance
                     key={`${workspaceId}:${object.canonicalObjectId}`}
                     workspaceId={workspaceId}
+                    deckId={deckId}
+                    onDeck={onDeck}
                     object={object}
                     editing={editingResponsibilityId === object.canonicalObjectId}
                     draft={responsibilityDraft}
@@ -565,8 +584,17 @@ function sameKpiIds(left: readonly string[], right: readonly string[]): boolean 
   return left.length === right.length && left.every((kpiId) => right.includes(kpiId));
 }
 
+function goalRelationshipMessage(reason: string): string {
+  if (reason === "kpi-not-approved") return "Save this KPI on the Object before approving the goal relationship.";
+  if (reason === "inactive-goal" || reason === "wrong-deck") return "That goal is not an active goal on this Deck.";
+  if (reason === "out-of-scope") return "This Object is not on this Deck.";
+  return workspaceAuthorityFailureMessage(reason) ?? "The goal relationship was not saved.";
+}
+
 function ObjectResponsibilityGuidance({
   workspaceId,
+  deckId,
+  onDeck,
   object,
   editing,
   draft,
@@ -576,6 +604,8 @@ function ObjectResponsibilityGuidance({
   onSave,
 }: {
   workspaceId: string;
+  deckId: string;
+  onDeck: boolean;
   object: { canonicalObjectId: string; displayName: string; objectType: string; responsibility: string | null };
   editing: boolean;
   draft: string;
@@ -586,14 +616,31 @@ function ObjectResponsibilityGuidance({
 }) {
   const selectionRevision = useSyncExternalStore(subscribeCanonicalObjectKpiSelections, canonicalObjectKpiSelectionRevision, () => 0);
   const overdueRevision = useSyncExternalStore(subscribeOverduePayablesReadiness, overduePayablesReadinessRevision, () => 0);
+  const decisionRevision = useSyncExternalStore(subscribeDecisionDomain, decisionDomainRevision, () => 0);
+  const relationshipRevision = useSyncExternalStore(subscribeDeckGoalKpiRelationships, deckGoalKpiRelationshipRevision, () => 0);
   void selectionRevision;
   void overdueRevision;
+  void decisionRevision;
+  void relationshipRevision;
+  const activeGoals = listDecisionGoals(workspaceId, deckId).filter((goal) => goal.lifecycleStatus === "ACTIVE" && goal.deckId === deckId);
+  const [chosenGoalId, setChosenGoalId] = useState("");
   const guidance = adviseCanonicalObjectResponsibility({
     canonicalObjectId: object.canonicalObjectId,
     displayName: object.displayName,
     objectType: object.objectType,
     responsibility: object.responsibility,
     evidence: readWorkspaceProductionMetricEvidence(workspaceId),
+  });
+  const selectedGoal = activeGoals.length === 1
+    ? activeGoals[0]
+    : activeGoals.find((goal) => goal.goalId === chosenGoalId) ?? null;
+  const goalRelations = selectedGoal && onDeck
+    ? relateDecisionGoalToResponsibilityKpis({ goalName: selectedGoal.name, suggestions: guidance.suggestions })
+    : [];
+  const activeRelationships = listActiveDeckGoalKpiRelationships({
+    workspaceId,
+    deckId,
+    canonicalObjectId: object.canonicalObjectId,
   });
   const approved = getCanonicalObjectKpiSelection(workspaceId, object.canonicalObjectId);
   const [kpiDraft, setKpiDraft] = useState<readonly string[] | null>(null);
@@ -662,6 +709,56 @@ function ObjectResponsibilityGuidance({
       <p data-testid={`nexora-org-responsibility-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
         Responsibility · {object.responsibility ?? "Not recorded"}
       </p>
+      <section data-testid="nexora-goal-kpi" style={{ display: "grid", gap: "0.25rem" }}>
+        {activeGoals.length === 0 ? (
+          <p data-testid="nexora-goal-kpi-none" style={{ margin: 0, color: cockpit.muted, fontSize: "0.66rem", lineHeight: 1.4 }}>
+            This Deck has no active goal. KPI guidance uses the responsibility recorded for this Object.
+          </p>
+        ) : (
+          <>
+            {activeGoals.length === 1 ? (
+              <p data-testid="nexora-goal-kpi-context" style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem" }}>
+                Decision goal · {activeGoals[0]?.name}
+              </p>
+            ) : (
+              <label style={{ display: "grid", gap: "0.15rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+                Decision goal
+                <select data-testid="nexora-goal-kpi-choice" value={chosenGoalId} onChange={(event) => setChosenGoalId(event.target.value)} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem" }}>
+                  <option value="">Select a goal</option>
+                  {activeGoals.map((goal) => <option key={goal.goalId} value={goal.goalId}>{goal.name}</option>)}
+                </select>
+              </label>
+            )}
+            {!onDeck ? (
+              <p data-testid="nexora-goal-kpi-scope" style={{ margin: 0, color: cockpit.text, fontSize: "0.66rem" }}>
+                This Object is not on this Deck, so a goal relationship cannot be approved here.
+              </p>
+            ) : selectedGoal && goalRelations.length === 0 ? (
+              <p data-testid="nexora-goal-kpi-unidentified" style={{ margin: 0, color: cockpit.text, fontSize: "0.66rem", lineHeight: 1.4 }}>
+                A goal-related KPI has not been identified for “{selectedGoal.name}”.
+              </p>
+            ) : goalRelations.map((relation) => {
+              const savedOnObject = approved?.kpiIds.includes(relation.kpiId) === true;
+              const activeLink = activeRelationships.find((entry) => entry.goalId === selectedGoal?.goalId && entry.kpiId === relation.kpiId);
+              return (
+                <div key={relation.kpiId} data-testid={`nexora-goal-kpi-match-${relation.kpiId}`} data-relevance="related" data-approval={activeLink ? "approved" : "pending"} data-readiness={relation.readiness} style={{ display: "grid", gap: "0.15rem" }}>
+                  <p data-testid={`nexora-goal-kpi-name-${relation.kpiId}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem" }}>{relation.kpiName}</p>
+                  <p data-testid={`nexora-goal-kpi-reason-${relation.kpiId}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.66rem", lineHeight: 1.4 }}>{activeLink?.reason ?? relation.reason}</p>
+                  <p data-testid={`nexora-goal-kpi-readiness-${relation.kpiId}`} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>{kpiEvidenceStatus(relation.readiness)}</p>
+                  <p data-testid={`nexora-goal-kpi-state-${relation.kpiId}`} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
+                    {activeLink ? "Approved for this goal." : savedOnObject ? "Relevant. Not approved for this goal." : "Relevant. Approve the KPI on this Object before linking it to the goal."}
+                  </p>
+                </div>
+              );
+            })}
+            {activeRelationships.filter((entry) => entry.goalId !== selectedGoal?.goalId).map((entry) => (
+              <p key={entry.relationshipId} data-testid={`nexora-goal-kpi-active-${entry.relationshipId}`} data-approval="approved" style={{ margin: 0, color: cockpit.text, fontSize: "0.66rem", lineHeight: 1.4 }}>
+                Approved for this goal. {entry.reason}
+              </p>
+            ))}
+          </>
+        )}
+      </section>
       {guidance.question ? (
         <p data-testid={`nexora-org-responsibility-question-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.68rem" }}>{guidance.question}</p>
       ) : null}
@@ -724,6 +821,39 @@ function ObjectResponsibilityGuidance({
         >
           Save KPI selection
         </button>
+        {goalRelations.map((relation) => {
+          const savedOnObject = approved?.kpiIds.includes(relation.kpiId) === true;
+          const activeLink = activeRelationships.some((entry) => entry.goalId === selectedGoal?.goalId && entry.kpiId === relation.kpiId);
+          return (
+            <button
+              key={relation.kpiId}
+              type="button"
+              data-testid={`nexora-goal-kpi-approve-${relation.kpiId}`}
+              disabled={!savedOnObject || activeLink || selectedGoal == null}
+              onClick={() => {
+                if (!selectedGoal) return;
+                void runFencedWorkspaceMutation(workspaceId, () => {
+                  const saved = approveDeckGoalKpiRelationship({
+                    workspaceId,
+                    deckId,
+                    goalId: selectedGoal.goalId,
+                    canonicalObjectId: object.canonicalObjectId,
+                    kpiId: relation.kpiId,
+                    reason: relation.reason,
+                  });
+                  if (saved.ok) {
+                    setSelectionMessage("Approved goal relationship");
+                  } else {
+                    setSelectionMessage(goalRelationshipMessage(saved.reason));
+                  }
+                }).catch(() => setSelectionMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
+              }}
+              style={buttonStyle}
+            >
+              Approve goal relationship
+            </button>
+          );
+        })}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", alignItems: "center" }}>
         <label style={{ display: "grid", gap: "0.15rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>

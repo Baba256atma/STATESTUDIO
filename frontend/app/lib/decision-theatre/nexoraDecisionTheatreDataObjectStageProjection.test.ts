@@ -205,6 +205,29 @@ test("comparison scenes omit Data Objects unless the manager is inspecting one",
   assert.equal(inspecting.participants[0]?.presentation.focused, false);
 });
 
+test("saved stage-plane positions stay on z = 0 and keep their caption", () => {
+  resetCsvRealDataImportStoreForTests();
+  const dataObject = projectCsvImportAsDecisionTheatreDataObject(commit({
+    fileName: "placed.csv",
+    csvText: "date\n2026-08-31",
+    importId: "placed",
+  }));
+  const projected = projectNexoraDecisionTheatreDataObjectsToStage({
+    dataObjects: [dataObject],
+    visibleDataObjectIds: [dataObject.id],
+    selectedDataObjectId: dataObject.id,
+    businessFocusId: null,
+    stageObjects: [],
+    spatialPositions: { [dataObject.id]: { x: 1.25, y: -0.5 } },
+  });
+  const participant = projected.participants[0];
+  assert.ok(participant);
+  assert.deepEqual(participant.presentation.targetPosition, [1.25, -0.5, 0]);
+  assert.deepEqual(participant.presentation.overviewPosition, participant.presentation.targetPosition);
+  assert.equal(participant.presentation.labelPrimaryLine, dataObject.label);
+  assert.equal(participant.dataObject.id, dataObject.id);
+});
+
 test("row count does not change Data Object size and unsupported targets do not render", () => {
   resetCsvRealDataImportStoreForTests();
   const small = projectCsvImportAsDecisionTheatreDataObject(commit({

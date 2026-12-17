@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
-import type {
-  ExecutiveContextSnapshot,
-  ExecutiveThemeMode,
+import { NexoraBrandMark } from "./NexoraBrandMark";
+import type { NexoraClientSessionProjection } from "@/app/lib/auth/nexoraPrincipal";
+import {
+  EXECUTIVE_TIMELINE_LENSES,
+  type ExecutiveContextSnapshot,
+  type ExecutiveThemeMode,
+  type ExecutiveTimelineLens,
 } from "./executiveCockpitTypes";
 import { cockpit } from "./executiveCockpitTheme";
 
@@ -13,6 +17,8 @@ type Props = {
   readonly onHelp?: () => void;
   /** Active Company or Project. Workflow mode stays on the executive dial. */
   readonly managerWorkspace?: ReactNode;
+  readonly onSelectPeriod?: (lens: ExecutiveTimelineLens) => void;
+  readonly profile?: NexoraClientSessionProjection | null;
 };
 
 function Chip({
@@ -89,6 +95,8 @@ export function ExecutiveContextBar({
   compact = false,
   onHelp,
   managerWorkspace,
+  onSelectPeriod,
+  profile = null,
 }: Props) {
   return (
     <header
@@ -99,9 +107,12 @@ export function ExecutiveContextBar({
       style={{
         display: "flex",
         alignItems: "center",
-        gap: compact ? "1rem" : "1.25rem",
-        height: compact ? cockpit.contextCompactHeight : cockpit.contextHeight,
-        padding: "0 1rem 0 0.75rem",
+        flexWrap: compact ? "wrap" : "nowrap",
+        gap: compact ? "0.75rem" : "1.25rem",
+        rowGap: compact ? "0.4rem" : undefined,
+        height: compact ? "auto" : cockpit.contextHeight,
+        minHeight: compact ? "3.75rem" : undefined,
+        padding: compact ? "0.45rem 1.25rem" : "0 1rem 0 0.75rem",
         background: compact
           ? cockpit.charcoal
           : `linear-gradient(180deg, ${cockpit.graphite} 0%, ${cockpit.charcoal} 100%)`,
@@ -120,22 +131,13 @@ export function ExecutiveContextBar({
           flexShrink: 0,
         }}
       >
-        <div
-          aria-hidden
-          style={{
-            width: "1.35rem",
-            height: "1.35rem",
-            borderRadius: "0.3rem",
-            border: `1px solid ${cockpit.borderStrong}`,
-            background: `linear-gradient(135deg, ${cockpit.accentSoft}, ${cockpit.navy})`,
-            boxShadow: `0 0 12px ${cockpit.accentGlow}`,
-          }}
-        />
+        <NexoraBrandMark size={compact ? 36 : 28} />
         <span
+          data-testid="nexora-wordmark"
           style={{
-            fontSize: "0.82rem",
+            fontSize: compact ? "1.35rem" : "0.82rem",
             fontWeight: 600,
-            letterSpacing: "0.08em",
+            letterSpacing: "0.01em",
             color: cockpit.text,
           }}
         >
@@ -169,16 +171,13 @@ export function ExecutiveContextBar({
         }}
       >
         {managerWorkspace ? null : <Chip label="Company" value={context.company} />}
-        <Chip
-          label={compact ? "Mode" : "Model"}
-          value={compact ? context.pack : context.model}
-        />
+        {compact ? (
+          <span style={cockpit.visuallyHidden}>Mode {context.pack}</span>
+        ) : (
+          <Chip label="Model" value={context.model} />
+        )}
         {compact ? null : <Chip label="Pack" value={context.pack} accent />}
-        <Chip
-          label={compact ? "Period" : "Lens"}
-          value={context.lens}
-          accent={compact}
-        />
+        {compact ? null : <Chip label="Lens" value={context.lens} />}
       </div>
 
       {compact ? (
@@ -251,10 +250,14 @@ export function ExecutiveContextBar({
         <ThemeControls context={context} onThemeChange={onThemeChange} />
       )}
 
+      {compact && onSelectPeriod ? (
+        <PeriodControl lens={context.lens} onSelectPeriod={onSelectPeriod} />
+      ) : null}
       <div
         data-testid="executive-live-status"
         data-exs1-compat="exs1-data-status"
         data-data-status-kind={context.liveStatusKind ?? "local"}
+        title={environmentTitle(context.liveStatusKind)}
         style={{
           display: "flex",
           alignItems: "center",
@@ -277,18 +280,178 @@ export function ExecutiveContextBar({
         />
         <span
           style={{
-            fontSize: "0.68rem",
-            letterSpacing: "0.1em",
-            textTransform: "uppercase",
-            color: cockpit.muted,
+            fontSize: compact ? "0.84rem" : "0.68rem",
+            letterSpacing: compact ? "0.01em" : "0.1em",
+            textTransform: compact ? "none" : "uppercase",
+            color: cockpit.text,
           }}
         >
-          {compact ? "Data" : null}
-          {compact ? " · " : null}
           {context.liveStatus}
         </span>
       </div>
+      {compact ? <ProfileMark profile={profile} /> : null}
     </header>
+  );
+}
+
+const PERIOD_LABEL: Record<ExecutiveTimelineLens, string> = {
+  day: "Today",
+  week: "This week",
+  month: "This month",
+  year: "This year",
+};
+
+function periodLabel(lens: ExecutiveTimelineLens): string {
+  return PERIOD_LABEL[lens];
+}
+
+function environmentTitle(kind: ExecutiveContextSnapshot["liveStatusKind"]): string {
+  if (kind === "imported") return "An imported dataset is active.";
+  if (kind === "live") return "A live data source is active. This does not confirm that every record is hosted.";
+  if (kind === "limited") return "Data is available with unresolved items.";
+  if (kind === "stale") return "The active data source needs review.";
+  return "Data is stored in this browser.";
+}
+
+function PeriodControl({
+  lens,
+  onSelectPeriod,
+}: {
+  readonly lens: ExecutiveTimelineLens;
+  readonly onSelectPeriod: (lens: ExecutiveTimelineLens) => void;
+}) {
+  return (
+    <details
+      data-testid="executive-period-control"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.currentTarget.open = false;
+        }
+      }}
+      style={{ position: "relative", flexShrink: 0 }}
+    >
+      <summary
+        aria-label={`Period ${periodLabel(lens)}`}
+        style={{
+          listStyle: "none",
+          cursor: "pointer",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.4rem",
+          height: "2.4rem",
+          padding: "0 0.7rem",
+          borderRadius: "0.55rem",
+          border: `1px solid ${cockpit.border}`,
+          color: cockpit.text,
+          fontSize: "0.9rem",
+        }}
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2">
+          <rect x="1.5" y="2.5" width="11" height="10" rx="1.2" />
+          <path d="M1.5 5.5h11M4.5 1.5v2M9.5 1.5v2" />
+        </svg>
+        {periodLabel(lens)}
+        <span aria-hidden="true">▾</span>
+      </summary>
+      <div
+        role="listbox"
+        aria-label="Time period"
+        style={{
+          position: "absolute",
+          right: 0,
+          top: "calc(100% + 0.35rem)",
+          zIndex: 40,
+          minWidth: "9rem",
+          padding: "0.35rem",
+          borderRadius: cockpit.radius.md,
+          border: `1px solid ${cockpit.border}`,
+          background: cockpit.charcoal,
+        }}
+      >
+        {EXECUTIVE_TIMELINE_LENSES.map((item) => (
+          <button
+            key={item}
+            type="button"
+            role="option"
+            aria-selected={item === lens}
+            data-testid={`executive-period-${item}`}
+            onClick={(event) => {
+              onSelectPeriod(item);
+              event.currentTarget.closest("details")?.removeAttribute("open");
+            }}
+            style={{
+              display: "block",
+              width: "100%",
+              textAlign: "left",
+              border: 0,
+              background: item === lens ? cockpit.accentSoft : "transparent",
+              color: cockpit.text,
+              font: "inherit",
+              fontSize: "0.84rem",
+              padding: "0.35rem 0.45rem",
+              cursor: "pointer",
+            }}
+          >
+            {periodLabel(item)}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function ProfileMark({ profile }: { readonly profile: NexoraClientSessionProjection | null }) {
+  const label = profile?.authenticated ? profile.name || profile.displayLabel : null;
+  if (!label) {
+    return (
+      <span
+        data-testid="nexora-profile-anonymous"
+        role="img"
+        aria-label="No signed-in profile"
+        title="No signed-in profile"
+        style={{
+          width: "2rem",
+          height: "2rem",
+          borderRadius: "999px",
+          border: `1px solid ${cockpit.border}`,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: cockpit.muted,
+          flexShrink: 0,
+        }}
+      >
+        <span aria-hidden="true">○</span>
+      </span>
+    );
+  }
+  const initials = label
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+  return (
+    <span
+      data-testid="nexora-profile-initials"
+      role="img"
+      aria-label={label}
+      title={label}
+      style={{
+        width: "2rem",
+        height: "2rem",
+        borderRadius: "999px",
+        background: cockpit.accentSoft,
+        color: cockpit.text,
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: "0.75rem",
+        flexShrink: 0,
+      }}
+    >
+      {initials}
+    </span>
   );
 }
 

@@ -78,6 +78,10 @@ import {
   projectNexoraDecisionTheatreAdvisorGuidance,
 } from "@/app/lib/decision-theatre/nexoraDecisionTheatreAdvisorGuidanceProjection";
 import { NexoraRightPackageWorkingContext } from "./NexoraRightPackageWorkingContext";
+import {
+  projectAdvisorManagementSubject,
+  type AdvisorManagementSurface,
+} from "@/app/lib/nex-mvp/nexoraAdvisorManagementContext";
 
 type Props = {
   readonly tab: ExecutiveAdvisorTab;
@@ -135,6 +139,8 @@ type Props = {
   /** False until Manager Workspace recovery has settled, and false for real workspaces. */
   readonly productFixturesPermitted?: boolean;
   readonly stageCatalogObjects?: readonly NexoraMVPStageObjectFixture[];
+  readonly managementSurface?: AdvisorManagementSurface | null;
+  readonly onManagementAction?: (action: { readonly id: string; readonly label: string; readonly recordId: string | null }) => void;
 };
 
 function projectConversationalAction(
@@ -221,12 +227,17 @@ export function NexoraAdvisorInsightRegion({
   learningWorkspaceId = null,
   productFixturesPermitted = true,
   stageCatalogObjects,
+  managementSurface = null,
+  onManagementAction,
 }: Props) {
   const [internalPanelChrome, setInternalPanelChrome] = useState(() =>
     createSceneOrgRightPanelChromeState(),
   );
   const panelChrome = controlledPanelChrome ?? internalPanelChrome;
   const { width, collapsed } = panelChrome;
+  const managementSubject = managementSurface
+    ? projectAdvisorManagementSubject(managementSurface)
+    : null;
   useSyncExternalStore(
     subscribeProactiveAdvisorDelivery,
     getProactiveAdvisorDeliveryVersion,
@@ -612,7 +623,9 @@ export function NexoraAdvisorInsightRegion({
                 {advisorBridge.environmentIntent}
               </p>
               <p data-testid="nexora-advisor-bridge-subject">
-                {intelligence.narrative.isOverview
+                {managementSubject
+                  ? `${managementSurface?.kind ?? "context"} · ${managementSubject.title}`
+                  : intelligence.narrative.isOverview
                   ? "overview · Executive Overview"
                   : `${intelligence.narrative.currentSubjectKind ?? "subject"} · ${
                       intelligence.narrative.currentSubjectLabel ?? "Subject"
@@ -657,7 +670,7 @@ export function NexoraAdvisorInsightRegion({
               </div>
             ) : null}
 
-            {sourceIntelligenceContext ? (
+            {sourceIntelligenceContext && managementSubject?.subjectKind !== "problem" && managementSubject?.subjectKind !== "problem-management" ? (
               <details
                 data-testid="nexora-rdi3-advisor-context"
                 data-rdi3-context-kind={sourceIntelligenceContext.contextKind}
@@ -798,6 +811,8 @@ export function NexoraAdvisorInsightRegion({
                 deferActions={intelligence.theatreGuidance != null}
                 onAction={onIntelligenceAction}
                 onExecuteNextBestAction={onExecuteNextBestAction}
+                managementSubject={managementSubject}
+                onManagementAction={onManagementAction}
               />
             ) : rightContext.kind === "COLLECTION" ? (
               <p
@@ -867,7 +882,7 @@ export function NexoraAdvisorInsightRegion({
               />
             ) : null}
 
-            {onBeginDailyPreparation || onBeginMeetingPreparation ? (
+            {!managementSubject && (onBeginDailyPreparation || onBeginMeetingPreparation) ? (
               <details
                 data-testid="nexora-preparation-triggers"
                 data-stage-prod="6"
@@ -953,6 +968,7 @@ export function NexoraAdvisorInsightRegion({
                 processing={conversationalProcessing}
                 contextLabel={conversationalContextLabel}
                 lastTrace={conversationalLastTrace}
+                currentSubjectId={managementSubject?.subjectId ?? null}
                 onSubmitUtterance={onSubmitConversationalUtterance}
               />
             </div>

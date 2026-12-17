@@ -252,6 +252,9 @@ export type Nexora3DExecutiveStageProps = {
   readonly onReviewDecision?: () => void;
   readonly onDismissVisual?: () => void;
   readonly dataObjectStage?: NexoraDecisionTheatreDataObjectStageProjection;
+  readonly showDataSources?: boolean;
+  readonly hiddenDataSourceCount?: number;
+  readonly onShowDataSourcesChange?: (visible: boolean) => void;
   readonly onSelectDataObject?: (dataObjectId: string) => void;
   readonly onRepositionDataObject?: (
     dataObjectId: string,
@@ -440,6 +443,9 @@ export function Nexora3DExecutiveStage({
   onReviewDecision,
   onDismissVisual,
   dataObjectStage = EMPTY_DATA_OBJECT_STAGE,
+  showDataSources = true,
+  hiddenDataSourceCount = 0,
+  onShowDataSourcesChange,
   onSelectDataObject = () => undefined,
   onRepositionDataObject,
   spatialEpoch,
@@ -624,7 +630,7 @@ export function Nexora3DExecutiveStage({
     participants: dataObjectStage.participants.map((participant) =>
       classifyDeckStageParticipant(participant.dataObject)),
   });
-  const stagePopulationReadout = formatStageInventoryReadout(stageInventory);
+  const stagePopulationReadout = formatStageInventoryReadout(stageInventory, hiddenDataSourceCount);
   const safeViewportFit = useMemo(() => {
     // Camera fit stays on managerial scene bodies. Data Objects are excluded
     // by that contract and do not move the fixed camera.
@@ -1158,6 +1164,8 @@ export function Nexora3DExecutiveStage({
         data-management-object-count={String(stageInventory.managementSubjects)}
         data-data-source-count={String(stageInventory.dataSources)}
         data-organizational-object-count={String(stageInventory.organizationalObjects)}
+        data-hidden-data-source-count={String(hiddenDataSourceCount)}
+        data-show-data-sources={showDataSources ? "true" : "false"}
         style={{
           position: "relative",
           flex: "0 0 auto",
@@ -1184,19 +1192,17 @@ export function Nexora3DExecutiveStage({
             background: cockpit.panelSoft,
           }}
         >
-          <span style={{ display: "grid", gap: 1, lineHeight: 1.25 }}>
+          <span style={{ display: "flex", alignItems: "baseline", gap: "0.35rem", lineHeight: 1.2 }}>
             <span>On Stage</span>
-            <span data-testid="nexora-stage-population-readout">{stagePopulationReadout}</span>
+            <span data-testid="nexora-stage-population-readout" style={{ fontWeight: 500, letterSpacing: "0.02em", textTransform: "none" }}>{stagePopulationReadout}</span>
           </span>
         </summary>
         <div
           data-testid="nexora-stage-object-list-body"
           style={{
             position: "absolute",
-            top: "calc(100% + 4.5rem)",
-            // The open selector is wider than this control and sits on the
-            // same right edge. Clear that full header control before dropping.
-            right: "calc(100% + 8.75rem)",
+            top: "calc(100% + 0.35rem)",
+            right: 0,
             zIndex: 6,
             flexDirection: "column",
             gap: "0.25rem",
@@ -1484,6 +1490,37 @@ export function Nexora3DExecutiveStage({
         capability={presentationViewModel.capability}
         onPresentationStateChange={onPresentationStateChange}
       />
+      {onShowDataSourcesChange ? (
+        <button
+          type="button"
+          role="switch"
+          data-testid="nexora-show-data-sources"
+          aria-checked={showDataSources}
+          aria-pressed={showDataSources}
+          aria-label="Data sources"
+          title={showDataSources ? "Data sources are visible on Stage" : "Data sources are hidden on Stage"}
+          onClick={() => onShowDataSourcesChange(!showDataSources)}
+          style={{
+            font: "inherit",
+            fontSize: "0.78rem",
+            color: "inherit",
+            background: showDataSources ? "var(--nx-accent-soft)" : "transparent",
+            border: "1px solid rgba(148, 163, 184, 0.45)",
+            borderRadius: "0.45rem",
+            minHeight: "2.25rem",
+            padding: "0.28rem 0.6rem",
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.4rem",
+          }}
+        >
+          Data sources
+          <span aria-hidden="true" style={{ fontSize: "0.68rem", letterSpacing: "0.04em" }}>
+            {showDataSources ? "On" : "Off"}
+          </span>
+        </button>
+      ) : null}
 
 </>
   );

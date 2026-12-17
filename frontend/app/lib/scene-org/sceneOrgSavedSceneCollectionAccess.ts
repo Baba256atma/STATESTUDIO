@@ -216,6 +216,130 @@ export function resolveDeckSavedSceneRestoration(input: {
   });
 }
 
+export type SavedScenePersistenceResult =
+  | { readonly persisted: true }
+  | { readonly persisted: false; readonly reason: string };
+
+export const SAVED_SCENE_SUCCESS_NOTICE = "Scene saved successfully." as const;
+
+const SAVED_SCENE_UNCONFIRMED_NOTICE =
+  "The scene could not be saved. Your name is unchanged. Try again." as const;
+
+/** Success is only an explicit persisted result. A message or a bare boolean is not acceptance. */
+export function savedSceneSaveFeedback(result: unknown): Readonly<{
+  persisted: boolean;
+  notice: string;
+  clearName: boolean;
+}> {
+  if (isSavedScenePersistenceSuccess(result)) {
+    return Object.freeze({
+      persisted: true,
+      notice: SAVED_SCENE_SUCCESS_NOTICE,
+      clearName: true,
+    });
+  }
+  const reason = isSavedScenePersistenceFailure(result)
+    ? result.reason
+    : SAVED_SCENE_UNCONFIRMED_NOTICE;
+  return Object.freeze({ persisted: false, notice: reason, clearName: false });
+}
+
+function isSavedScenePersistenceSuccess(
+  result: unknown,
+): result is { readonly persisted: true } {
+  return result != null && typeof result === "object" && "persisted" in result && result.persisted === true;
+}
+
+function isSavedScenePersistenceFailure(
+  result: unknown,
+): result is { readonly persisted: false; readonly reason: string } {
+  return result != null
+    && typeof result === "object"
+    && "persisted" in result
+    && result.persisted === false
+    && "reason" in result
+    && typeof result.reason === "string"
+    && result.reason.length > 0;
+}
+
+function roundPlaneCoordinate(value: number): string {
+  return (Math.round(value * 1000) / 1000).toFixed(3);
+}
+
+/** Stable comparison of the saved stage plane and view. Hover and captions are not part of it. */
+export function savedSceneSpatialLayoutKey(
+  positions: Readonly<Record<string, { readonly x: number; readonly y: number }>>,
+  stageView: string | null,
+): string {
+  const rows = Object.keys(positions).sort().map((id) => {
+    const position = positions[id]!;
+    return `${id}@${roundPlaneCoordinate(position.x)},${roundPlaneCoordinate(position.y)}`;
+  });
+  return `${stageView ?? "stage"}|${rows.join(";")}`;
+}
+
+export function savedSceneRecordLayoutKey(
+  scene: Pick<SceneOrgSavedScene, "spatialState" | "stageView">,
+): string {
+  const positions: Record<string, { readonly x: number; readonly y: number }> = {};
+  for (const object of scene.spatialState?.objects ?? []) {
+    positions[object.canonicalObjectId] = {
+      x: object.position.x,
+      y: object.position.y,
+    };
+  }
+  return savedSceneSpatialLayoutKey(positions, scene.stageView ?? null);
+}
+
+/** An active Scene is modified only when its saved plane differs. With no Scene, only a manual move counts. */
+export function scenePresentationIsModified(input: {
+  readonly savedLayoutKey: string | null;
+  readonly currentLayoutKey: string;
+  readonly unsavedManualArrangement: boolean;
+}): boolean {
+  if (input.savedLayoutKey == null) return input.unsavedManualArrangement;
+  return input.savedLayoutKey !== input.currentLayoutKey;
+}
+
+export function savedSceneNameTaken(
+  scenes: readonly Pick<SceneOrgSavedScene, "sceneId" | "name" | "managerWorkspaceId" | "ownerDeckId">[],
+  name: string,
+  scope: { readonly managerWorkspaceId: string; readonly ownerDeckId: string | null },
+  exceptSceneId?: string | null,
+): boolean {
+  const normalized = normalizeSavedSceneAccessName(name);
+  if (normalized.length === 0) return false;
+  return scenes.some((scene) =>
+    scene.sceneId !== exceptSceneId
+    && (scene.managerWorkspaceId ?? null) === scope.managerWorkspaceId
+    && (scene.ownerDeckId ?? null) === scope.ownerDeckId
+    && normalizeSavedSceneAccessName(scene.name) === normalized,
+  );
+}
+
+/** Default restoration yields only when the manager has not asked for a specific Scene. */
+export function selectAutomaticDefaultScene<T extends { readonly kind: string }>(
+  scenes: readonly T[],
+  explicitSceneRequested: boolean,
+): T | null {
+  if (explicitSceneRequested) return null;
+  return scenes.find((scene) => scene.kind === "DEFAULT_MANAGER") ?? null;
+}
+
+/** Keeps the Scenes panel inside the viewport, anchored to the control's right edge. */
+export function placeSavedScenePanel(input: {
+  readonly anchorRight: number;
+  readonly anchorBottom: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+}): Readonly<{ top: number; left: number; width: number; maxHeight: number }> {
+  const width = Math.min(280, Math.max(160, input.viewportWidth - 16));
+  const left = Math.max(8, Math.min(input.anchorRight - width, input.viewportWidth - width - 8));
+  const top = Math.max(8, input.anchorBottom + 4);
+  const maxHeight = Math.max(120, input.viewportHeight - top - 8);
+  return Object.freeze({ top, left, width, maxHeight });
+}
+
 /** Scenes owned by one canonical Manager Workspace. Unassigned and other owners stay out. */
 export function listSceneOrgSavedScenesForManagerWorkspace(
   scenes: readonly SceneOrgSavedScene[],

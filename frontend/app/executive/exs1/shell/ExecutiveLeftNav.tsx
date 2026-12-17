@@ -1,4 +1,5 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import { NexoraExecutiveNewMenu, type ExecutiveCreateCommand } from "../../nex-mvp/NexoraExecutiveNewMenu";
 import type { ExecutiveNavId } from "./executiveCockpitTypes";
 import { EXECUTIVE_NAV_ITEMS } from "./executiveCockpitTypes";
 import { cockpit } from "./executiveCockpitTheme";
@@ -16,16 +17,6 @@ const NAV_SHORT: Record<ExecutiveNavId, string> = {
   Settings: "St",
 };
 
-const PRIMARY_NAV: readonly ExecutiveNavId[] = Object.freeze([
-  "Home",
-  "Data",
-  "Journal",
-]);
-
-const SECONDARY_NAV: readonly ExecutiveNavId[] = Object.freeze(
-  EXECUTIVE_NAV_ITEMS.filter((id) => !PRIMARY_NAV.includes(id)),
-);
-
 type Props = {
   readonly active: ExecutiveNavId;
   readonly onSelect: (id: ExecutiveNavId) => void;
@@ -34,6 +25,9 @@ type Props = {
   /** ORG:8 — presentation-only toggle for the existing NMI panel. */
   readonly nmiOpen?: boolean;
   readonly onToggleNmi?: () => void;
+  readonly onCreate?: (command: ExecutiveCreateCommand) => void;
+  readonly focus?: "home" | "goals" | "timeline" | "data" | "objects" | "settings" | null;
+  readonly onFocus?: (focus: "home" | "goals" | "timeline" | "data" | "objects" | "settings") => void;
 };
 
 /**
@@ -46,15 +40,59 @@ export function ExecutiveLeftNav({
   compact = false,
   nmiOpen = false,
   onToggleNmi,
+  onCreate,
+  focus = null,
+  onFocus,
 }: Props) {
-  const items = compact ? PRIMARY_NAV : EXECUTIVE_NAV_ITEMS;
-  const secondaryOpen = compact && SECONDARY_NAV.includes(active);
-
+  const [newOpen, setNewOpen] = useState(false);
+  if (compact) {
+    return (
+      <nav
+        data-testid="executive-left-nav"
+        data-exs1-compat="exs1-left-rail"
+        data-ux1-nav="compact"
+        aria-label="Executive Navigation"
+        style={{
+          width: "6.25rem",
+          flexShrink: 0,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
+          gap: "0.2rem",
+          minHeight: 0,
+          overflow: "visible",
+          zIndex: 30,
+          padding: "0.55rem 0.4rem 4.5rem",
+          background: cockpit.charcoal,
+          borderRight: `1px solid ${cockpit.border}`,
+        }}
+      >
+        <NexoraExecutiveNewMenu open={newOpen} onOpenChange={setNewOpen} onCommand={(command) => onCreate?.(command)} />
+        <RailButton testId="executive-nav-home" label="Home" active={focus === "home"} onClick={() => onFocus?.("home") ?? onSelect("Home")} />
+        <RailButton testId="executive-nav-goals" label="Goals & OKRs" active={focus === "goals"} onClick={() => onFocus?.("goals")} />
+        <RailButton testId="executive-nav-data" label="Data" active={focus === "data"} onClick={() => onFocus?.("data") ?? onSelect("Data")} />
+        <RailButton testId="executive-nav-journal" label="Timeline" active={focus === "timeline"} onClick={() => onFocus?.("timeline") ?? onSelect("Journal")} />
+        <RailButton testId="executive-nav-objects" label="Objects" active={focus === "objects"} onClick={() => onFocus?.("objects") ?? onSelect("Objects")} />
+        <details data-testid="executive-nav-more" style={{ width: "100%" }}>
+          <summary aria-label="More navigation" title="More" style={{ ...railStyle(false), listStyle: "none", cursor: "pointer" }}>More</summary>
+          {onToggleNmi ? (
+            <RailButton testId="executive-nav-nmi" label="Attention" active={nmiOpen} pressed={nmiOpen} title={nmiOpen ? "Collapse NMI" : "Open NMI"} onClick={onToggleNmi} />
+          ) : null}
+          {(["Model", "Knowledge", "Intelligence", "Simulations", "Search"] as const).map((id) => (
+            <button key={id} type="button" data-testid={`executive-nav-${id.toLowerCase()}`} aria-current={active === id ? "page" : undefined} onClick={() => onSelect(id)} style={{ ...railStyle(active === id), minHeight: "2.2rem" }}>{id}</button>
+          ))}
+        </details>
+        <div style={{ marginTop: "auto" }}>
+          <RailButton testId="executive-nav-settings" label="Settings" active={focus === "settings"} onClick={() => onFocus?.("settings") ?? onSelect("Settings")} />
+        </div>
+      </nav>
+    );
+  }
   return (
     <nav
       data-testid="executive-left-nav"
       data-exs1-compat="exs1-left-rail"
-      data-ux1-nav={compact ? "compact" : "full"}
+        data-ux1-nav="full"
       aria-label="Executive Navigation"
       style={{
         width: cockpit.navWidth,
@@ -62,86 +100,65 @@ export function ExecutiveLeftNav({
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        gap: compact ? "0.28rem" : "0.4rem",
-        padding: compact ? "0.55rem 0.35rem" : "0.75rem 0.4rem",
-        background: compact
-          ? cockpit.charcoal
-          : `linear-gradient(180deg, ${cockpit.charcoal} 0%, ${cockpit.navy} 100%)`,
+        gap: "0.4rem",
+        padding: "0.75rem 0.4rem",
+        background: `linear-gradient(180deg, ${cockpit.charcoal} 0%, ${cockpit.navy} 100%)`,
         borderRight: `1px solid ${cockpit.border}`,
         zIndex: 12,
       }}
     >
-      {items.map((id) => (
-        <span key={id} style={{ display: "contents" }}>
-          <NavButton
-            id={id}
-            active={active}
-            compact={compact}
-            onSelect={onSelect}
-          />
-          {compact && id === "Home" && onToggleNmi ? (
-            <button
-              type="button"
-              data-testid="executive-nav-nmi"
-              aria-label="NMI"
-              aria-pressed={nmiOpen}
-              title={nmiOpen ? "Collapse NMI" : "Open NMI"}
-              onClick={onToggleNmi}
-              style={navButtonStyle(nmiOpen, compact)}
-            >
-              <span
-                style={{
-                  fontSize: "0.62rem",
-                  fontWeight: 600,
-                  letterSpacing: "0.04em",
-                }}
-              >
-                NMI
-              </span>
-            </button>
-          ) : null}
-        </span>
+      {EXECUTIVE_NAV_ITEMS.map((id) => (
+        <NavButton key={id} id={id} active={active} compact={false} onSelect={onSelect} />
       ))}
-
-      {compact ? (
-        <details
-          data-testid="executive-nav-more"
-          open={secondaryOpen || undefined}
-          style={{
-            width: "100%",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: "0.28rem",
-          }}
-        >
-          <summary
-            aria-label="More navigation"
-            title="More"
-            style={{
-              ...navButtonStyle(false, compact),
-              listStyle: "none",
-              width: compact ? "2.2rem" : "2.55rem",
-              height: compact ? "2.2rem" : "2.55rem",
-            }}
-          >
-            <span style={{ fontSize: "0.78rem", letterSpacing: "0.08em" }}>
-              ···
-            </span>
-          </summary>
-          {SECONDARY_NAV.map((id) => (
-            <NavButton
-              key={id}
-              id={id}
-              active={active}
-              compact={compact}
-              onSelect={onSelect}
-            />
-          ))}
-        </details>
-      ) : null}
     </nav>
   );
+}
+
+function RailButton({
+  testId,
+  label,
+  active,
+  pressed,
+  title,
+  onClick,
+}: {
+  readonly testId: string;
+  readonly label: string;
+  readonly active: boolean;
+  readonly pressed?: boolean;
+  readonly title?: string;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-current={active ? "page" : undefined}
+      aria-pressed={pressed}
+      title={title ?? label}
+      onClick={onClick}
+      style={railStyle(active)}
+    >
+      {label}
+    </button>
+  );
+}
+
+function railStyle(active: boolean): CSSProperties {
+  return {
+    width: "100%",
+    minHeight: "3.4rem",
+    border: 0,
+    borderRadius: "0.45rem",
+    background: active ? cockpit.accentSoft : "transparent",
+    color: active ? cockpit.text : cockpit.muted,
+    boxShadow: active ? `inset 3px 0 0 ${cockpit.accent}` : "none",
+    cursor: "pointer",
+    font: "inherit",
+    fontSize: "0.72rem",
+    lineHeight: 1.2,
+    textAlign: "center",
+  };
 }
 
 function NavButton({

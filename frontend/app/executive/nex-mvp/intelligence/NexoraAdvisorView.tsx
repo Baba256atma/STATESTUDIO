@@ -1,6 +1,7 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import { formatAdvisorObservation, type AdvisorManagementAction, type AdvisorManagementSubject } from "@/app/lib/nex-mvp/nexoraAdvisorManagementContext";
 import type {
   NexoraMVPAdvisorViewModel,
   NexoraMVPIntelligenceAction,
@@ -28,6 +29,8 @@ type Props = {
   readonly intelligenceExperience?: NexoraExecutiveIntelligenceExperience | null;
   readonly theatreGuidance?: NexoraDecisionTheatreAdvisorGuidance | null;
   readonly onExecuteNextBestAction?: (actionId: string) => void;
+  readonly managementSubject?: AdvisorManagementSubject | null;
+  readonly onManagementAction?: (action: AdvisorManagementAction) => void;
 };
 
 function sectionLabelStyle(): CSSProperties {
@@ -222,14 +225,24 @@ export function NexoraAdvisorView({
   intelligenceExperience = null,
   theatreGuidance = null,
   onExecuteNextBestAction,
+  managementSubject = null,
+  onManagementAction,
 }: Props) {
+  const [managementPane, setManagementPane] = useState<"summary" | "evidence" | "actions">("summary");
+  const [evidenceKpiId, setEvidenceKpiId] = useState<string | null>(null);
+  const [evidenceSubjectId, setEvidenceSubjectId] = useState(managementSubject?.subjectId ?? "");
+  if ((managementSubject?.subjectId ?? "") !== evidenceSubjectId) {
+    setEvidenceSubjectId(managementSubject?.subjectId ?? "");
+    setEvidenceKpiId(null);
+  }
   const composed =
     narrative ??
     composeNexoraProfessionalAdvisorPresentation({ advisor: viewModel });
 
-  const subjectTitle = composed.isOverview
-    ? "Executive Overview"
-    : (composed.currentSubjectLabel ?? viewModel.subjectLabel ?? "Subject");
+  const subjectTitle = managementSubject?.title
+    ?? (composed.isOverview
+      ? "Executive Overview"
+      : (composed.currentSubjectLabel ?? viewModel.subjectLabel ?? "Subject"));
   const subtleState = composed.isOverview
     ? null
     : stateLabel(composed.currentSubjectState);
@@ -272,7 +285,8 @@ export function NexoraAdvisorView({
       data-right-panel-polish="1"
       data-exi4="presentation"
       data-context-key={viewModel.contextKey}
-      data-subject-id={composed.currentSubjectId ?? "none"}
+      data-subject-id={managementSubject?.subjectId ?? composed.currentSubjectId ?? "none"}
+      data-advisor-resolved-kind={managementSubject?.subjectKind ?? "overview"}
       data-advisor-current-subject={composed.currentSubjectId ?? "none"}
       data-advisor-attention-subject={composed.attentionSubjectId ?? "none"}
       data-advisor-grammar={composed.grammarKind}
@@ -311,7 +325,70 @@ export function NexoraAdvisorView({
         >
           {subjectTitle}
         </p>
-        {subtleState ? (
+        {managementSubject ? (
+          <div data-testid="nexora-advisor-management-context">
+            <p data-testid="nexora-advisor-management-support" style={{ margin: "0.2rem 0 0", color: cockpit.muted, fontSize: "0.78rem" }}>
+              {managementSubject.support}
+            </p>
+            <div role="tablist" aria-label="Advisor context" style={{ display: "flex", gap: "0.35rem", marginTop: "0.7rem" }}>
+              {(["summary", "evidence", "actions"] as const).map((pane) => (
+                <button
+                  key={pane}
+                  type="button"
+                  role="tab"
+                  aria-selected={managementPane === pane}
+                  data-testid={`nexora-advisor-management-${pane}-tab`}
+                  onClick={() => setManagementPane(pane)}
+                  style={{
+                    border: 0,
+                    borderBottom: managementPane === pane ? `2px solid ${cockpit.accent}` : "2px solid transparent",
+                    background: "transparent",
+                    color: managementPane === pane ? cockpit.text : cockpit.muted,
+                    font: "inherit",
+                    fontSize: "0.84rem",
+                    padding: "0.3rem 0.15rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  {pane === "summary" ? "Summary" : pane === "evidence" ? "Evidence" : "Actions"}
+                </button>
+              ))}
+            </div>
+            <div data-testid={`nexora-advisor-management-${managementPane}`}>
+              <p style={bodyStyle()}>{managementSubject[managementPane]}</p>
+              {managementPane !== "actions" && (managementSubject.indicators ?? []).map((indicator) => {
+                const focused = evidenceKpiId == null || indicator.kpiId === evidenceKpiId;
+                if (managementPane === "evidence" && !focused) return null;
+                return (
+                  <article key={indicator.kpiId} data-testid={`nexora-advisor-kpi-${indicator.kpiId}`} style={{ marginTop: "0.7rem", padding: "0.7rem 0.8rem", border: `1px solid ${cockpit.border}`, borderRadius: "0.45rem" }}>
+                    <p style={{ margin: 0, fontSize: "0.92rem", fontWeight: 600 }}>{indicator.name}</p>
+                    <p data-testid={`nexora-advisor-kpi-value-${indicator.kpiId}`} style={{ margin: "0.25rem 0 0", fontSize: "1.6rem", fontWeight: 650 }}>{formatAdvisorObservation(indicator.value, indicator.unit)}</p>
+                    <p style={{ margin: "0.2rem 0 0", color: cockpit.muted, fontSize: "0.78rem" }}>{indicator.reportingMonth ? `Period ${indicator.reportingMonth}` : "No reporting period"}</p>
+                    <p style={{ margin: "0.2rem 0 0", color: cockpit.muted, fontSize: "0.78rem" }}>{indicator.sourceName ? `Source ${indicator.sourceName}` : "No named source"}</p>
+                    {managementPane === "summary" ? (
+                      <button type="button" data-testid={`nexora-advisor-kpi-evidence-${indicator.kpiId}`} onClick={() => { setEvidenceKpiId(indicator.kpiId); setManagementPane("evidence"); }} style={{ marginTop: "0.45rem", background: "transparent", color: cockpit.accent, border: 0, padding: 0, cursor: "pointer" }}>
+                        View evidence
+                      </button>
+                    ) : null}
+                  </article>
+                );
+              })}
+              {managementPane === "summary" && (managementSubject.suggestions ?? []).length > 0 ? (
+                <p data-testid="nexora-advisor-kpi-suggestions" style={bodyStyle()}>Suggested indicators are listed above and remain unapproved.</p>
+              ) : null}
+              {managementPane === "actions" ? (
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "0.4rem" }}>
+                  {(managementSubject.actionItems ?? []).map((action) => (
+                    <button key={action.id} type="button" data-testid={`nexora-advisor-action-${action.id}`} onClick={() => onManagementAction?.(action)} style={{ background: "transparent", color: cockpit.accent, border: `1px solid ${cockpit.border}`, borderRadius: "0.35rem", padding: "0.35rem 0.55rem", cursor: "pointer" }}>
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {(managementSubject || !subtleState) ? null : (
           <p
             data-testid="nexora-advisor-subject-state"
             style={{
@@ -323,9 +400,10 @@ export function NexoraAdvisorView({
           >
             {subtleState}
           </p>
-        ) : null}
+        )}
       </header>
 
+      {managementSubject ? null : <>
       {theatreGuidance == null && composed.isOverview &&
       intelligenceExperience?.presentation.topPriorityLabel ? (
         <section
@@ -379,7 +457,7 @@ export function NexoraAdvisorView({
         </section>
       ) : null}
 
-      {composed.situation ? (
+      {managementSubject ? null : composed.situation ? (
         <section data-testid="nexora-advisor-situation">
           <p style={sectionLabelStyle()}>
             {intelligenceExperience?.presentation.situationTitle ??
@@ -950,6 +1028,7 @@ export function NexoraAdvisorView({
           ) : null}
         </details>
       ) : null}
+      </>}
     </div>
   );
 }

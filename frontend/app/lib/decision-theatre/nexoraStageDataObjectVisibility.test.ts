@@ -31,6 +31,7 @@ import {
 import { BUSINESS_DEMO_WORKSPACE_ID, DEMO_WORKSPACE_ID } from "../workspace/workspaceRegistryContract.ts";
 import {
   NEXORA_DATA_OBJECT_STAGE_APPEARANCE,
+  resolveCsvStageShape,
   resolveNexoraDataObjectTokenMaterial,
 } from "./nexoraDataObjectStageAppearance.ts";
 import { projectCsvImportAsDecisionTheatreDataObject } from "./nexoraDecisionTheatreDataObjectProjection.ts";
@@ -39,6 +40,7 @@ import {
   projectNexoraDecisionTheatreDataObjectsToStage,
   resolveDataObjectStageCaption,
 } from "./nexoraDecisionTheatreDataObjectStageProjection.ts";
+import { layoutStageCaptions } from "./stageCaptionScreenPlacement.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -111,6 +113,13 @@ test("the Data Object token keeps the hex and raises contrast without a primary-
   assert.match(renderer, /onClick=\{select\}/);
   assert.doesNotMatch(renderer, /#1a2430/);
   assert.match(renderer, /sourceType === "csv"/);
+  assert.match(renderer, /resolveCsvStageShape/);
+  const day = resolveCsvStageShape("day");
+  const night = resolveCsvStageShape("night");
+  assert.ok(luminance("#e8eef5") - luminance(day.body) > 0.35);
+  assert.ok(luminance(night.body) - luminance(background) > 0.45);
+  assert.ok(Math.abs(luminance(day.page) - luminance(day.body)) > 0.5);
+  assert.ok(Math.abs(luminance(night.page) - luminance(night.body)) > 0.5);
 });
 
 test("zero primary bodies and one Data Object stay separate counts", () => {
@@ -145,6 +154,7 @@ test("zero primary bodies and one Data Object stay separate counts", () => {
   assert.equal(csv.canonicalKind, "data-source");
   assert.equal(product.canonicalKind, "PRODUCT");
   assert.equal(formatStageInventoryReadout(inventory), "0 Management subjects · 1 Data source · 1 Organizational object");
+  assert.equal(formatStageInventoryReadout(inventory, 2), "0 Management subjects · 2 Data sources hidden · 1 Organizational object");
   assert.equal(formatNexoraMvpStagePopulationBadge(management), "On Stage · 0");
 });
 
@@ -165,7 +175,9 @@ test("distinct authorized Data Objects are counted once and foreign ids stay out
     [first.id, second.id],
   );
   assert.equal(countNexoraStageVisibleDataObjects(projected.participants), 2);
-  assert.equal(projected.participants[0]?.presentation.labelSide, "top-right");
+  const sides = projected.participants.map((entry) => entry.presentation.labelSide);
+  assert.ok(sides.every((side) => side === "top-right" || side === "top"));
+  assert.ok(sides.includes("top-right"));
 });
 
 test("a dataset referenced only by Executive is absent on another deck", () => {
@@ -266,6 +278,56 @@ test("rendered caption and obstacle measurement share top-right", () => {
   const stage = readFileSync(join(here, "../../executive/nex-mvp/stage/Nexora3DExecutiveStage.tsx"), "utf8");
   assert.match(stage, /side: participant\.presentation\.labelSide/);
   assert.doesNotMatch(stage, /side: "bottom"/);
+  const painted = readFileSync(join(here, "../../executive/nex-mvp/stage/NexoraStageDataObject.tsx"), "utf8");
+  assert.match(painted, /placedCaption\?\.x/);
+  assert.doesNotMatch(painted, /labelWorldOffsetX/);
+});
+
+test("saved positions stay put while close shapes and labels keep separate space", () => {
+  resetCsvRealDataImportStoreForTests();
+  const left = commit("alpha.csv", "alpha-source");
+  const right = commit("beta.csv", "beta-source");
+  const projected = projectNexoraDecisionTheatreDataObjectsToStage({
+    dataObjects: [left, right],
+    visibleDataObjectIds: [left.id, right.id],
+    selectedDataObjectId: null,
+    businessFocusId: null,
+    stageObjects: [],
+    spatialPositions: {
+      [left.id]: { x: -0.4, y: -1.72 },
+      [right.id]: { x: 0.45, y: -1.72 },
+    },
+  });
+  assert.deepEqual(projected.participants[0]?.presentation.targetPosition, [-0.4, -1.72, 0]);
+  assert.deepEqual(projected.participants[1]?.presentation.targetPosition, [0.45, -1.72, 0]);
+  const distance = 0.85;
+  for (const entry of projected.participants) {
+    assert.ok((entry?.presentation.scale ?? 1) * 1.06 + 0.2 <= distance + 0.02);
+  }
+  assert.equal(projected.participants[0]?.presentation.labelWorldOffsetY, resolveDataObjectStageCaption({
+    dataObject: left,
+    ownerX: -0.4,
+    ownerY: -1.72,
+    side: "top-right",
+    scale: projected.participants[0]?.presentation.scale,
+  }).offsetY);
+  const screen = layoutStageCaptions({
+    items: [
+      { id: left.id, body: { left: 200, top: 320, width: 48, height: 48 }, captionWidth: 140, captionHeight: 40, selected: false },
+      { id: right.id, body: { left: 280, top: 320, width: 48, height: 48 }, captionWidth: 140, captionHeight: 40, selected: false },
+    ],
+    obstacles: [],
+    viewport: { left: 0, top: 0, width: 1000, height: 700 },
+  });
+  assert.equal(screen.length, 2);
+  const [first, second] = screen;
+  assert.ok(first && second);
+  const separated = first.rect.left + first.rect.width <= second.rect.left
+    || second.rect.left + second.rect.width <= first.rect.left
+    || first.rect.top + first.rect.height <= second.rect.top
+    || second.rect.top + second.rect.height <= first.rect.top;
+  assert.equal(separated, true);
+  assert.ok(first.gapToBody <= 32 || second.gapToBody <= 32);
 });
 
 test("visibility presentation does not commit, reassign, or remove data", () => {

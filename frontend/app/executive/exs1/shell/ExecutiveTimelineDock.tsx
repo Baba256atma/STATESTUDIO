@@ -139,7 +139,7 @@ export function ExecutiveTimelineDock({
               textTransform: "uppercase",
             }}
           >
-            <span style={{ color: cockpit.lowMuted }}>Period</span>
+            <span style={{ color: cockpit.lowMuted }}>Timeline</span>
             <span style={{ color: cockpit.accent }}>{collapsedLabel}</span>
           </summary>
           <div

@@ -62,19 +62,18 @@ export function NexoraStageInteractionBreadcrumb({
       aria-label="Stage navigation trail"
       style={{
         position: "relative",
-        flex: "1 1 16rem",
-        minWidth: "12rem",
+        flex: "0 1 auto",
+        minWidth: 0,
         maxWidth: "100%",
         zIndex: 1,
         display: "flex",
         flexWrap: "wrap",
         alignItems: "center",
-        gap: "0.4rem",
-        padding: "0.3rem 0.55rem",
+        gap: "0.35rem",
+        padding: "0.22rem 0.45rem",
         borderRadius: cockpit.radius.md,
         border: `1px solid ${cockpit.border}`,
-        background: "var(--nx-bg-hud)",
-        backdropFilter: "blur(8px)",
+        background: "transparent",
         pointerEvents: "auto",
       }}
     >

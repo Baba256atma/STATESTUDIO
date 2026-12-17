@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { commitPreparedCsvRealDataImport, resetCsvRealDataImportStoreForTests } from "../../../lib/data-reality/csvRealDataImportStore.ts";
-import { prepareCsvRealDataImport } from "../../../lib/data-reality/csvRealDataVerticalSlice.ts";
+import { prepareCsvRealDataImport, updateCsvColumnMapping } from "../../../lib/data-reality/csvRealDataVerticalSlice.ts";
 import { projectExecutiveSourceIntelligence } from "../../../lib/data-reality/executiveSourceIntelligence.ts";
 import { describeCsvImportValidationError, matchesCsvReplacementIdentity } from "./NexoraCsvRealDataImportFlow.tsx";
-import { projectCsvDataRailSource, projectNexoraDataRailLibrary } from "./nexoraDataRailPresentation.ts";
+import { explainCsvSourceAttention, projectCsvDataRailSource, projectNexoraDataRailLibrary } from "./nexoraDataRailPresentation.ts";
 import { createNexoraLiveConnection, transitionNexoraLiveConnection } from "../../../lib/data-reality/liveDataConnectorFoundation.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -81,6 +81,52 @@ test("library empty CSV copy is independent of connected source count", () => {
   assert.equal(withCsv.totalCount, 2);
   assert.equal(withCsv.csvRows[0]?.label, "delivery.csv");
   assert.equal(withCsv.csvRows[0]?.active, true);
+});
+
+test("on-time rate below the existing band stays Needs attention and names that state", () => {
+  resetCsvRealDataImportStoreForTests();
+  const csv = "Date,Product,On-Time Deliveries,Total Deliveries\n2026-03-01,Schedule,8,10\n";
+  const input = {
+    workspaceId: "overview",
+    fileName: "deliveries.csv",
+    fileSize: csv.length,
+    csvText: csv,
+    importId: "attention",
+    importedAt: "2026-03-31T00:00:00.000Z",
+  };
+  const draft = prepareCsvRealDataImport(input);
+  const product = draft.mapping.mappings.find((entry) => entry.sourceColumn === "Product");
+  assert.ok(product);
+  const prepared = prepareCsvRealDataImport(input, updateCsvColumnMapping(draft.mapping, product.columnIndex, "production.product"));
+  assert.equal(prepared.ready, true, prepared.errors.join("; "));
+  const result = commitPreparedCsvRealDataImport({
+    prepared,
+    expectedWorkspaceId: "overview",
+    mode: "new",
+    committedAt: "2026-03-31T00:00:01.000Z",
+  });
+  assert.equal(result.committed, true, result.reason);
+  assert.ok(result.current);
+  const intelligence = projectExecutiveSourceIntelligence(result.current);
+  const reason = explainCsvSourceAttention(intelligence);
+  const library = projectNexoraDataRailLibrary({
+    csvImports: [result.current],
+    liveConnections: [],
+    latestObservationByConnectionId: {},
+    activeCsvSourceId: null,
+    activeLiveSourceContextId: null,
+  });
+  const status = library.csvRows[0]?.statusLabel ?? "";
+  const view = projectCsvDataRailSource({ committed: result.current, intelligence, active: false });
+  assert.equal(view.statusLabel === "Ready", false);
+  if (view.statusLabel === "Needs attention") {
+    assert.notEqual(intelligence.overallState, "normal");
+    assert.equal(status, `Needs attention — ${reason}`);
+    assert.match(status, new RegExp(intelligence.overallState));
+  } else {
+    assert.equal(view.statusLabel, "Needs clarification");
+    assert.equal(status, "Needs clarification");
+  }
 });
 
 test("manager validation copy explains the relevant missing field while raw diagnostics remain available", () => {

@@ -37,7 +37,7 @@ const entries = Object.freeze([
   Object.freeze({ category: "changes-since-visit" as const, count: 2, objectIds: Object.freeze(["obj-capacity"]), isSemanticObject: false as const, isActive: false, collectionKind: "productivity" as const }),
 ]);
 
-test("ORG:8 compact navigation orders Hm → NMI → Dt → Jn → More", () => {
+test("ORG:8 compact navigation keeps NMI inside More", () => {
   const html = renderToStaticMarkup(
     React.createElement(ExecutiveLeftNav, {
       active: "Home",
@@ -47,10 +47,14 @@ test("ORG:8 compact navigation orders Hm → NMI → Dt → Jn → More", () => 
       onToggleNmi: () => undefined,
     }),
   );
-  const positions = ["executive-nav-home", "executive-nav-nmi", "executive-nav-data", "executive-nav-journal", "executive-nav-more"].map((token) => html.indexOf(token));
+  const positions = ["executive-nav-home", "executive-nav-data", "executive-nav-journal", "executive-nav-more"].map((token) => html.indexOf(token));
   assert.ok(positions.every((position) => position >= 0));
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right));
+  const moreAt = html.indexOf('data-testid="executive-nav-more"');
+  const nmiAt = html.indexOf('data-testid="executive-nav-nmi"');
+  assert.ok(nmiAt > moreAt);
   assert.match(html, /data-testid="executive-nav-nmi"[^>]*aria-pressed="false"/);
+  assert.match(html, /title="Open NMI"/);
 });
 
 test("ORG:8 NMI open state is a presentation control on the same compact rail", () => {

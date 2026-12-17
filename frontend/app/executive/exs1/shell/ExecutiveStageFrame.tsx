@@ -11,6 +11,8 @@ type Props = {
    * the navigation trail, and View.
    */
   readonly stageHeader?: ReactNode | null;
+  /** Scene identity and camera status. Stays inside the visualization column. */
+  readonly stageFooter?: ReactNode | null;
   /**
    * Stage-associated control mount.
    * Defaults to EXS Mode Selector. Pass MVP Workspace Dial mount (or null)
@@ -27,6 +29,7 @@ export function ExecutiveStageFrame({
   children,
   overlay,
   stageHeader = null,
+  stageFooter = null,
   stageControls,
   guidedAttentionCue = null,
 }: Props) {
@@ -65,11 +68,13 @@ export function ExecutiveStageFrame({
           style={{
             flex: "0 0 auto",
             display: "flex",
-            flexWrap: "wrap",
+            flexWrap: "nowrap",
             alignItems: "center",
-            columnGap: "0.85rem",
-            rowGap: "0.35rem",
-            padding: "0.35rem 0.75rem",
+            columnGap: "0.7rem",
+            rowGap: "0.28rem",
+            minHeight: "3.25rem",
+            padding: "0.35rem 1rem",
+            overflowX: "auto",
             minWidth: 0,
             position: "relative",
             zIndex: 4,
@@ -90,7 +95,28 @@ export function ExecutiveStageFrame({
         }}
       >
         {children}
-        {controls}
+        {controls != null ? (
+          <div
+            data-testid="executive-stage-controls"
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 5,
+              pointerEvents: "none",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: "0.35rem",
+              padding: "0.35rem 0.65rem",
+              boxSizing: "border-box",
+              minWidth: 0,
+              maxHeight: "100%",
+              overflow: "auto",
+            }}
+          >
+            {controls}
+          </div>
+        ) : null}
         {overlay ? (
           <div
             data-testid="executive-stage-overlay"
@@ -105,6 +131,7 @@ export function ExecutiveStageFrame({
           </div>
         ) : null}
       </div>
+      {stageFooter}
     </section>
   );
 }

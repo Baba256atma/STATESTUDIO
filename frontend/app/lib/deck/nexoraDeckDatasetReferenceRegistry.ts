@@ -261,7 +261,20 @@ export function removeDatasetReference(input: {
     references: Object.freeze(snapshot.references.filter((reference) => !sameReference(reference, workspaceId, deckId, datasetId))),
   }));
   if (!committed.ok) return committed;
+  notifyDeckDatasetDetachment(Object.freeze({ workspaceId, deckId, datasetId }));
   return Object.freeze({ ok: true, value: existing, snapshot });
+}
+
+type DeckDatasetDetachment = Readonly<{ workspaceId: string; deckId: string; datasetId: string }>;
+const deckDatasetDetachmentListeners = new Set<(notice: DeckDatasetDetachment) => void>();
+
+export function subscribeDeckDatasetDetachment(listener: (notice: DeckDatasetDetachment) => void): () => void {
+  deckDatasetDetachmentListeners.add(listener);
+  return () => deckDatasetDetachmentListeners.delete(listener);
+}
+
+function notifyDeckDatasetDetachment(notice: DeckDatasetDetachment): void {
+  for (const listener of deckDatasetDetachmentListeners) listener(notice);
 }
 
 export function dropDatasetReferences(workspaceIdInput: string, datasetId: string): DeckDatasetReferenceResult<number> {

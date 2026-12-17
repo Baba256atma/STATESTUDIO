@@ -4,12 +4,13 @@ import test from "node:test";
 import {
   clampStageCardPosition,
   closeStageCard,
-  focusStageCard,
   maximizeStageCard,
   minimizeStageCard,
   moveStageCard,
   openStageCard,
+  placeStageCardsClearOfChart,
   reconcileStageCardViewport,
+  stageParetoReservedRect,
   restoreStageCard,
   retainStageCards,
   stageCardHeaderDragAllowed,
@@ -74,14 +75,34 @@ test("drag changes card coordinates and clamps the header into the viewport", ()
   assert.equal(resized[0]!.position.x <= 800 - 44, true);
 });
 
-test("overview does not close cards, and a second object stacks above the first", () => {
+test("opening another card keeps one expanded card", () => {
   const first = openStageCard([], { scopeKey: scopeA, objectId: "csv:production" });
   const both = openStageCard(first, { scopeKey: scopeA, objectId: "org:cost" });
   assert.equal(both.filter((card) => card.open).length, 2);
-  assert.equal(both[both.length - 1]?.objectId, "org:cost");
-  assert.equal(both[both.length - 1]!.zIndex > both[0]!.zIndex, true);
-  const focused = focusStageCard(both, both[0]!.cardId);
-  assert.equal(focused[focused.length - 1]?.objectId, "csv:production");
+  assert.equal(both.filter((card) => card.status === "normal").length, 1);
+  assert.equal(both.find((card) => card.objectId === "org:cost")?.status, "normal");
+  assert.equal(both.find((card) => card.objectId === "csv:production")?.status, "minimized");
+  const switched = openStageCard(both, { scopeKey: scopeA, objectId: "csv:production" });
+  assert.equal(switched.find((card) => card.objectId === "csv:production")?.status, "normal");
+  assert.equal(switched.find((card) => card.objectId === "org:cost")?.status, "minimized");
+});
+
+test("an active Pareto chart keeps the expanded card out of its reserved area", () => {
+  const opened = openStageCard([], { scopeKey: scopeA, objectId: "csv:production" });
+  const covering = moveStageCard(opened, opened[0]!.cardId, { x: 40, y: 360 }, { width: 1400, height: 900 });
+  const cleared = placeStageCardsClearOfChart(covering, { width: 1400, height: 900 }, true);
+  const card = cleared[0]!;
+  const reserved = stageParetoReservedRect({ width: 1400, height: 900 });
+  const overlaps = card.status !== "minimized"
+    && card.position.x < reserved.x + reserved.width
+    && card.position.x + 352 > reserved.x
+    && card.position.y < reserved.y + reserved.height
+    && card.position.y + 200 > reserved.y;
+  assert.equal(overlaps, false);
+  const narrow = placeStageCardsClearOfChart(opened, { width: 800, height: 700 }, true);
+  assert.equal(narrow[0]?.status, "minimized");
+  assert.equal(narrow[0]?.open, true);
+  assert.equal(placeStageCardsClearOfChart(opened, { width: 800, height: 700 }, false), opened);
 });
 
 test("workspace, deck, and demo profile scopes do not share cards", () => {

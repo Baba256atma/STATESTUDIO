@@ -65,8 +65,8 @@ import { ensureCsvMvpDemoBootstrap } from "@/app/lib/data-reality/csvRealDataMvp
 import { deckIdentityForDemoProfile, NEXORA_EXECUTIVE_DECK_ID } from "@/app/lib/deck/nexoraDeckIdentityContract";
 import { ensureManagerExecutiveDeck, managerDeckWorkspaceEligible } from "@/app/lib/deck/nexoraDeckRegistryAuthority";
 import { listManagerDeckDatasetIds } from "@/app/lib/deck/nexoraDeckDatasetReferenceAuthority";
-import { recognizesNexoFamilyAdvisorInquiry } from "@/app/lib/nexo-family/nexoFamilyAdvisorRoute";
-import { resolveDeckStageProjection, retainDeckStageSelection } from "@/app/lib/deck/nexoraDeckStageProjection";
+import { answerExistingAnalyticalFollowUp, answerUnsupportedAnalyticalRequest, recognizesNexoFamilyAdvisorInquiry } from "@/app/lib/nexo-family/nexoFamilyAdvisorRoute";
+import { resolveDeckStageCatalogMode, resolveDeckStageProjection, retainDeckStageSelection } from "@/app/lib/deck/nexoraDeckStageProjection";
 import { getDeckDatasetReferenceSnapshot, recoverDeckDatasetReferencesFromStorage, subscribeDeckDatasetReferences } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { getDeckRegistrySnapshot, recoverDeckRegistryFromStorage, subscribeDeckRegistry } from "@/app/lib/deck/nexoraDeckRegistry";
 import { demoProfileImportPrefix, isDemoProfileId, MANUFACTURING_DEMO_PROFILE_ID, PROJECT_DEMO_PROFILE_ID } from "@/app/lib/demo-profile/demoProfileContract";
@@ -319,6 +319,7 @@ import { projectManagerObjectConversationalSubjects } from "@/app/lib/manager-ob
 import {
   followUpSubjectReference,
   stageParticipantFocusId,
+  usesVisibleOrganizationalSubject,
   type NexoraRuntimeSubjectReference,
 } from "@/app/lib/manager-object/nexoraSubjectReference";
 import {
@@ -412,6 +413,11 @@ import {
 import {
   projectNexoraDecisionTheatreDataObjectsToStage,
 } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectStageProjection.ts";
+import {
+  readStageDataSourceVisibility,
+  writeStageDataSourceVisibility,
+} from "@/app/lib/decision-theatre/stageDataSourceVisibility.ts";
+import { stableVisibleStagePositions } from "@/app/lib/decision-theatre/stageCaptionScreenPlacement.ts";
 import { answerNexoraDecisionTheatreDataObjectInquiry } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectAdvisor.ts";
 import { isStageMembershipQuestion } from "@/app/lib/manager-object/nexoraNxa5Fix4StageContextIntelligence.ts";
 import { analyzeCsvSourceRemovalImpact } from "@/app/lib/data-reality/csvSourceRemovalImpact.ts";
@@ -467,6 +473,12 @@ import {
 import {
   assessSceneOrgSavedSceneOpen,
   listSceneOrgSavedScenesForDeck,
+  savedSceneNameTaken,
+  savedSceneRecordLayoutKey,
+  savedSceneSpatialLayoutKey,
+  scenePresentationIsModified,
+  selectAutomaticDefaultScene,
+  type SavedScenePersistenceResult,
   listSceneOrgSavedScenesForManagerWorkspace,
   resolveDeckSavedSceneRestoration,
   resolveSceneOrgSavedSceneAccess,
@@ -503,6 +515,10 @@ import {
 } from "@/app/lib/scene-org/decisionSolarProjection";
 import {
   decisionDomainRevision,
+  listDecisionGoals,
+  listDecisionScenarios,
+  listExecutionPlans,
+  listManagerDecisions,
   subscribeDecisionDomain,
 } from "@/app/lib/scene-org/canonicalDecisionDomain";
 import {
@@ -526,6 +542,19 @@ import {
 } from "@/app/lib/scene-org/canonicalTopologyPresentation";
 import { NexoraOrganizationalObjectControls } from "./stage/NexoraOrganizationalObjectControls";
 import { NexoraDecisionDomainControls } from "./stage/NexoraDecisionDomainControls";
+import { NexoraDecisionGoalStageCard } from "./stage/NexoraDecisionGoalStageCard";
+import { NexoraStageIntelligenceNav } from "./stage/NexoraStageIntelligenceNav";
+import { NexoraExecutiveStageFooter } from "./stage/NexoraExecutiveStageFooter";
+import {
+  projectAdvisorManagementSubject,
+  readAdvisorGoalBrief,
+  readAdvisorObjectBrief,
+  readAdvisorProblemLinks,
+  stampAdvisorTurnMessages,
+  type AdvisorManagementSurface,
+} from "@/app/lib/nex-mvp/nexoraAdvisorManagementContext";
+import { NexoraManagementWorkflowBar } from "./problem/NexoraManagementWorkflowBar";
+import { ProblemManagementWorkspace } from "./problem/ProblemManagementWorkspace";
 import {
   canonicalObjectRevision,
   getCanonicalObject,
@@ -963,13 +992,11 @@ export function NexoraExecutiveShell({
     ...deckStageProjection.objects.map((object) => object.identity.objectId),
     ...deckOrganizationalObjects.map((object) => object.canonicalObjectId),
   ]), [deckOrganizationalObjects, deckStageProjection.objects]);
-  const deckStageCatalogMode = !managerDecksEligible
-    ? "demo"
-    : deckStageProjection.status === "loading"
-      ? "loading"
-      : deckStageProjection.objects.length > 0
-        ? "projected"
-        : "empty";
+  const deckStageCatalogMode = resolveDeckStageCatalogMode({
+    eligible: managerDecksEligible,
+    projection: deckStageProjection,
+    organizationalObjectCount: deckOrganizationalObjects.length,
+  });
   const [activeLiveObservation, setActiveLiveObservation] =
     useState<NexoraLiveCommittedObservation | null>(null);
   const [sourceAdvisorContext, setSourceAdvisorContext] =
@@ -1249,6 +1276,8 @@ export function NexoraExecutiveShell({
 
   const resolvedUiTheme = resolveThemeMode(theme, prefersDark);
   const [activeNav, setActiveNav] = useState<ExecutiveNavId>("Home");
+  const [sidebarFocus, setSidebarFocus] = useState<"home" | "goals" | "timeline" | "data" | "objects" | "settings" | null>("home");
+  const [deckOpenRequest, setDeckOpenRequest] = useState(0);
   const [nmiPanelOpen, setNmiPanelOpen] = useState(false);
   const [detailLaunchReference, setDetailLaunchReference] =
     useState<ReturnType<typeof createSceneOrgCanonicalReference> | null>(null);
@@ -1259,9 +1288,18 @@ export function NexoraExecutiveShell({
     Object.freeze([]),
   );
   const [savedSceneConflict, setSavedSceneConflict] = useState<string | null>(null);
+  const [sceneSavedNotice, setSceneSavedNotice] = useState(false);
+  const [leavePrompt, setLeavePrompt] = useState<null | {
+    title: string;
+    afterSave: "continue" | "stay";
+    commit: () => void;
+  }>(null);
+  const defaultRestoreContextRef = useRef<string | null>(null);
+  const explicitSceneRequestRef = useRef(false);
   const [savedSceneReload, setSavedSceneReload] = useState(0);
   const savedScenesRef = useRef(savedScenes);
   savedScenesRef.current = savedScenes;
+  const sceneSaveOutcomeRef = useRef<SavedScenePersistenceResult | null>(null);
   const managerSavedScenes = useMemo(() => {
     if (!managerDecksEligible) {
       return listSceneOrgSavedScenesForManagerWorkspace(savedScenes, dataWorkspaceId);
@@ -1380,10 +1418,25 @@ export function NexoraExecutiveShell({
     ) {
       setActiveSavedSceneId(null);
       setSavedSceneRestoration(null);
+      setSceneSavedNotice(false);
     }
   }, [activeSavedSceneId, managerSavedScenes, savedSceneHydration.status]);
   const [explorerWidth, setExplorerWidth] = useState(300);
   const [advisorTab, setAdvisorTab] = useState<ExecutiveAdvisorTab>("Assist");
+  const [problemAdvisorContext, setProblemAdvisorContext] = useState<{
+    readonly workspaceId: string;
+    readonly deckId: string | null;
+    readonly pending: number;
+    readonly active: number;
+    readonly history: number;
+    readonly selected: { readonly id: string; readonly title: string; readonly status: string } | null;
+  } | null>(null);
+  const advisorVisibleSubjectRef = useRef<{ id: string; title: string; canonicalObjectId: string | null } | null>(null);
+  const analyticalSelectedSourceRef = useRef<string | null>(null);
+  const retainedParetoRef = useRef<
+    import("@/app/lib/director/nexoParetoDirectorPresentation").NexoParetoDirectorPresentation | null
+  >(null);
+  const [objectAdvisorSelection, setObjectAdvisorSelection] = useState<string | null>(null);
   const [packageTabSession, setPackageTabSession] = useState(
     createEmptySceneOrgRightPackageTabSession,
   );
@@ -1950,6 +2003,7 @@ export function NexoraExecutiveShell({
     activeCsvImport?.sourceContextId ??
     activeLiveObservation?.sourceContextId ??
     null;
+  analyticalSelectedSourceRef.current = detailSourceId;
   const detailWorkspaceTarget = useMemo(() => {
     if (detailLaunchReference) return detailLaunchReference;
     if (detailSourceId == null) return emptySceneOrgDetailReference();
@@ -2288,6 +2342,46 @@ export function NexoraExecutiveShell({
     for (const connected of impactAnalysis.preview.connectedObjects) roles.set(connected.objectId, "CONNECTED_OBJECT");
     return roles;
   }, [impactAnalysis, stageView]);
+  const [showDataSources, setShowDataSources] = useState(true);
+  const [stageVisibilityReady, setStageVisibilityReady] = useState(false);
+  const [rememberedStagePositions, setRememberedStagePositions] = useState<{
+    key: string;
+    positions: Readonly<Record<string, { readonly x: number; readonly y: number }>>;
+  }>({ key: "", positions: {} });
+  useEffect(() => {
+    setShowDataSources(readStageDataSourceVisibility(dataWorkspaceId, activeDeckId, managerDecksEligible));
+    setStageVisibilityReady(true);
+  }, [activeDeckId, dataWorkspaceId, managerDecksEligible]);
+  const stageOrderedIds = managerDecksEligible
+    ? [
+      ...authorizedCanonicalObjectIds,
+      ...decisionStageObjects.map((object) => object.id),
+      ...stagedDataObjectIds.filter((id) => csvDataObjects.some((object) => object.id === id)),
+    ]
+    : [...stagedDataObjectIds];
+  const stagePositionKey = `${dataWorkspaceId}|${spatialContextDeckId ?? ""}|${spatialContextDemo ?? ""}`;
+  const rememberedPositions = rememberedStagePositions.key === stagePositionKey
+    ? rememberedStagePositions.positions
+    : {};
+  const hiddenCsvIdList = showDataSources || !managerDecksEligible
+    ? []
+    : csvDataObjects.map((object) => object.id);
+  const stageVisibleIds = stageOrderedIds.filter((id) => !hiddenCsvIdList.includes(id));
+  const stagePositionPlan = stableVisibleStagePositions({
+    orderedIds: stageOrderedIds,
+    visibleIds: stageVisibleIds,
+    saved: sceneSpatialPositions,
+    remembered: rememberedPositions,
+  });
+  const rememberedSignature = JSON.stringify(stagePositionPlan.remembered);
+  useEffect(() => {
+    if (!stageVisibilityReady) return;
+    if (showDataSources !== readStageDataSourceVisibility(dataWorkspaceId, activeDeckId, managerDecksEligible)) return;
+    setRememberedStagePositions((current) => {
+      if (current.key === stagePositionKey && JSON.stringify(current.positions) === rememberedSignature) return current;
+      return { key: stagePositionKey, positions: JSON.parse(rememberedSignature) as typeof current.positions };
+    });
+  }, [activeDeckId, dataWorkspaceId, managerDecksEligible, rememberedSignature, showDataSources, stagePositionKey, stageVisibilityReady]);
   const dataObjectStage = useMemo(
     () => projectNexoraDecisionTheatreDataObjectsToStage({
       dataObjects: (managerDecksEligible ? [...csvDataObjects, ...organizationalStageObjects, ...decisionStageObjects] : csvDataObjects).map((object) => {
@@ -2306,7 +2400,7 @@ export function NexoraExecutiveShell({
       stageObjects: stageInteraction.scene.objects,
       sceneIntentKind: theatreProjection.sceneIntent.intentKind,
       ...(managerDecksEligible ? { labelSide: "top-right" as const } : {}),
-      spatialPositions: sceneSpatialPositions,
+      spatialPositions: stagePositionPlan.positions,
       graphEdges: deckRelationshipGraph?.relationships ?? [],
     }),
     [
@@ -2319,16 +2413,39 @@ export function NexoraExecutiveShell({
       organizationalStageObjects,
       managerDecksEligible,
       sceneSpatialPositions,
+      stagePositionPlan.positions,
+      stageVisibleIds,
       selectedDataObjectId,
       stagedDataObjectIds,
       stageInteraction.scene.objects,
       theatreProjection.sceneIntent.intentKind,
     ],
   );
+  useEffect(() => {
+    if (showDataSources || selectedDataObjectId == null) return;
+    const selected = dataObjectStage.participants.find((participant) => participant.dataObject.id === selectedDataObjectId);
+    if (selected?.dataObject.sourceType === "csv") setSelectedDataObjectId(null);
+  }, [dataObjectStage.participants, selectedDataObjectId, showDataSources]);
+  const hiddenDataSourceIds = useMemo(
+    () => showDataSources || !managerDecksEligible
+      ? []
+      : dataObjectStage.participants
+        .filter((participant) => participant.dataObject.sourceType === "csv")
+        .map((participant) => participant.dataObject.id),
+    [dataObjectStage.participants, managerDecksEligible, showDataSources],
+  );
+  const presentedDataObjectStage = useMemo(() => {
+    if (hiddenDataSourceIds.length === 0) return dataObjectStage;
+    const hidden = new Set(hiddenDataSourceIds);
+    return {
+      ...dataObjectStage,
+      participants: dataObjectStage.participants.filter((participant) => !hidden.has(participant.dataObject.id)),
+    };
+  }, [dataObjectStage, hiddenDataSourceIds]);
   const solarLayout = useMemo(() => {
     if (stageView !== ORGANIZATIONAL_SOLAR_VIEW) return null;
     return projectOrganizationalSolarLayout({
-      objectIds: dataObjectStage.participants.map((participant) => participant.dataObject.id),
+      objectIds: presentedDataObjectStage.participants.map((participant) => participant.dataObject.id),
       relationships: (deckRelationshipGraph?.relationships ?? []).map((relationship) => ({
         relationshipId: relationship.relationshipId,
         sourceObjectId: relationship.sourceObjectId,
@@ -2337,71 +2454,32 @@ export function NexoraExecutiveShell({
         direction: relationship.direction,
       })),
     });
-  }, [dataObjectStage, deckRelationshipGraph, stageView]);
-  useEffect(() => {
-    if (stageView !== ORGANIZATIONAL_SOLAR_VIEW || solarLayout == null) return;
-    const workspaceId = dataWorkspaceId;
-    const deckId = spatialContextDeckId;
-    const demoProfileId = spatialContextDemo;
-    setSceneSpatialSession((current) => {
-      const sameContext =
-        current.workspaceId === workspaceId &&
-        current.deckId === deckId &&
-        (current.demoProfileId ?? null) === demoProfileId;
-      const next = sameContext ? { ...current.positions } : {};
-      let changed = !sameContext;
-      const live = new Set(solarLayout.placements.map((placement) => placement.canonicalObjectId));
-      for (const objectId of Object.keys(next)) {
-        if (!live.has(objectId)) {
-          delete next[objectId];
-          changed = true;
-        }
-      }
-      for (const placement of solarLayout.placements) {
-        if (next[placement.canonicalObjectId]) continue;
-        next[placement.canonicalObjectId] = {
-          x: placement.position.x,
-          y: placement.position.y,
+  }, [deckRelationshipGraph, presentedDataObjectStage, stageView]);
+  const environmentDataObjectStage = useMemo(() => {
+    const placements = stageView === ORGANIZATIONAL_SOLAR_VIEW
+      ? (solarLayout?.placements ?? []).map((placement) => [placement.canonicalObjectId, placement.position] as const)
+      : stageView === DECISION_SOLAR_VIEW
+        ? decisionSolar.placements.map((placement) => [placement.id, placement.position] as const)
+        : [];
+    if (placements.length === 0) return presentedDataObjectStage;
+    const byId = new Map(placements);
+    return {
+      ...presentedDataObjectStage,
+      participants: presentedDataObjectStage.participants.map((participant) => {
+        const position = byId.get(participant.dataObject.id);
+        if (!position) return participant;
+        const plane = Object.freeze([position.x, position.y, 0] as const);
+        return {
+          ...participant,
+          presentation: {
+            ...participant.presentation,
+            overviewPosition: plane,
+            targetPosition: plane,
+          },
         };
-        changed = true;
-      }
-      if (!changed) return current;
-      return {
-        workspaceId,
-        deckId,
-        demoProfileId,
-        positions: next,
-        manualIds: sameContext ? current.manualIds.filter((id) => next[id] != null) : [],
-      };
-    });
-  }, [dataWorkspaceId, solarLayout, spatialContextDeckId, spatialContextDemo, stageView]);
-  useEffect(() => {
-    if (stageView !== DECISION_SOLAR_VIEW) return;
-    const workspaceId = dataWorkspaceId;
-    const deckId = spatialContextDeckId;
-    const demoProfileId = spatialContextDemo;
-    setSceneSpatialSession((current) => {
-      const sameContext =
-        current.workspaceId === workspaceId &&
-        current.deckId === deckId &&
-        (current.demoProfileId ?? null) === demoProfileId;
-      const next = sameContext ? { ...current.positions } : {};
-      let changed = !sameContext;
-      for (const placement of decisionSolar.placements) {
-        if (next[placement.id]) continue;
-        next[placement.id] = { x: placement.position.x, y: placement.position.y };
-        changed = true;
-      }
-      if (!changed) return current;
-      return {
-        workspaceId,
-        deckId,
-        demoProfileId,
-        positions: next,
-        manualIds: sameContext ? current.manualIds : [],
-      };
-    });
-  }, [dataWorkspaceId, decisionSolar, spatialContextDeckId, spatialContextDemo, stageView]);
+      }),
+    };
+  }, [decisionSolar.placements, presentedDataObjectStage, solarLayout, stageView]);
   const relationshipInspection = useMemo(() => {
     if (!managerDecksEligible || selectedDataObjectId == null || deckRelationshipGraph == null) return null;
     const authorizedIds = [...authorizedCanonicalObjectIds];
@@ -3100,22 +3178,6 @@ export function NexoraExecutiveShell({
       hierarchy: false,
       revalidation: "none",
     });
-    const solarRelationships = (deckRelationshipGraphRef.current?.relationships ?? []).map((relationship) => ({
-      relationshipId: relationship.relationshipId,
-      sourceObjectId: relationship.sourceObjectId,
-      targetObjectId: relationship.targetObjectId,
-      relationshipType: relationship.relationshipType,
-      direction: relationship.direction,
-    }));
-    const solarProposal = nextView === ORGANIZATIONAL_SOLAR_VIEW
-      ? Object.fromEntries(projectOrganizationalSolarLayout({
-        objectIds: context.visibleSpatial.map((object) => object.canonicalObjectId),
-        relationships: solarRelationships,
-      }).placements.map((placement) => [
-        placement.canonicalObjectId,
-        { x: placement.position.x, y: placement.position.y },
-      ]))
-      : null;
     setStageViewSession({
       workspaceId: dataWorkspaceIdRef.current,
       deckId: context.managerDecksEligible ? context.activeDeckId : null,
@@ -3143,7 +3205,7 @@ export function NexoraExecutiveShell({
       const merged = mergePresentationPositions({
         current: same ? current.positions : {},
         manualIds: same ? current.manualIds : [],
-        proposed: solarProposal,
+        proposed: null,
         action: "preserve",
       });
       return { workspaceId, deckId, demoProfileId, positions: merged.positions, manualIds: merged.manualIds };
@@ -3257,10 +3319,22 @@ export function NexoraExecutiveShell({
           setActiveNav("Journal");
           return "Showing recent recorded activity.";
         case "SAVE_SCENE": {
-          if (!sceneLabel) return "Name the scene you want to save.";
+          const recordSave = (result: SavedScenePersistenceResult, message: string) => {
+            sceneSaveOutcomeRef.current = result;
+            return message;
+          };
+          if (!sceneLabel) {
+            return recordSave(
+              { persisted: false, reason: "Enter a scene name before saving." },
+              "Name the scene you want to save.",
+            );
+          }
           const sceneContext = sceneDeckContextRef.current;
           if (sceneContext.managerDecksEligible && !sceneContext.deckActive) {
-            return "Choose an active Deck before saving a scene.";
+            return recordSave(
+              { persisted: false, reason: "Choose an active Deck before saving a scene." },
+              "Choose an active Deck before saving a scene.",
+            );
           }
           const catalogSubjectId = resolveSceneOrgSavedSceneCaptureId({
             focusedSubjectId: current.focusedSubject?.id ?? null,
@@ -3297,11 +3371,31 @@ export function NexoraExecutiveShell({
             : Object.freeze([]);
           const sceneOwnerId = readLiveExecutiveDataWorkspaceId();
           const ownerDeckId = sceneContext.managerDecksEligible ? sceneContext.activeDeckId : null;
+          const collectionOwner = {
+            managerWorkspaceId: sceneOwnerId,
+            ownerDeckId,
+            demoProfileId: sceneOwnerId === DEMO_WORKSPACE_ID ? storedDemoProfile : null,
+          };
+          const requestedUpdate = action.sceneId
+            ? savedScenesRef.current.find((candidate) =>
+              candidate.sceneId === action.sceneId && sameSceneOrgSavedSceneCollection(candidate, collectionOwner),
+            ) ?? null
+            : null;
+          if (!requestedUpdate && savedSceneNameTaken(
+            savedScenesRef.current,
+            sceneLabel,
+            { managerWorkspaceId: sceneOwnerId, ownerDeckId },
+          )) {
+            return recordSave(
+              { persisted: false, reason: "A scene with that name already exists in this deck. Choose another name." },
+              `A scene named ${sceneLabel} already exists in this deck.`,
+            );
+          }
           const requestedSceneId = `scene-${action.sceneName
             ?.toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-|-$/g, "")}`;
-          const sceneId = allocateSceneOrgSavedSceneId({
+          const sceneId = requestedUpdate?.sceneId ?? allocateSceneOrgSavedSceneId({
             requestedSceneId,
             scenes: savedScenesRef.current,
             managerWorkspaceId: sceneOwnerId,
@@ -3310,19 +3404,24 @@ export function NexoraExecutiveShell({
           });
           const capturedSpatial = captureSceneOrgSavedSceneSpatialState(sceneContext.visibleSpatial);
           if (!capturedSpatial.ok) {
-            return `I couldn't durably save ${sceneLabel}; the previous Saved Scenes are unchanged.`;
+            return recordSave(
+              { persisted: false, reason: "A stage position is outside the saved layout area, so the scene was not saved." },
+              `I couldn't durably save ${sceneLabel}; the previous Saved Scenes are unchanged.`,
+            );
           }
           const previousScene = savedScenesRef.current.find((candidate) => candidate.sceneId === sceneId);
+          const sceneName = previousScene && requestedUpdate ? previousScene.name : sceneLabel;
+          const sceneKind = previousScene?.kind === "DEFAULT_MANAGER" ? "DEFAULT_MANAGER" : "SAVED";
           const scene = createSceneOrgSavedScene({
             sceneId,
-            name: sceneLabel,
+            name: sceneName,
             revision: previousScene ? readSceneContentRevision(previousScene) : undefined,
-            kind: "SAVED",
+            kind: sceneKind,
             sceneIntentType: "manager-view",
             managerWorkspaceId: sceneOwnerId,
             ownerDeckId,
             demoProfileId: sceneOwnerId === DEMO_WORKSPACE_ID ? storedDemoProfile : null,
-            canonicalReferences: references,
+            canonicalReferences: previousScene ? previousScene.canonicalReferences : references,
             layout: {
               presentationDepth: current.presentationState,
               leftRegion: "management",
@@ -3344,47 +3443,74 @@ export function NexoraExecutiveShell({
               : null,
             topologyPresentation: sceneContext.topologyPresentation,
           });
+          const contextStillOwns = () =>
+            dataWorkspaceIdRef.current === sceneOwnerId &&
+            (!sceneContext.managerDecksEligible ||
+              sceneDeckContextRef.current.activeDeckId === ownerDeckId);
+          if (
+            previousScene
+            && previousScene.name === scene.name
+            && previousScene.kind === scene.kind
+            && savedSceneRecordLayoutKey(previousScene) === savedSceneRecordLayoutKey(scene)
+          ) {
+            if (contextStillOwns()) setActiveSavedSceneId(sceneId);
+            return recordSave(
+              { persisted: true },
+              `Saved ${scene.name} as view and canonical reference metadata.`,
+            );
+          }
           const nextScenes = Object.freeze([
             ...savedScenesRef.current.filter(
               (candidate) => candidate.sceneId !== sceneId,
             ),
             scene,
           ]);
-          const contextStillOwns = () =>
-            dataWorkspaceIdRef.current === sceneOwnerId &&
-            (!sceneContext.managerDecksEligible ||
-              sceneDeckContextRef.current.activeDeckId === ownerDeckId);
           if (!(deploymentMode === "hosted" && isCustomerHostedWorkspaceId(sceneOwnerId))) {
             const persistence = await coordinateWorkspaceMutation({ workspaceId: sceneOwnerId }, () => mergePersistSceneOrgSavedScenes([scene]));
             if (persistence.reason === "revision-conflict") {
               setSavedSceneConflict(SAVED_SCENE_STALE_MESSAGE);
-              return SAVED_SCENE_STALE_MESSAGE;
+              return recordSave({ persisted: false, reason: SAVED_SCENE_STALE_MESSAGE }, SAVED_SCENE_STALE_MESSAGE);
             }
             if (!persistence.persisted) {
-              return `I couldn't durably save ${sceneLabel}; the previous Saved Scenes are unchanged.`;
+              return recordSave(
+                { persisted: false, reason: "The scene could not be stored. Your name is unchanged. Try again." },
+                `I couldn't durably save ${sceneLabel}; the previous Saved Scenes are unchanged.`,
+              );
             }
             setSavedSceneConflict(null);
             const visibleScenes = persistence.scenes ?? nextScenes;
             savedScenesRef.current = visibleScenes;
             setSavedScenes(visibleScenes);
             if (contextStillOwns()) setActiveSavedSceneId(sceneId);
-            return `Saved ${sceneLabel} as view and canonical reference metadata.`;
+            return recordSave(
+              { persisted: true },
+              `Saved ${sceneLabel} as view and canonical reference metadata.`,
+            );
           }
           try {
             await saveHostedOperations(sceneOwnerId, {
               scenes: nextScenes.filter((candidate) => candidate.managerWorkspaceId === sceneOwnerId),
             });
           } catch {
-            return `I couldn't durably save ${sceneLabel}; the previous Saved Scenes are unchanged.`;
+            return recordSave(
+              { persisted: false, reason: "The scene could not be stored. Your name is unchanged. Try again." },
+              `I couldn't durably save ${sceneLabel}; the previous Saved Scenes are unchanged.`,
+            );
           }
           if (!contextStillOwns()) {
-            return `Saved ${sceneLabel} for its original Deck. The active Deck changed before it could open.`;
+            return recordSave(
+              { persisted: true },
+              `Saved ${sceneLabel} for its original Deck. The active Deck changed before it could open.`,
+            );
           }
           savedScenesRef.current = nextScenes;
           setSavedScenes(nextScenes);
           setActiveSavedSceneId(sceneId);
           setHostedOperationalPhase("ready");
-          return `Saved ${sceneLabel} as view and canonical reference metadata.`;
+          return recordSave(
+            { persisted: true },
+            `Saved ${sceneLabel} as view and canonical reference metadata.`,
+          );
         }
         case "SHOW_SAVED_SCENES": {
           const sceneOwnerId = readLiveExecutiveDataWorkspaceId();
@@ -3687,32 +3813,54 @@ export function NexoraExecutiveShell({
   const onSubmitConversationalUtterance = useCallback(
     async (utterance: string, subjectReference?: NexoraRuntimeSubjectReference | null) => {
       const requestScope = advisorManagementScopeRef.current;
+      const askedSubject = advisorVisibleSubjectRef.current;
       const setConversationalMessages = (
         update:
           | readonly NexoraConversationalMessage[]
           | ((current: readonly NexoraConversationalMessage[]) => readonly NexoraConversationalMessage[]),
       ) => {
-        writeAdvisorMessages(requestScope, update);
+        writeAdvisorMessages(requestScope, (current) => {
+          const next = typeof update === "function" ? update(current) : update;
+          return stampAdvisorTurnMessages(current, next, askedSubject);
+        });
       };
       const trimmed = utterance.trim();
       if (!trimmed || conversationalProcessingRef.current) return;
-      const carriedSubject = subjectReference ?? followUpSubjectReference({
+      const rememberedSubject = subjectReference ?? followUpSubjectReference({
         utterance: trimmed,
         remembered: latestAskedSubjectRef.current,
         workspaceId: dataWorkspaceIdRef.current,
         deckId: sceneDeckContextRef.current.activeDeckId,
       });
+      const visibleObjectId = advisorVisibleSubjectRef.current?.canonicalObjectId ?? null;
+      const visibleObjectSubject = !rememberedSubject
+        && visibleObjectId
+        && usesVisibleOrganizationalSubject(trimmed)
+        ? Object.freeze({
+          workspaceId: dataWorkspaceIdRef.current,
+          deckId: sceneDeckContextRef.current.activeDeckId,
+          kind: "organizational-object" as const,
+          canonicalObjectId: visibleObjectId,
+          sourceId: null,
+          label: advisorVisibleSubjectRef.current?.title ?? "Object",
+          intent: "explain" as const,
+        })
+        : null;
+      const carriedSubject = rememberedSubject ?? visibleObjectSubject;
       if (subjectReference) latestAskedSubjectRef.current = subjectReference;
       const deckId = sceneDeckContextRef.current.activeDeckId;
       const deckDatasetIds = deckId
         ? listManagerDeckDatasetIds(dataWorkspaceIdRef.current, deckId).filter((id) => id.startsWith("csv:"))
         : [];
+      const selectedSourceId = analyticalSelectedSourceRef.current;
       const activeSourceId = activeCsvImport?.sourceContextId?.startsWith("csv:")
         && deckDatasetIds.includes(activeCsvImport.sourceContextId)
         ? activeCsvImport.sourceContextId
-        : deckDatasetIds.length === 1
-          ? deckDatasetIds[0]!
-          : null;
+        : selectedSourceId && deckDatasetIds.includes(selectedSourceId)
+          ? selectedSourceId
+          : deckDatasetIds.length === 1
+            ? deckDatasetIds[0]!
+            : null;
       const activeSource = activeSourceId
         ? getCsvRealDataImport(dataWorkspaceIdRef.current, activeSourceId)
         : null;
@@ -3744,6 +3892,37 @@ export function NexoraExecutiveShell({
         Object.freeze([...messages, managerMessage]).slice(-20),
       );
       try {
+        const retained = retainedParetoRef.current;
+        const namedCsv = /\.csv\b/i.test(trimmed);
+        const unsupported = answerUnsupportedAnalyticalRequest(trimmed);
+        if (unsupported) {
+          setConversationalMessages((messages) => Object.freeze([...messages, Object.freeze({
+            id: `${seed}-nexora`,
+            role: "nexora" as const,
+            text: unsupported,
+            status: "no-op" as const,
+          })]).slice(-20));
+          lastManagerUtteranceRef.current = trimmed;
+          return;
+        }
+        const followUp = answerExistingAnalyticalFollowUp({
+          presentation: retained,
+          utterance: trimmed,
+          workspaceId: dataWorkspaceIdRef.current,
+          deckId,
+        });
+        const deicticChart = followUp?.restoreChart === true && !namedCsv;
+        if (followUp && (!recognizesNexoFamilyAdvisorInquiry(trimmed) || deicticChart)) {
+          if (followUp.restoreChart && retained) setParetoPresentation(retained);
+          setConversationalMessages((messages) => Object.freeze([...messages, Object.freeze({
+            id: `${seed}-nexora`,
+            role: "nexora" as const,
+            text: followUp.text,
+            status: "no-op" as const,
+          })]).slice(-20));
+          lastManagerUtteranceRef.current = trimmed;
+          return;
+        }
         const semanticReply = resolveNcaCsvSemanticReply(managerObjectSessionRef.current, trimmed);
         const dataKind = classifyAdvisorDataConversation(trimmed);
         const contentOwnsPendingEscape = [
@@ -4018,6 +4197,7 @@ export function NexoraExecutiveShell({
           setVisualView(result.visualView);
         }
         setVisualizationRoute(result.visualizationRoute ?? null);
+        if (result.paretoDirectorPresentation) retainedParetoRef.current = result.paretoDirectorPresentation;
         setParetoPresentation(result.paretoDirectorPresentation ?? null);
         const acceptedVisualPresentation = nexoraMVPAcceptedVisualPresentationChanged(
           previousVisualView,
@@ -4807,6 +4987,7 @@ export function NexoraExecutiveShell({
         committedDatasets={stageCommittedDatasets}
         onInspect={setSelectedDataObjectId}
         kpiFocus={objectKpiFocus}
+        onAdvisorSelection={setObjectAdvisorSelection}
       />
     ) : explorerKind === "objects" ? (
       <div data-testid="nexora-explorer-content" style={{ padding: "0.85rem" }}>
@@ -4914,7 +5095,255 @@ export function NexoraExecutiveShell({
     .filter((record) => record.workspaceId === dataWorkspaceId)
     .map((record) => record.executionId)
     .join(",");
+  const activeSavedScene = managerSavedScenes.find((scene) => scene.sceneId === activeSavedSceneId) ?? null;
+  const currentSceneLayoutKey = savedSceneSpatialLayoutKey(
+    Object.fromEntries(dataObjectStage.participants.map((participant) => [
+      participant.dataObject.id,
+      {
+        x: participant.presentation.targetPosition[0],
+        y: participant.presentation.targetPosition[1],
+      },
+    ])),
+    stageView,
+  );
+  const spatialContextMatches =
+    sceneSpatialSession.workspaceId === dataWorkspaceId
+    && sceneSpatialSession.deckId === spatialContextDeckId
+    && (sceneSpatialSession.demoProfileId ?? null) === spatialContextDemo;
+  const sceneModified = scenePresentationIsModified({
+    savedLayoutKey: activeSavedScene ? savedSceneRecordLayoutKey(activeSavedScene) : null,
+    currentLayoutKey: currentSceneLayoutKey,
+    unsavedManualArrangement: activeSavedScene == null
+      && spatialContextMatches
+      && sceneSpatialSession.manualIds.length > 0,
+  });
   const hostedDefaultSceneId = managerSavedScenes.find((scene) => scene.kind === "DEFAULT_MANAGER")?.sceneId ?? "none";
+  useEffect(() => {
+    if (!sceneModified) return;
+    const onLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [sceneModified]);
+  useEffect(() => {
+    if (savedSceneHydration.status === "pending") return;
+    if (managerDecksEligible && (!csvHydrated || deckStageCatalogMode === "loading")) return;
+    const contextKey = `${dataWorkspaceId}|${managerDecksEligible ? activeDeckId ?? "" : ""}`;
+    if (defaultRestoreContextRef.current === contextKey) return;
+    const explicitSceneRequested = explicitSceneRequestRef.current;
+    defaultRestoreContextRef.current = contextKey;
+    explicitSceneRequestRef.current = false;
+    const preferred = selectAutomaticDefaultScene(managerSavedScenes, explicitSceneRequested);
+    if (!preferred) return;
+    void applyWorkspacePresentationAction({
+      action: "OPEN_SCENE",
+      sceneName: preferred.name,
+      sceneId: preferred.sceneId,
+      useCurrentReferent: false,
+    }, null);
+  }, [
+    activeDeckId,
+    applyWorkspacePresentationAction,
+    csvHydrated,
+    dataWorkspaceId,
+    deckStageCatalogMode,
+    managerDecksEligible,
+    managerSavedScenes,
+    savedSceneHydration.status,
+  ]);
+  const guardSceneLeave = (
+    title: string,
+    commit: () => void,
+    afterSave: "continue" | "stay" = "continue",
+  ) => {
+    if (!sceneModified) {
+      commit();
+      return;
+    }
+    setLeavePrompt({ title, afterSave, commit });
+  };
+  const saveActiveScene = async (): Promise<SavedScenePersistenceResult> => {
+    if (!activeSavedScene) {
+      return { persisted: false, reason: "Name the scene before saving." };
+    }
+    if (workspaceMutationsBlocked(dataWorkspaceId)) {
+      return { persisted: false, reason: "This workspace is not accepting changes, so the scene was not saved." };
+    }
+    sceneSaveOutcomeRef.current = null;
+    try {
+      await applyWorkspacePresentationAction({
+        action: "SAVE_SCENE",
+        sceneName: activeSavedScene.name,
+        sceneId: activeSavedScene.sceneId,
+        useCurrentReferent: true,
+      }, null);
+    } catch {
+      return { persisted: false, reason: "The scene could not be saved. Your layout is unchanged. Try again." };
+    }
+    const result = sceneSaveOutcomeRef.current ?? {
+      persisted: false as const,
+      reason: "The scene could not be saved. Your layout is unchanged. Try again.",
+    };
+    if (result.persisted) setSceneSavedNotice(true);
+    return result;
+  };
+  const advisorNavigation =
+    sidebarFocus === "goals" && application.workspace === "overview" && activeNav === "Home"
+      ? "goals" as const
+      : activeNav === "Data"
+        ? "data" as const
+        : activeNav === "Objects"
+          ? "objects" as const
+          : activeNav === "Journal"
+            ? "timeline" as const
+            : "home" as const;
+  const advisorObjectId = advisorNavigation === "objects"
+    ? objectAdvisorSelection
+    : selectedObject?.kind === "object"
+      ? selectedObject.id
+      : null;
+  const advisorObjectRecord = advisorObjectId
+    ? getCanonicalObject(dataWorkspaceId, advisorObjectId)
+    : null;
+  const advisorSourceId = selectedDataObjectSourceId
+    ?? (advisorNavigation === "data" ? dataRailSelectedSourceId : null);
+  const advisorCommittedSource = advisorSourceId
+    ? committedCsvImports.find((entry) =>
+      entry.sourceContextId === advisorSourceId && entry.workspaceId === dataWorkspaceId)
+    : null;
+  const advisorFocusId = activeDomainFocus?.recordId ?? null;
+  const advisorGoals = activeDeckId ? listDecisionGoals(dataWorkspaceId, activeDeckId) : [];
+  const advisorGoal = advisorGoals.find((goal) => goal.goalId === advisorFocusId) ?? null;
+  const advisorScenario = activeDeckId
+    ? listDecisionScenarios(dataWorkspaceId, activeDeckId).find((record) => record.scenarioId === advisorFocusId) ?? null
+    : null;
+  const advisorDecision = activeDeckId
+    ? listManagerDecisions(dataWorkspaceId, activeDeckId).find((record) => record.decisionId === advisorFocusId) ?? null
+    : null;
+  const advisorPlan = activeDeckId
+    ? listExecutionPlans(dataWorkspaceId, activeDeckId).find((record) => record.planId === advisorFocusId) ?? null
+    : null;
+  const advisorManagementSurface: AdvisorManagementSurface = {
+    kind: application.workspace,
+    workspaceId: dataWorkspaceId,
+    deckId: activeDeckId,
+    deckName: activeDeckName ?? null,
+    navigation: advisorNavigation,
+    object: advisorObjectRecord
+      ? {
+          id: advisorObjectRecord.canonicalObjectId,
+          name: advisorObjectRecord.displayName,
+          objectType: advisorObjectRecord.objectType,
+          responsibility: advisorObjectRecord.responsibility,
+          deckIds: advisorObjectRecord.deckIds,
+          lifecycleStatus: advisorObjectRecord.lifecycleStatus,
+        }
+      : null,
+    dataSource: advisorCommittedSource
+      ? {
+          sourceId: advisorCommittedSource.sourceContextId,
+          fileName: advisorCommittedSource.prepared.fileName,
+          workspaceId: advisorCommittedSource.workspaceId,
+        }
+      : null,
+    goal: advisorGoal
+      ? {
+          id: advisorGoal.goalId,
+          name: advisorGoal.name,
+          description: advisorGoal.description,
+          status: advisorGoal.lifecycleStatus,
+          deckId: advisorGoal.deckId,
+        }
+      : null,
+    goalsOnDeck: advisorGoals
+      .filter((goal) => goal.lifecycleStatus === "ACTIVE")
+      .map((goal) => ({ id: goal.goalId, name: goal.name, deckId: goal.deckId })),
+    scopeWorkspaceId: problemAdvisorContext?.workspaceId ?? null,
+    scopeDeckId: problemAdvisorContext?.deckId ?? null,
+    pending: problemAdvisorContext?.pending ?? 0,
+    active: problemAdvisorContext?.active ?? 0,
+    history: problemAdvisorContext?.history ?? 0,
+    selected: problemAdvisorContext?.selected ?? null,
+    scenario: advisorScenario
+      ? {
+          id: advisorScenario.scenarioId,
+          name: advisorScenario.name,
+          status: advisorScenario.lifecycleStatus,
+          deckId: advisorScenario.deckId,
+          description: advisorScenario.description,
+        }
+      : null,
+    decision: advisorDecision
+      ? {
+          id: advisorDecision.decisionId,
+          name: advisorDecision.name,
+          status: advisorDecision.lifecycleStatus,
+          deckId: advisorDecision.deckId,
+        }
+      : null,
+    plan: advisorPlan
+      ? {
+          id: advisorPlan.planId,
+          name: advisorPlan.name,
+          status: advisorPlan.lifecycleStatus,
+          deckId: advisorPlan.deckId,
+          description: advisorPlan.description,
+        }
+      : null,
+    objectBrief: advisorObjectRecord && advisorObjectRecord.lifecycleStatus === "ACTIVE" && activeDeckId && advisorObjectRecord.deckIds.includes(activeDeckId)
+      ? readAdvisorObjectBrief({
+          workspaceId: dataWorkspaceId,
+          deckId: activeDeckId,
+          object: {
+            id: advisorObjectRecord.canonicalObjectId,
+            name: advisorObjectRecord.displayName,
+            objectType: advisorObjectRecord.objectType,
+            responsibility: advisorObjectRecord.responsibility,
+            deckIds: advisorObjectRecord.deckIds,
+            lifecycleStatus: advisorObjectRecord.lifecycleStatus,
+          },
+          sources: committedCsvImports
+            .filter((entry) => entry.workspaceId === dataWorkspaceId)
+            .map((entry) => ({ sourceId: entry.sourceContextId, fileName: entry.prepared.fileName })),
+        })
+      : null,
+    goalBrief: advisorGoal && activeDeckId && application.workspace !== "problem"
+      ? readAdvisorGoalBrief({
+          workspaceId: dataWorkspaceId,
+          deckId: activeDeckId,
+          goalId: advisorGoal.goalId,
+          sources: committedCsvImports
+            .filter((entry) => entry.workspaceId === dataWorkspaceId)
+            .map((entry) => ({ sourceId: entry.sourceContextId, fileName: entry.prepared.fileName })),
+        })
+      : null,
+    sourceProfile: advisorCommittedSource
+      ? {
+          recordCount: advisorCommittedSource.prepared.parse.records.length,
+          confirmed: advisorCommittedSource.prepared.mapping.mappings
+            .filter((entry) => entry.confirmed && entry.targetLabel)
+            .map((entry) => entry.targetLabel as string),
+          unconfirmed: advisorCommittedSource.prepared.mapping.mappings
+            .filter((entry) => !entry.confirmed && !entry.ignored)
+            .map((entry) => entry.sourceColumn),
+        }
+      : null,
+    problemLinks: application.workspace === "problem" && problemAdvisorContext?.selected && activeDeckId
+      ? readAdvisorProblemLinks(dataWorkspaceId, activeDeckId, problemAdvisorContext.selected.id)
+      : null,
+  };
+  const advisorResolvedSubject = projectAdvisorManagementSubject(advisorManagementSurface);
+  advisorVisibleSubjectRef.current = advisorResolvedSubject
+    ? {
+      id: advisorResolvedSubject.subjectId,
+      title: advisorResolvedSubject.title,
+      canonicalObjectId: advisorResolvedSubject.subjectId.startsWith("object:")
+        ? advisorResolvedSubject.subjectId.slice("object:".length)
+        : null,
+    }
+    : null;
   return (
     <div
       data-testid="nexora-executive-shell"
@@ -5831,6 +6260,8 @@ export function NexoraExecutiveShell({
         onThemeChange={setTheme}
         compact
         onHelp={() => setFloatingKind("wizard")}
+        onSelectPeriod={setTimelineLens}
+        profile={session}
         managerWorkspace={
           <>
             <NexoraManagerWorkspaceControl
@@ -5840,10 +6271,33 @@ export function NexoraExecutiveShell({
               authError={authError}
               hostedWorkspaces={hostedWorkspaces}
               hostedWorkspaceStatus={hostedWorkspaceStatus}
+              beforeWorkspaceChange={(workspaceId, commit) => {
+                if (workspaceId === dataWorkspaceId) {
+                  commit();
+                  return;
+                }
+                guardSceneLeave("Switch workspaces? Unsaved layout changes will be lost unless you save them.", commit);
+              }}
             />
-            <NexoraDeckSelector workspaceId={dataWorkspaceId} />
+            <NexoraDeckSelector
+              workspaceId={dataWorkspaceId}
+              openRequest={deckOpenRequest}
+              beforeDeckChange={(deckId, commit) => {
+                if (deckId === activeDeckId) {
+                  commit();
+                  return;
+                }
+                guardSceneLeave("Switch decks? Unsaved layout changes will be lost unless you save them.", commit);
+              }}
+            />
           </>
         }
+      />
+      <NexoraManagementWorkflowBar
+        active={application.workspace}
+        workspaceId={dataWorkspaceId}
+        deckId={activeDeckId}
+        onSelect={onWorkspaceChange}
       />
 
       <div
@@ -5865,6 +6319,43 @@ export function NexoraExecutiveShell({
             compact
             nmiOpen={nmiPanelOpen}
             onToggleNmi={() => setNmiPanelOpen((open) => !open)}
+            focus={activeNav === "Data" ? "data" : activeNav === "Objects" ? "objects" : activeNav === "Settings" ? "settings" : activeNav === "Journal" ? "timeline" : application.workspace === "overview" ? sidebarFocus : null}
+            onFocus={(next) => {
+              setSidebarFocus(next);
+              if (next === "home") {
+                onNavSelect("Home");
+                onWorkspaceChange("overview");
+              } else if (next === "goals") {
+                onNavSelect("Home");
+                onWorkspaceChange("overview");
+                setStagePresentationView(DECISION_SOLAR_VIEW);
+              } else if (next === "timeline") onNavSelect("Journal");
+              else if (next === "data") onNavSelect("Data");
+              else if (next === "objects") onNavSelect("Objects");
+              else onNavSelect("Settings");
+            }}
+            onCreate={(command) => {
+              if (command === "goal") {
+                setSidebarFocus("goals");
+                onNavSelect("Home");
+                onWorkspaceChange("overview");
+                setStagePresentationView(DECISION_SOLAR_VIEW);
+              } else if (command === "scenario") {
+                onWorkspaceChange("scenario");
+                setFloatingKind("scenario-wizard");
+              } else if (command === "decision") {
+                onWorkspaceChange("decision");
+                setFloatingKind("decision-wizard");
+              } else if (command === "object") {
+                onNavSelect("Objects");
+                setFloatingKind("add-object");
+              } else if (command === "deck") {
+                setDeckOpenRequest((value) => value + 1);
+              } else if (command === "import") {
+                onNavSelect("Data");
+                setFloatingKind("import-csv");
+              }
+            }}
           />
 
           <NexoraExecutiveQueueOverlay
@@ -5920,9 +6411,25 @@ export function NexoraExecutiveShell({
               transition: `flex-basis ${cockpit.drawerMs} ease`,
             }}
           >
-            {deckStageCatalogMode === "empty" ? (
+            {deckStageCatalogMode === "empty" && hiddenDataSourceIds.length === 0 ? (
               <p data-testid="deck-stage-unassigned" style={{ margin: "0.4rem 0.8rem 0", color: cockpit.muted, fontSize: "0.72rem" }}>
                 Deck Stage — No objects assigned
+              </p>
+            ) : null}
+            {hiddenDataSourceIds.length > 0 && presentedDataObjectStage.participants.length === 0 ? (
+              <p data-testid="deck-stage-data-sources-hidden" style={{ margin: "0.4rem 0.8rem 0", color: cockpit.muted, fontSize: "0.72rem" }}>
+                Data sources are hidden.{" "}
+                <button
+                  type="button"
+                  data-testid="nexora-show-hidden-data-sources"
+                  onClick={() => {
+                    writeStageDataSourceVisibility(dataWorkspaceId, activeDeckId, true);
+                    setShowDataSources(true);
+                  }}
+                  style={{ font: "inherit", color: "inherit", background: "transparent", border: 0, textDecoration: "underline", cursor: "pointer" }}
+                >
+                  Show Data Sources
+                </button>
               </p>
             ) : null}
             {deckStageCatalogMode === "loading" ? (
@@ -5930,11 +6437,13 @@ export function NexoraExecutiveShell({
                 Deck Stage — Loading workspace data
               </p>
             ) : null}
+            {application.workspace === "problem" ? null : (
             <NexoraExecutiveFlowContextIndicator
               chain={flowContext.chain}
               workflow={workflowPresentation}
               onSelectLink={onSelectSubject}
-              onStageSlotRef={setOnStageSlot}
+              hostOnStage={false}
+              collapsed={flowContext.chain.links.length === 0}
               context={
                 <NexoraManagementLevelContextNav
                   composition={managementLevelSpatial}
@@ -5947,6 +6456,7 @@ export function NexoraExecutiveShell({
                 />
               }
             />
+            )}
             <div
               data-testid="nexora-cc4-runtime-bridge"
               data-cc4="runtime-control-bridge"
@@ -5960,8 +6470,49 @@ export function NexoraExecutiveShell({
                   ? guidedAttention.presentation.cue
                   : null
               }
-              stageHeader={
+              overlay={
+                application.workspace === "problem" ? (
+                  <ProblemManagementWorkspace
+                    key={`${dataWorkspaceId}:${activeDeckId ?? ""}`}
+                    workspaceId={dataWorkspaceId}
+                    deckId={activeDeckId}
+                    onAdvisorContext={setProblemAdvisorContext}
+                  />
+                ) : null
+              }
+              stageFooter={application.workspace === "problem" || detailWorkspaceOpen ? null : (
+                <NexoraExecutiveStageFooter
+                  sceneName={activeSavedScene?.name ?? null}
+                  sceneModified={sceneModified}
+                  sceneSaved={sceneSavedNotice && !sceneModified}
+                />
+              )}
+              stageHeader={application.workspace === "problem" ? null : (
                 <>
+                  <NexoraStageIntelligenceNav
+                    stageView={stageView}
+                    onSelect={setStagePresentationView}
+                  />
+                  <div
+                    ref={setOnStageSlot}
+                    id="nexora-process-on-stage-slot"
+                    data-testid="nexora-process-on-stage-slot"
+                    style={{ flex: "0 0 auto", position: "relative", minWidth: 0 }}
+                  />
+                  <div
+                    data-testid="nexora-stage-scene-tools"
+                    data-nexora-region="scene-management"
+                    style={{
+                      marginLeft: "auto",
+                      display: "flex",
+                      flex: "1 1 auto",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "flex-end",
+                      gap: "0.4rem",
+                      minWidth: 0,
+                    }}
+                  >
                   <NexoraSavedSceneCollectionAccess
                     scenes={managerSavedScenes}
                     conflictMessage={savedSceneConflict}
@@ -5970,28 +6521,84 @@ export function NexoraExecutiveShell({
                       setSavedSceneReload((value) => value + 1);
                     }}
                     activeSceneId={activeSavedSceneId}
+                    sceneModified={sceneModified}
+                    sceneSaved={sceneSavedNotice && !sceneModified}
+                    leavePrompt={leavePrompt ? {
+                      title: leavePrompt.title,
+                      onSave: async () => {
+                        const result = await saveActiveScene();
+                        if (!result.persisted) return result;
+                        if (leavePrompt.afterSave === "continue") leavePrompt.commit();
+                        setLeavePrompt(null);
+                        return result;
+                      },
+                      onDiscard: () => {
+                        leavePrompt.commit();
+                        setLeavePrompt(null);
+                      },
+                      onCancel: () => setLeavePrompt(null),
+                    } : null}
                     onOpenScene={(scene) => {
-                      applyWorkspacePresentationAction(
-                        {
-                          action: "OPEN_SCENE",
-                          sceneName: scene.name,
-                          sceneId: scene.sceneId,
-                          useCurrentReferent: false,
+                      guardSceneLeave(`Open ${scene.name}? Unsaved layout changes will be lost unless you save them.`, () => {
+                        explicitSceneRequestRef.current = true;
+                        setSceneSavedNotice(false);
+                        void applyWorkspacePresentationAction(
+                          {
+                            action: "OPEN_SCENE",
+                            sceneName: scene.name,
+                            sceneId: scene.sceneId,
+                            useCurrentReferent: false,
+                          },
+                          null,
+                        );
+                      });
+                    }}
+                    onSaveActive={saveActiveScene}
+                    onRestoreLayout={() => {
+                      if (!activeSavedScene) return;
+                      guardSceneLeave(
+                        "Restore the saved layout? Unsaved position changes will be lost unless you save them.",
+                        () => {
+                          setSceneSavedNotice(false);
+                          void applyWorkspacePresentationAction({
+                            action: "OPEN_SCENE",
+                            sceneName: activeSavedScene.name,
+                            sceneId: activeSavedScene.sceneId,
+                            useCurrentReferent: false,
+                          }, null);
                         },
-                        null,
+                        "stay",
                       );
                     }}
                     onSaveScene={async (sceneName) => {
-                      if (workspaceMutationsBlocked(dataWorkspaceId)) return false;
-                      const message = await applyWorkspacePresentationAction(
-                        {
-                          action: "SAVE_SCENE",
-                          sceneName,
-                          useCurrentReferent: true,
-                        },
-                        null,
-                      );
-                      return message !== SAVED_SCENE_STALE_MESSAGE;
+                      if (workspaceMutationsBlocked(dataWorkspaceId)) {
+                        return {
+                          persisted: false as const,
+                          reason: "This workspace is not accepting changes, so the scene was not saved.",
+                        };
+                      }
+                      sceneSaveOutcomeRef.current = null;
+                      try {
+                        await applyWorkspacePresentationAction(
+                          {
+                            action: "SAVE_SCENE",
+                            sceneName,
+                            useCurrentReferent: true,
+                          },
+                          null,
+                        );
+                      } catch {
+                        return {
+                          persisted: false as const,
+                          reason: "The scene could not be saved. Your name is unchanged. Try again.",
+                        };
+                      }
+                      const result = sceneSaveOutcomeRef.current ?? {
+                        persisted: false as const,
+                        reason: "The scene could not be saved. Your name is unchanged. Try again.",
+                      };
+                      if (result.persisted) setSceneSavedNotice(true);
+                      return result;
                     }}
                     onMakeDefaultScene={(sceneId) => {
                       void applyWorkspacePresentationAction(
@@ -6017,16 +6624,35 @@ export function NexoraExecutiveShell({
                     data-testid="nexora-stage-navigation-slot"
                     data-stage-menu="navigation"
                     style={{
-                      flex: "1 1 16rem",
+                      flex: "0 1 auto",
                       display: "flex",
                       flexWrap: "wrap",
                       alignItems: "center",
-                      gap: "0.45rem",
+                      justifyContent: "flex-end",
+                      gap: "0.4rem",
                       minWidth: 0,
                     }}
                   />
+                  </div>
+                  {managerDecksEligible && activeDeckId != null ? (
+                    <div style={{ display: "contents" }}>
+                    <NexoraDecisionGoalStageCard
+                      key={`${dataWorkspaceId}:${activeDeckId}`}
+                      workspaceId={dataWorkspaceId}
+                      deckId={activeDeckId}
+                      onOpenObject={(canonicalObjectId) => {
+                        setObjectKpiFocus((current) => ({ canonicalObjectId, request: (current?.request ?? 0) + 1 }));
+                        setActiveNav("Objects");
+                      }}
+                      onOpenEvidence={(datasetId) => {
+                        setDataRailSelectedSourceId(datasetId);
+                        setActiveNav("Data");
+                      }}
+                    />
+                    </div>
+                  ) : null}
                 </>
-              }
+              )}
               stageControls={
                 <>
                   {dataObjectStage.participants.some((entry) => entry.dataObject.id === selectedDataObjectId) ? (
@@ -6055,63 +6681,47 @@ export function NexoraExecutiveShell({
                       ))}
                     </span>
                   ) : null}
-                  <span data-testid="nexora-stage-view-switch" style={{ display: "inline-flex", gap: "0.25rem" }}>
-                    <button
-                      type="button"
-                      data-testid="nexora-stage-view-stage"
-                      aria-pressed={stageView === STAGE_PRESENTATION_VIEW}
-                      onClick={() => setStagePresentationView(STAGE_PRESENTATION_VIEW)}
-                    >
-                      Stage
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="nexora-stage-view-solar"
-                      aria-pressed={stageView === ORGANIZATIONAL_SOLAR_VIEW}
-                      onClick={() => setStagePresentationView(ORGANIZATIONAL_SOLAR_VIEW)}
-                    >
-                      Solar
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="nexora-stage-view-decision"
-                      aria-pressed={stageView === DECISION_SOLAR_VIEW}
-                      onClick={() => setStagePresentationView(DECISION_SOLAR_VIEW)}
-                    >
-                      Decision
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="nexora-stage-view-causal"
-                      aria-pressed={stageView === CAUSAL_INVESTIGATION_VIEW}
-                      onClick={() => setStagePresentationView(CAUSAL_INVESTIGATION_VIEW)}
-                    >
-                      NexoCause
-                    </button>
-                  </span>
                   {solarLayout ? (
                     <span data-testid="nexora-solar-notice" style={{ fontSize: 11, maxWidth: "16rem" }}>
                       {solarLayout.notice}
                     </span>
                   ) : null}
                   {managerDecksEligible && activeDeckId != null ? (
-                    <NexoraDecisionDomainControls
-                      workspaceId={dataWorkspaceId}
-                      deckId={activeDeckId}
-                      focusRecordId={activeDomainFocus?.recordId ?? null}
-                      csvImportVersion={csvImportStoreVersion}
-                      onInspect={setSelectedDataObjectId}
-                    />
+                    <div
+                      style={{
+                        display: stageView === DECISION_SOLAR_VIEW ? "block" : "none",
+                        pointerEvents: "auto",
+                        maxWidth: "20rem",
+                        maxHeight: "min(70vh, 28rem)",
+                        overflow: "auto",
+                        padding: "0.45rem",
+                        borderRadius: "0.35rem",
+                        background: "var(--nx-bg-hud)",
+                        border: `1px solid ${cockpit.border}`,
+                      }}
+                    >
+                      <NexoraDecisionDomainControls
+                        workspaceId={dataWorkspaceId}
+                        deckId={activeDeckId}
+                        focusRecordId={activeDomainFocus?.recordId ?? null}
+                        csvImportVersion={csvImportStoreVersion}
+                        onInspect={setSelectedDataObjectId}
+                      />
+                    </div>
                   ) : null}
+                  <div hidden>
                   <NexoraStageDataControl open={detailWorkspaceOpen} attention={false} guidedAttentionCue={
                     guidedAttention.presentation?.target === "DATA_ENTRY"
                       ? guidedAttention.presentation.cue
                       : null
                   } onToggle={() => setActiveNav(explorerKind === "data" ? "Home" : "Data")} />
+                  </div>
+                  <div hidden>
                   <NexoraWorkspaceDialMount
                     activeWorkspace={application.workspace}
                     onWorkspaceChange={onWorkspaceChange}
                   />
+                  </div>
                 </>
               }
             >
@@ -6125,7 +6735,7 @@ export function NexoraExecutiveShell({
               environment={environmentVisual}
               presentationViewModel={presentationViewModel}
               advisorBridge={advisorBridge}
-              stageSurfaceActive={!detailWorkspaceOpen}
+              stageSurfaceActive={!detailWorkspaceOpen && application.workspace !== "problem"}
               onSelectSubject={onSelectSubject}
               onStepBack={onStepBack}
               onStepForward={onStepForward}
@@ -6138,9 +6748,17 @@ export function NexoraExecutiveShell({
               visualGrammarVersion={theatreProjection.visualGrammar.grammarVersion}
               visualClaimCount={theatreProjection.visualGrammar.claims.length}
               warRoomAtmosphere={theatreProjection.warRoomAtmosphere}
-              dataObjectStage={dataObjectStage}
+              dataObjectStage={environmentDataObjectStage}
+              showDataSources={showDataSources}
+              hiddenDataSourceCount={hiddenDataSourceIds.length}
+              onShowDataSourcesChange={managerDecksEligible ? (visible) => {
+                writeStageDataSourceVisibility(dataWorkspaceId, activeDeckId, visible);
+                setShowDataSources(visible);
+              } : undefined}
               onSelectDataObject={onSelectStageDataObject}
-              onRepositionDataObject={(id, position) => placeStageObject(id, position.x, position.y)}
+              onRepositionDataObject={stageView === STAGE_PRESENTATION_VIEW
+                ? (id, position) => placeStageObject(id, position.x, position.y)
+                : undefined}
               spatialEpoch={spatialEpoch}
               solarLayout={solarLayout}
               decisionSolarLayout={stageView === DECISION_SOLAR_VIEW ? decisionSolar : null}
@@ -6240,6 +6858,7 @@ export function NexoraExecutiveShell({
               ) : null}
             </ExecutiveStageFrame>
 
+            {application.workspace === "problem" ? null : (
             <ExecutiveTimelineDock
               lens={timelineLens}
               packs={timelinePacks}
@@ -6259,6 +6878,7 @@ export function NexoraExecutiveShell({
               chronologicalCount={managerHistory.chronological.length}
               unplacedCount={managerHistory.unplaced.length}
             />
+            )}
           </div>
         </NexoraWorkspaceRegionBoundary>
 
@@ -6288,6 +6908,30 @@ export function NexoraExecutiveShell({
             onInvestigationLevelChange={setInvestigationLevel}
             onAskObjectCard={onSubmitConversationalUtterance}
             learningWorkspaceId={dataWorkspaceId}
+            managementSurface={advisorManagementSurface}
+            onManagementAction={(action) => {
+              if (action.id === "open-object" || action.id === "review-kpis") {
+                if (action.recordId) {
+                  setObjectKpiFocus((current) => ({ canonicalObjectId: action.recordId as string, request: (current?.request ?? 0) + 1 }));
+                }
+                setActiveNav("Objects");
+                return;
+              }
+              if (action.id === "open-data") {
+                if (action.recordId) setDataRailSelectedSourceId(action.recordId);
+                setActiveNav("Data");
+                return;
+              }
+              if (action.id === "open-goals") {
+                setSidebarFocus("goals");
+                setActiveNav("Home");
+                onWorkspaceChange("overview");
+                setStagePresentationView(DECISION_SOLAR_VIEW);
+                return;
+              }
+              if (action.id === "open-problems") onWorkspaceChange("problem");
+              if (action.id === "open-objects") setActiveNav("Objects");
+            }}
             managementScope={advisorManagementScope}
             productFixturesPermitted={permitProductFixtures}
             advisorBridge={advisorBridge}
@@ -6340,6 +6984,7 @@ export function NexoraExecutiveShell({
           connectionsAvailable
           configurationAvailable={detailConfigurationAvailable}
           onClose={onExplorerClose}
+          reserveRight={rightPanelChrome.collapsed ? 52 : rightPanelChrome.width}
         >
           {dataDetailContent}
         </NexoraDetailWorkspaceBoundary>

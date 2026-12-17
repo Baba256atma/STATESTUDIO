@@ -428,7 +428,28 @@ export function commitPreparedCsvRealDataImport(input: Readonly<{
   commitInvocationCount += 1;
   recordCsvPublishedKpiObservations(committed);
   publish({ ...committedByWorkspace, [input.expectedWorkspaceId]: workspaceImports }, "commit");
+  if (existing && input.mode === "replace") {
+    notifyCsvImportLifecycle(Object.freeze({
+      kind: "replaced" as const,
+      workspaceId: input.expectedWorkspaceId,
+      sourceContextId: committed.sourceContextId,
+      previousImportId: existing.importId,
+      nextImportId: committed.importId,
+    }));
+  }
   return Object.freeze({ committed: true, reason: existing ? "replaced" : "committed", previous: existing, current: committed });
+}
+
+type CsvImportLifecycleNotice = Readonly<{ kind: "replaced" | "deleted"; workspaceId: string; sourceContextId: string; previousImportId: string | null; nextImportId: string | null }>;
+const csvImportLifecycleListeners = new Set<(notice: CsvImportLifecycleNotice) => void>();
+
+export function subscribeCsvImportLifecycle(listener: (notice: CsvImportLifecycleNotice) => void): () => void {
+  csvImportLifecycleListeners.add(listener);
+  return () => csvImportLifecycleListeners.delete(listener);
+}
+
+function notifyCsvImportLifecycle(notice: CsvImportLifecycleNotice): void {
+  for (const listener of csvImportLifecycleListeners) listener(notice);
 }
 
 /**
@@ -521,6 +542,13 @@ export function removeCsvRealDataImport(input: Readonly<{
     datasetId: input.sourceContextId,
   });
   notify("remove");
+  notifyCsvImportLifecycle(Object.freeze({
+    kind: "deleted" as const,
+    workspaceId: input.workspaceId,
+    sourceContextId: input.sourceContextId,
+    previousImportId: existing.importId,
+    nextImportId: null,
+  }));
   return Object.freeze({
     removed: true,
     reason: "removed",

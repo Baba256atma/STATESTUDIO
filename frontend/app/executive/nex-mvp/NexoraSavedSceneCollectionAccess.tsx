@@ -1,7 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import {
+  placeSavedScenePanel,
+  savedSceneSaveFeedback,
+  type SavedScenePersistenceResult,
+} from "@/app/lib/scene-org/sceneOrgSavedSceneCollectionAccess";
 import type { SceneOrgSavedScene } from "@/app/lib/scene-org/sceneOrgWorkspacePlacementContract";
 import type { SceneOrgSavedSceneMutationResult } from "@/app/lib/scene-org/sceneOrgSavedSceneCollectionMutation";
 
@@ -10,8 +15,18 @@ type RowMode = "idle" | "actions" | "rename" | "confirm-delete";
 type Props = {
   readonly scenes: readonly SceneOrgSavedScene[];
   readonly activeSceneId: string | null;
+  readonly sceneModified?: boolean;
+  readonly sceneSaved?: boolean;
+  readonly leavePrompt?: {
+    readonly title: string;
+    readonly onSave: () => SavedScenePersistenceResult | Promise<SavedScenePersistenceResult>;
+    readonly onDiscard: () => void;
+    readonly onCancel: () => void;
+  } | null;
+  readonly onSaveActive?: () => SavedScenePersistenceResult | Promise<SavedScenePersistenceResult>;
+  readonly onRestoreLayout?: () => void;
   readonly onOpenScene: (scene: SceneOrgSavedScene) => void;
-  readonly onSaveScene?: (name: string) => void | boolean | Promise<void | boolean>;
+  readonly onSaveScene?: (name: string) => SavedScenePersistenceResult | Promise<SavedScenePersistenceResult>;
   readonly conflictMessage?: string | null;
   readonly onReviewLatestScene?: () => void;
   readonly onMakeDefaultScene?: (sceneId: string) => void;
@@ -31,6 +46,11 @@ type Props = {
 export function NexoraSavedSceneCollectionAccess({
   scenes,
   activeSceneId,
+  sceneModified = false,
+  sceneSaved = false,
+  leavePrompt = null,
+  onSaveActive,
+  onRestoreLayout,
   onOpenScene,
   onSaveScene,
   conflictMessage = null,
@@ -40,14 +60,50 @@ export function NexoraSavedSceneCollectionAccess({
   onDeleteScene,
 }: Props) {
   const [draftName, setDraftName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [panelBox, setPanelBox] = useState<ReturnType<typeof placeSavedScenePanel> | null>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [activeRow, setActiveRow] = useState<{
     sceneId: string;
     mode: RowMode;
     draft: string;
   } | null>(null);
+  useEffect(() => {
+    if (!leavePrompt || !detailsRef.current || detailsRef.current.open) return;
+    detailsRef.current.open = true;
+  }, [leavePrompt]);
+  useEffect(() => {
+    const details = detailsRef.current;
+    if (!details) return;
+    const place = () => {
+      if (!details.open) {
+        setPanelBox(null);
+        return;
+      }
+      const anchor = details.querySelector("summary")?.getBoundingClientRect();
+      if (!anchor) return;
+      setPanelBox(placeSavedScenePanel({
+        anchorRight: anchor.right,
+        anchorBottom: anchor.bottom,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      }));
+    };
+    details.addEventListener("toggle", place);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      details.removeEventListener("toggle", place);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, []);
 
   return (
     <details
+      ref={detailsRef}
       data-testid="nexora-saved-scene-collection"
       data-saved-scene-collection-count={String(scenes.length)}
       style={{
@@ -62,26 +118,40 @@ export function NexoraSavedSceneCollectionAccess({
         style={{
           cursor: "pointer",
           listStyle: "none",
-          padding: "0.2rem 0.45rem",
-          border: "1px solid color-mix(in srgb, currentColor 22%, transparent)",
-          borderRadius: 6,
+          padding: "0.28rem 0.5rem",
+          border: "1px solid var(--nx-border)",
+          borderRadius: "0.35rem",
+          background: "transparent",
+          color: "var(--nx-muted)",
+          fontSize: "0.68rem",
+          fontWeight: 550,
           userSelect: "none",
         }}
       >
-        Scenes{scenes.length > 0 ? ` · ${scenes.length}` : ""}
+        {(() => {
+          const active = scenes.find((scene) => scene.sceneId === activeSceneId);
+          const name = active?.name ?? "Scenes";
+          const mark = sceneModified ? " · Unsaved changes" : sceneSaved && active ? " · Saved" : "";
+          return `${name}${mark}`;
+        })()}
       </summary>
       <div
         role="list"
+        data-testid="nexora-saved-scene-panel"
         style={{
-          position: "absolute",
-          zIndex: 6,
-          top: "calc(100% + 4px)",
-          left: 0,
-          minWidth: 260,
+          position: "fixed",
+          zIndex: 40,
+          top: panelBox?.top ?? 0,
+          left: panelBox?.left ?? 0,
+          width: panelBox?.width ?? 260,
+          maxHeight: panelBox?.maxHeight ?? 320,
+          overflow: "auto",
+          visibility: panelBox ? "visible" : "hidden",
           padding: "0.35rem",
           borderRadius: 8,
           background: "var(--nx-popover-bg)",
           border: "1px solid color-mix(in srgb, currentColor 22%, transparent)",
+          boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
         }}
       >
         {onSaveScene ? (
@@ -90,10 +160,18 @@ export function NexoraSavedSceneCollectionAccess({
             onSubmit={(event) => {
               event.preventDefault();
               const name = draftName.trim();
-              if (name.length === 0 || !onSaveScene) return;
-              void Promise.resolve(onSaveScene(name)).then((accepted) => {
-                if (accepted !== false) setDraftName("");
-              });
+              if (name.length === 0 || !onSaveScene || saving) return;
+              setSaving(true);
+              void Promise.resolve(onSaveScene(name)).then((result) => {
+                const feedback = savedSceneSaveFeedback(result);
+                setSaveNotice(feedback.notice);
+                setSaveFailed(!feedback.persisted);
+                if (feedback.clearName) setDraftName("");
+              }).catch(() => {
+                const feedback = savedSceneSaveFeedback(null);
+                setSaveNotice(feedback.notice);
+                setSaveFailed(true);
+              }).finally(() => setSaving(false));
             }}
             style={{ display: "flex", gap: 4, marginBottom: 6 }}
           >
@@ -112,10 +190,72 @@ export function NexoraSavedSceneCollectionAccess({
                 padding: "0.2rem 0.3rem",
               }}
             />
-            <button type="submit" data-testid="nexora-saved-scene-save" style={actionButtonStyle}>
-              Save Scene
+            <button type="submit" data-testid="nexora-saved-scene-save-as" disabled={saving} style={actionButtonStyle}>
+              Save As
             </button>
           </form>
+        ) : null}
+        <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            data-testid="nexora-saved-scene-save"
+            disabled={saving || Boolean(activeSceneId && !sceneModified)}
+            onClick={() => {
+              if (!activeSceneId) {
+                detailsRef.current?.querySelector<HTMLInputElement>("[data-testid='nexora-saved-scene-name']")?.focus();
+                return;
+              }
+              if (!onSaveActive || saving) return;
+              setSaving(true);
+              void Promise.resolve(onSaveActive()).then((result) => {
+                const feedback = savedSceneSaveFeedback(result);
+                setSaveNotice(feedback.notice);
+                setSaveFailed(!feedback.persisted);
+              }).catch(() => {
+                const feedback = savedSceneSaveFeedback(null);
+                setSaveNotice(feedback.notice);
+                setSaveFailed(true);
+              }).finally(() => setSaving(false));
+            }}
+            style={actionButtonStyle}
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            data-testid="nexora-saved-scene-restore"
+            disabled={!onRestoreLayout || !activeSceneId}
+            onClick={() => onRestoreLayout?.()}
+            style={actionButtonStyle}
+          >
+            Restore Layout
+          </button>
+        </div>
+        {leavePrompt ? (
+          <div data-testid="nexora-saved-scene-leave" role="alertdialog" aria-label="Unsaved layout changes" style={{ marginBottom: 6 }}>
+            <p style={{ margin: "0 0 0.35rem" }}>{leavePrompt.title}</p>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              <button type="button" data-testid="nexora-saved-scene-leave-save" onClick={() => {
+                void Promise.resolve(leavePrompt.onSave()).then((result) => {
+                  if (result.persisted === false) {
+                    setSaveNotice(result.reason);
+                    setSaveFailed(true);
+                  }
+                });
+              }} style={actionButtonStyle}>Save</button>
+              <button type="button" data-testid="nexora-saved-scene-leave-discard" onClick={leavePrompt.onDiscard} style={actionButtonStyle}>Discard Changes</button>
+              <button type="button" data-testid="nexora-saved-scene-leave-cancel" onClick={leavePrompt.onCancel} style={actionButtonStyle}>Cancel</button>
+            </div>
+          </div>
+        ) : null}
+        {saveNotice ? (
+          <div
+            data-testid="nexora-saved-scene-save-notice"
+            role={saveFailed ? "alert" : "status"}
+            style={{ marginBottom: 6, lineHeight: 1.35 }}
+          >
+            {saveNotice}
+          </div>
         ) : null}
         {conflictMessage ? (
           <div data-testid="saved-scene-conflict" role="alert" style={{ marginBottom: 6 }}>
@@ -163,8 +303,9 @@ export function NexoraSavedSceneCollectionAccess({
                       cursor: "pointer",
                     }}
                   >
-                    {scene.kind === "DEFAULT_MANAGER" ? "★ " : ""}
+                    {scene.kind === "DEFAULT_MANAGER" ? "★ Default · " : ""}
                     {scene.name}
+                    {selected ? " · Active" : ""}
                   </button>
                   <button
                     type="button"

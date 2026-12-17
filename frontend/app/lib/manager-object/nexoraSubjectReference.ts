@@ -24,7 +24,10 @@ import {
 } from "@/app/lib/scene-org/canonicalDecisionDomain.ts";
 import { nexoCauseEvidenceQuestion, nexoCauseShowQuestion } from "@/app/lib/manager-object/nexoraAdvisorDataInquiry.ts";
 import { recognizesNexoFamilyAdvisorInquiry } from "@/app/lib/nexo-family/nexoFamilyAdvisorRoute.ts";
+import { formatAdvisorObservation } from "@/app/lib/nex-mvp/nexoraAdvisorManagementContext.ts";
+import { listActiveDeckGoalKpiRelationships } from "@/app/lib/scene-org/deckGoalKpiRelationship.ts";
 import { getCanonicalObjectKpiSelection } from "@/app/lib/scene-org/canonicalObjectKpiSelection.ts";
+import { getCanonicalProblem, getProblemRelationships, listProblemsForObject } from "@/app/lib/scene-org/problemManagement.ts";
 import {
   getCanonicalObject,
   listCanonicalObjects,
@@ -283,7 +286,196 @@ function knowledgeRequest(utterance: string): "relevance" | "ready" | "missing" 
   return null;
 }
 
-function objectAnswer(object: CanonicalOrganizationalObject, utterance: string): string {
+function observationWords(name: string): string[] {
+  return name.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 2 && !["the", "and", "for", "with"].includes(token));
+}
+
+function rankedAssessments(object: CanonicalOrganizationalObject) {
+  return approvedAssessments(object).map((assessment) => {
+    const words = observationWords(assessment.name);
+    return { assessment, words };
+  });
+}
+
+function wordOverlaps(text: string, word: string): boolean {
+  if (text.includes(word)) return true;
+  const stem = word.replace(/(?:ies|es|s|y)$/i, "");
+  return stem.length >= 4 && text.includes(stem);
+}
+
+function matchedAssessments(object: CanonicalOrganizationalObject, utterance: string) {
+  const text = utterance.toLowerCase();
+  const ranked = rankedAssessments(object).map((entry) => ({
+    ...entry,
+    score: entry.words.filter((word) => wordOverlaps(text, word)).length,
+  })).filter((entry) => entry.score > 0);
+  const best = Math.max(0, ...ranked.map((entry) => entry.score));
+  return ranked.filter((entry) => entry.score === best);
+}
+
+function sourceFileName(workspaceId: string, sourceId: string | null): string | null {
+  if (!sourceId) return null;
+  return listCsvRealDataImports(workspaceId).find((source) => source.sourceContextId === sourceId)?.prepared.fileName ?? null;
+}
+
+function currentPeriodKey(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function requestedPeriod(utterance: string, now = new Date()): string | null {
+  const named = utterance.match(/\b(20\d{2})-(\d{2})\b/);
+  if (named) return `${named[1]}-${named[2]}`;
+  const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  const month = months.findIndex((name) => utterance.toLowerCase().includes(name));
+  const year = utterance.match(/\b(20\d{2})\b/);
+  if (month >= 0) return `${year?.[1] ?? now.getFullYear()}-${String(month + 1).padStart(2, "0")}`;
+  if (/\bthis week\b|\btoday\b|\blast month\b/i.test(utterance)) {
+    const cursor = new Date(now);
+    if (/\blast month\b/i.test(utterance)) cursor.setMonth(cursor.getMonth() - 1);
+    return currentPeriodKey(cursor);
+  }
+  return null;
+}
+
+function observationSentence(object: CanonicalOrganizationalObject, assessment: ReturnType<typeof approvedAssessments>[number], utterance: string): string {
+  const shown = formatAdvisorObservation(assessment.value, assessment.unit);
+  const file = sourceFileName(object.workspaceId, assessment.contributingDatasetId);
+  const period = assessment.reportingMonth;
+  const asksCurrent = /\b(current|latest|this week|today|now)\b/i.test(utterance);
+  const askedPeriod = requestedPeriod(utterance);
+  const periodLabel = period ? ` for ${period}` : "";
+  const sourceLabel = file ? ` Source ${file}.` : "";
+  if (assessment.value == null || !Number.isFinite(assessment.value)) {
+    const reason = assessment.missing.length > 0
+      ? assessment.missing.join(", ")
+      : assessment.gaps.length > 0
+        ? assessment.gaps.join(", ")
+        : assessment.readiness;
+    return `${assessment.name} is ${shown}. ${reason}. No other measurement was substituted.`;
+  }
+  if (askedPeriod && period && askedPeriod !== period) {
+    return `No ${assessment.name} observation is available for ${askedPeriod}. The latest available observation is ${shown}${periodLabel}.${sourceLabel}`;
+  }
+  if (asksCurrent && period && period !== currentPeriodKey()) {
+    return `The latest available ${assessment.name} is ${shown}${periodLabel}. No current-period observation is available.${sourceLabel}`;
+  }
+  if (/\bhow many\b/i.test(utterance) && assessment.unit === "%") {
+    return `The approved ${assessment.name} observation is ${shown}${periodLabel}. A separate count is not stored with this observation.${sourceLabel}`;
+  }
+  return `The approved ${assessment.name} observation is ${shown}${periodLabel}.${sourceLabel}`;
+}
+
+function goalSentence(object: CanonicalOrganizationalObject, deckId: string | null): string {
+  if (!deckId) return "A Deck is required before a Goal relationship can be read.";
+  const links = listActiveDeckGoalKpiRelationships({
+    workspaceId: object.workspaceId,
+    deckId,
+    canonicalObjectId: object.canonicalObjectId,
+  });
+  if (links.length === 0) return `No approved Goal relationship is saved for ${object.displayName}.`;
+  const goals = listDecisionGoals(object.workspaceId, deckId);
+  const lines = links.map((link) => {
+    const goal = goals.find((entry) => entry.goalId === link.goalId);
+    const kpi = kpiName(link.kpiId);
+    const title = (goal?.name ?? link.goalId).replace(/[.]+$/, "");
+    return `${title} is an approved Goal for ${kpi}.`;
+  });
+  return lines.join(" ");
+}
+
+function problemSentence(object: CanonicalOrganizationalObject, deckId: string | null): string {
+  if (!deckId) return "A Deck is required before a Problem relationship can be read.";
+  const listed = listProblemsForObject(object.workspaceId, deckId, object.canonicalObjectId);
+  if (!listed.ok || listed.value.length === 0) return `No active Problem relationship is saved for ${object.displayName}.`;
+  return listed.value.map((hit) => {
+    const problem = getCanonicalProblem(object.workspaceId, deckId, hit.problemId);
+    if (!problem.ok) return `${hit.problemId} is ${hit.problemStatus}.`;
+    const relations = getProblemRelationships(object.workspaceId, deckId, hit.problemId);
+    const kpi = relations.ok
+      ? relations.value.kpiContexts.filter((entry) => entry.validity === "active").map((entry) => `${kpiName(entry.relationship.kpiId)}${entry.relationship.period ? ` for ${entry.relationship.period}` : ""}`)
+      : [];
+    const kpiLine = kpi.length > 0
+      ? ` It is linked to ${kpi.join(", ")}, but that link does not store the current Object measurement.`
+      : " No KPI measurement is stored on the Problem.";
+    const label = problem.value.title ?? "This Problem";
+    return `${label} is ${problem.value.status}. ${problem.value.statement}${kpiLine}`;
+  }).join(" ");
+}
+
+export function managementObservationIntent(utterance: string): boolean {
+  if (recognizesNexoFamilyAdvisorInquiry(utterance)) return false;
+  return /\b(rate|percent|percentage|value|indicator|kpi|observation|performance|deliver\w*|costs?|period|goal|problems?|evidence|missing|unknown|supports|source file)\b/i.test(utterance)
+    || (/\bdata source\b/i.test(utterance) && /\b(this|that|indicator|kpi|result|measurement|support)\b/i.test(utterance));
+}
+
+function asksToChooseDataset(utterance: string): boolean {
+  return /\b(which|what)\b/i.test(utterance)
+    && /\b(data source|dataset|file|csv)\b/i.test(utterance)
+    && /\b(review|use|select|choose|should)\b/i.test(utterance)
+    && !/\b(indicator|kpi|result|measurement|supports|where did)\b/i.test(utterance);
+}
+
+function managementReply(object: CanonicalOrganizationalObject, utterance: string, deckId: string | null): string | null {
+  if (asksToChooseDataset(utterance)) return null;
+  if (knowledgeRequest(utterance) != null) return null;
+  if (evidenceRequest(utterance) && /\bkpis?\b/i.test(utterance)) return null;
+  if (/\bshould i create\b/i.test(utterance) && /\bproblem\b/i.test(utterance)) {
+    return "I will not create a Problem from this question. Creating a Problem needs a separate manager approval.";
+  }
+  if (/\bgoal\b/i.test(utterance)) return goalSentence(object, deckId);
+  if (/\bproblems?\b/i.test(utterance)) return problemSentence(object, deckId);
+  if (!managementObservationIntent(utterance) && !/\b(file|source|period|unknown|missing)\b/i.test(utterance)) return null;
+  const matches = matchedAssessments(object, utterance);
+  if (matches.length > 1) {
+    return `More than one approved indicator could answer that. Which indicator should I use: ${matches.map((entry) => entry.assessment.name).join(", ")}?`;
+  }
+  if (matches.length === 1) {
+    const assessment = matches[0]!.assessment;
+    if (/\b(file|source|supports|where did)\b/i.test(utterance)) {
+      const file = sourceFileName(object.workspaceId, assessment.contributingDatasetId);
+      return file
+        ? `${assessment.name} is supported by ${file}.`
+        : `${assessment.name} does not have a contributing source.`;
+    }
+    if (/\bperiod\b/i.test(utterance)) {
+      return assessment.reportingMonth
+        ? `${assessment.name} is reported for ${assessment.reportingMonth}.`
+        : `${assessment.name} does not have a reporting period on this observation.`;
+    }
+    return observationSentence(object, assessment, utterance);
+  }
+  const approved = rankedAssessments(object);
+  const ready = approved.filter((entry) => entry.assessment.value != null && Number.isFinite(entry.assessment.value));
+  if (/\b(file|source|supports|where did|period)\b/i.test(utterance) && ready.length === 1) {
+    const assessment = ready[0]!.assessment;
+    if (/\bperiod\b/i.test(utterance)) {
+      return assessment.reportingMonth
+        ? `${assessment.name} is reported for ${assessment.reportingMonth}.`
+        : `${assessment.name} does not have a reporting period on this observation.`;
+    }
+    const file = sourceFileName(object.workspaceId, assessment.contributingDatasetId);
+    return file ? `${assessment.name} is supported by ${file}.` : `${assessment.name} does not have a contributing source.`;
+  }
+  if (/\b(this indicator|this kpi|its value|the value)\b/i.test(utterance) && approved.length !== 1) {
+    return approved.length === 0
+      ? `No KPI is approved for ${object.displayName}.`
+      : `More than one indicator is approved. Which indicator should I use: ${approved.map((entry) => entry.assessment.name).join(", ")}?`;
+  }
+  if (approved.length === 1 && /\b(value|indicator|kpi|rate|observation|performance|deliver\w*|costs?)\b/i.test(utterance)) {
+    return observationSentence(object, approved[0]!.assessment, utterance);
+  }
+  if (managementObservationIntent(utterance) && approved.length > 1) {
+    return `More than one indicator is approved. Which indicator should I use: ${approved.map((entry) => entry.assessment.name).join(", ")}?`;
+  }
+  if (managementObservationIntent(utterance) && approved.length === 0) {
+    return `No KPI is approved for ${object.displayName}.`;
+  }
+  return null;
+}
+
+function objectAnswer(object: CanonicalOrganizationalObject, utterance: string, deckId: string | null = null): string {
+  const management = managementReply(object, utterance, deckId);
+  if (management) return management;
   const knowledge = knowledgeRequest(utterance);
   if (knowledge === "relevance") return relevanceText(object);
   if (knowledge === "ready") return readyText(object);
@@ -375,7 +567,7 @@ function referenceAnswer(reference: NexoraRuntimeSubjectReference, workspaceId: 
       ? activeObjects(workspaceId).find((item) => item.canonicalObjectId === reference.canonicalObjectId) ?? null
       : null;
     if (!object) return reply(unavailable(reference.label));
-    return reply(objectAnswer(object, utterance));
+    return reply(objectAnswer(object, utterance, reference.deckId ?? null));
   }
   if (reference.kind === "data-source") {
     const sourceId = reference.sourceId;
@@ -469,6 +661,16 @@ export function canonicalShowTarget(
   return Object.freeze({ id: named[0].canonicalObjectId, label: named[0].displayName });
 }
 
+export function usesVisibleOrganizationalSubject(utterance: string): boolean {
+  if (recognizesNexoFamilyAdvisorInquiry(utterance)) return false;
+  return pronounRequest(utterance)
+    || responsibilityRequest(utterance)
+    || kpiRequest(utterance)
+    || explainRequest(utterance)
+    || knowledgeRequest(utterance) != null
+    || managementObservationIntent(utterance);
+}
+
 export function publishCanonicalSubjectsForUtterance(
   utterance: string,
   subjectReference?: NexoraRuntimeSubjectReference | null,
@@ -491,15 +693,17 @@ export function answerCanonicalSubjectTurn(input: TurnInput): AdvisorDataInquiry
   }
   if (named.length === 1) {
     if (showRequest(utterance)) return null;
-    if (classifyAdvisorDataConversation(utterance) === "production-performance" && knowledgeRequest(utterance) == null) return null;
-    if (explainRequest(utterance) || kpiRequest(utterance)) return reply(objectAnswer(named[0], utterance));
+    if (classifyAdvisorDataConversation(utterance) === "production-performance" && knowledgeRequest(utterance) !== "relevance") return null;
+    if (explainRequest(utterance) || kpiRequest(utterance) || managementObservationIntent(utterance)) {
+      return reply(objectAnswer(named[0], utterance, input.subjectReference?.deckId ?? null));
+    }
   }
   if (input.subjectReference && input.subjectReference.intent !== "show") {
     const answered = referenceAnswer(input.subjectReference, workspaceId, utterance);
     return answered.text ? answered : null;
   }
-  if (classifyAdvisorDataConversation(utterance) === "production-performance" && knowledgeRequest(utterance) == null) return null;
-  if (!pronounRequest(utterance) && !explainRequest(utterance) && !kpiRequest(utterance) && knowledgeRequest(utterance) == null) return null;
+  if (classifyAdvisorDataConversation(utterance) === "production-performance" && knowledgeRequest(utterance) !== "relevance") return null;
+  if (!pronounRequest(utterance) && !explainRequest(utterance) && !kpiRequest(utterance) && knowledgeRequest(utterance) == null && !managementObservationIntent(utterance)) return null;
   const id = input.focusedSubjectId && input.focusedSubjectId !== "executive-overview"
     ? input.focusedSubjectId
     : input.activeObjectId ?? null;
@@ -508,7 +712,7 @@ export function answerCanonicalSubjectTurn(input: TurnInput): AdvisorDataInquiry
   if (id.startsWith("org:")) {
     if (!object) return reply(unavailable("That Object"));
     if (showRequest(utterance)) return null;
-    return reply(objectAnswer(object, utterance));
+    return reply(objectAnswer(object, utterance, input.subjectReference?.deckId ?? null));
   }
   const source = listCsvRealDataImports(workspaceId).find((item) => item.sourceContextId === id);
   if (source && (explainRequest(utterance) || pronounRequest(utterance))) {

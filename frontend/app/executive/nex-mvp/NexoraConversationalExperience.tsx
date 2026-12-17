@@ -15,6 +15,7 @@ type Props = {
   readonly contextLabel?: string | null;
   readonly lastTrace?: NexoraConversationalExperienceTrace | null;
   readonly onSubmitUtterance: (utterance: string) => void;
+  readonly currentSubjectId?: string | null;
 };
 
 /**
@@ -27,6 +28,7 @@ export function NexoraConversationalExperience({
   contextLabel,
   lastTrace,
   onSubmitUtterance,
+  currentSubjectId = null,
 }: Props) {
   const [localGuard, setLocalGuard] = useState(false);
   const messageLogRef = useRef<HTMLDivElement | null>(null);
@@ -221,6 +223,11 @@ export function NexoraConversationalExperience({
               >
                 {message.role === "manager" ? "Manager" : "Nexora"}
               </span>
+              {message.aboutSubjectId && message.aboutSubjectId !== currentSubjectId ? (
+                <span data-testid="nexora-message-original-subject">
+                  About {message.aboutSubjectTitle ?? "the previous subject"}.{" "}
+                </span>
+              ) : null}
               {message.text}
               {message.role === "nexora" &&
               message.suggestedActions &&

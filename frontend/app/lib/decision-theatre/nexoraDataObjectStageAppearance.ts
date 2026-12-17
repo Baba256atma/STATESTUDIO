@@ -47,6 +47,35 @@ export type NexoraDataObjectTokenMaterial = Readonly<{
   roughness: number;
 }>;
 
+/**
+ * CSV silhouette colors. The Stage background is light in day and near-black at night,
+ * so one near-white token disappears on the day Overview.
+ */
+export function resolveCsvStageShape(theme: "day" | "night"): Readonly<{
+  body: string;
+  rim: string;
+  page: string;
+  fold: string;
+  rule: string;
+}> {
+  if (theme === "day") {
+    return Object.freeze({
+      body: "#1e293b",
+      rim: "#0369a1",
+      page: "#f8fafc",
+      fold: "#64748b",
+      rule: "#0f172a",
+    });
+  }
+  return Object.freeze({
+    body: "#cbd5e1",
+    rim: "#94a3b8",
+    page: "#0f172a",
+    fold: "#334155",
+    rule: "#e2e8f0",
+  });
+}
+
 export function resolveNexoraDataObjectTokenMaterial(input: {
   readonly impactRole?: "SELECTED_DECISION" | "DIRECT_TARGET" | "CONNECTED_OBJECT";
   readonly decisionDomain?: boolean;

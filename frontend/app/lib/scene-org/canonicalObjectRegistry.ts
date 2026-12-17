@@ -690,7 +690,20 @@ function coordinateObjectLifecycle(input: {
     return { ok: false, reason: "recovery-required" as CanonicalObjectFailure };
   }
   updateCanonicalMutation(operationId, "COMMITTED");
+  notifyCanonicalObjectLifecycle(Object.freeze({ workspaceId: input.workspaceId, canonicalObjectId: input.canonicalObjectId, kind: input.kind, deckId: null }));
   return changed;
+}
+
+type CanonicalObjectLifecycleNotice = Readonly<{ workspaceId: string; canonicalObjectId: string; kind: "archive-object" | "delete-object" | "remove-deck"; deckId: string | null }>;
+const canonicalObjectLifecycleListeners = new Set<(notice: CanonicalObjectLifecycleNotice) => void>();
+
+export function subscribeCanonicalObjectLifecycle(listener: (notice: CanonicalObjectLifecycleNotice) => void): () => void {
+  canonicalObjectLifecycleListeners.add(listener);
+  return () => canonicalObjectLifecycleListeners.delete(listener);
+}
+
+function notifyCanonicalObjectLifecycle(notice: CanonicalObjectLifecycleNotice): void {
+  for (const listener of canonicalObjectLifecycleListeners) listener(notice);
 }
 
 export function archiveCanonicalObject(input: {
@@ -858,11 +871,13 @@ export function removeCanonicalObjectFromDeck(input: {
   readonly canonicalObjectId: string;
   readonly deckId: string;
 }): CanonicalObjectResult<CanonicalOrganizationalObject> {
-  return updateObject(input.workspaceId, input.canonicalObjectId, (object, timestamp) => Object.freeze({
+  const removed = updateObject(input.workspaceId, input.canonicalObjectId, (object, timestamp) => Object.freeze({
     ...object,
     deckIds: Object.freeze(object.deckIds.filter((id) => id !== input.deckId)),
     updatedAt: timestamp,
   }));
+  if (removed.ok) notifyCanonicalObjectLifecycle(Object.freeze({ workspaceId: input.workspaceId, canonicalObjectId: input.canonicalObjectId, kind: "remove-deck", deckId: input.deckId }));
+  return removed;
 }
 
 export type DatasetEntityPreview = Readonly<{

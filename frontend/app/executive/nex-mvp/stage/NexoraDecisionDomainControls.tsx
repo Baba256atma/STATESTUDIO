@@ -20,6 +20,7 @@ import { assessScenarioEvidenceCurrency } from "@/app/lib/scene-org/causalScenar
 import { subscribeCausalInvestigations, causalInvestigationRevision } from "@/app/lib/scene-org/canonicalCausalInvestigationDomain";
 import { subscribeDeckDatasetReferences, getDeckDatasetReferenceSnapshot } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { coordinateWorkspaceMutation, WORKSPACE_UNAVAILABLE_MESSAGE } from "@/app/lib/workspace/workspaceAuthorityFence";
+import { NexoraDecisionGoalMeasurableResultForm } from "./NexoraDecisionGoalMeasurableResultForm";
 
 type Props = Readonly<{
   workspaceId: string;
@@ -113,6 +114,7 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
         <input name="horizon" data-testid="nexora-decision-goal-horizon" placeholder="Time horizon" />
         <button type="submit" data-testid="nexora-decision-goal-create">Create goal</button>
       </form>
+      <NexoraDecisionGoalMeasurableResultForm workspaceId={workspaceId} deckId={deckId} />
       <form onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);

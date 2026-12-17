@@ -118,3 +118,20 @@ export function resolveDeckStageProjection(input: {
   }
   return Object.freeze({ status: "empty", objects: Object.freeze([]), pendingDatasetIds });
 }
+
+export type DeckStageCatalogMode = "demo" | "loading" | "projected" | "empty";
+
+/**
+ * Stage empty-state. Dataset projection stays dataset-only.
+ * A Deck with canonical organizational objects is not empty.
+ */
+export function resolveDeckStageCatalogMode(input: {
+  readonly eligible: boolean;
+  readonly projection: Pick<DeckStageProjection, "status" | "objects">;
+  readonly organizationalObjectCount: number;
+}): DeckStageCatalogMode {
+  if (!input.eligible) return "demo";
+  if (input.projection.status === "loading") return "loading";
+  if (input.projection.objects.length > 0 || input.organizationalObjectCount > 0) return "projected";
+  return "empty";
+}

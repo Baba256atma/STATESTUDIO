@@ -219,7 +219,7 @@ import {
   hydrateCanonicalCollectionMembers,
 } from "@/app/lib/manager-object/nexoraNcaPost3SemanticScopeMultiEntityCanonicalCollectionWorkspaceIntelligence.ts";
 import { directNexoParetoPresentation } from "../director/nexoParetoDirectorPresentation.ts";
-import { buildNexoFamilyAdvisorContext } from "../nexo-family/nexoFamilyAdvisorRoute.ts";
+import { buildNexoFamilyAdvisorContext, recognizesNexoFamilyAdvisorInquiry } from "../nexo-family/nexoFamilyAdvisorRoute.ts";
 import {
   answerAdvisorDataInquiry,
   nexoCauseEvidenceQuestion,
@@ -1893,6 +1893,7 @@ export function executeNexoraConversationalExperience(
       (visualIntent.kind === "RESOLVE" ||
         visualIntent.kind === "DISMISS" ||
         visualInspectHasView) &&
+      !recognizesNexoFamilyAdvisorInquiry(utterance) &&
       !shouldNexoraGuidedEntranceOwnUtterance(
         input.previousEntranceSession,
         utterance,
@@ -6900,7 +6901,7 @@ function finalize(args: {
     presentedResponse =
       ecaOutcomeJudgment.managerFacingNote ??
       "No. An observed KPI improvement is an observation and may show association or plausible contribution, but it does not by itself prove the Decision caused it. Confirmed causality requires the existing evidence standard to rule out credible alternative explanations.";
-  } else if (explicitAdvisoryPurpose === "historical-query") {
+  } else if (explicitAdvisoryPurpose === "historical-query" && !(args.canonicalSubjectOwnsResponse && args.dataLibraryResponse)) {
     const historicalSubjectId =
       contextualManagerMeaning.objectReference?.subjectId ??
       conversationContinuity.activeSubjectId ??
@@ -7271,7 +7272,8 @@ function finalize(args: {
     locked:
       explicitManagerIntentOwnsFinalAnswer ||
       nexoCauseOwnsFinalAnswer ||
-      ecaWorkingContext.interactionMode === "PROPOSE_MUTATION",
+      ecaWorkingContext.interactionMode === "PROPOSE_MUTATION" ||
+      Boolean(args.canonicalSubjectOwnsResponse && args.dataLibraryResponse),
   });
   presentedResponse = nmiAdvisorOverlay.source;
   const nmiAdvisorComposition = nmiAdvisorOverlay.composition.apply ? nmiAdvisorOverlay.composition : null;

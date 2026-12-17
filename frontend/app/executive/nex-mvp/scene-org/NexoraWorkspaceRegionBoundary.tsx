@@ -84,6 +84,7 @@ export function NexoraDetailWorkspaceBoundary({
   connectionsAvailable = false,
   configurationAvailable = false,
   onClose,
+  reserveRight = 0,
   children,
 }: {
   readonly target: SceneOrgCanonicalReference | null;
@@ -91,6 +92,7 @@ export function NexoraDetailWorkspaceBoundary({
   readonly connectionsAvailable?: boolean;
   readonly configurationAvailable?: boolean;
   readonly onClose?: () => void;
+  readonly reserveRight?: number;
   readonly children?: ReactNode;
 }) {
   const visibility = SCENE_ORG_REGION_VISIBILITY_POLICY["detail-workspace"];
@@ -151,7 +153,10 @@ export function NexoraDetailWorkspaceBoundary({
       aria-label="Detail Workspace"
       style={{
         position: "absolute",
-        inset: 0,
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: reserveRight,
         zIndex: 40,
         display: "flex",
         flexDirection: "column",

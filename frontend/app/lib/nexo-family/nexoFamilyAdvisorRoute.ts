@@ -65,7 +65,7 @@ export type NexoFamilyAdvisorRouteAnswer = Readonly<{
 
 const EXPLICIT: readonly { capabilityId: NexoFamilyCapabilityId; pattern: RegExp }[] = [
   { capabilityId: "NexoSync", pattern: /\bnexosync\b|\b(?:synchroniz\w*|sync)\b[\s\S]{0,40}\b(?:external|google drive|data source|dataset)\b|\b(?:external|google drive)\b[\s\S]{0,40}\b(?:synchroniz\w*|sync)\b/ },
-  { capabilityId: "NexoPareto", pattern: /\bnexopareto\b|\bpareto analysis\b|\bcontribute most\b[\s\S]{0,60}\b(?:defect|operating costs?)|\blargest contributors?\b[\s\S]{0,40}\bdefect|\bcumulative contribution\b[\s\S]{0,40}\bdefect|\b(?:highest|maximum)\b[\s\S]{0,80}\boperating costs?\b[\s\S]{0,80}\b(?:day|daily)\b|\bhighest daily operating costs?\b/ },
+  { capabilityId: "NexoPareto", pattern: /\bnexopareto\b|\bpareto (?:analysis|chart)\b|\bcontribut\w*(?:\s+most)?\b[\s\S]{0,80}\b(?:defect|operating costs?)|\blargest contributors?\b[\s\S]{0,40}\bdefect|\bmain contributors?\b|\bcumulative contribution\b[\s\S]{0,40}\bdefect|\baccount for\b[\s\S]{0,60}\b(?:defect|percent|%)|\bexamine first\b[\s\S]{0,50}\bdefect|\bcompare\b[\s\S]{0,70}\b(?:operating costs?|defective units?)\b|\b(?:highest|maximum)\b[\s\S]{0,80}\boperating costs?\b[\s\S]{0,80}\b(?:day|daily|date)\b|\bhighest daily operating costs?\b|\btotal\b[\s\S]{0,48}\boperating costs?\b|\boperating costs?\b[\s\S]{0,48}\btotal\b/ },
   { capabilityId: "NexoLoop", pattern: /\bnexoloop\b|\brecurring\b[\s\S]{0,40}\bpatterns?\b/ },
   { capabilityId: "NexoTime", pattern: /\bnexotime\b|\bperformance trend\b|\b(?:last|past) six months\b/ },
   { capabilityId: "NexoImpact", pattern: /\bnexoimpact\b|\bconsequences of\b[\s\S]{0,40}\b(?:proposed|change)\b/ },
@@ -346,9 +346,11 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
     });
   }
   const requestRouting = namedFile.kind === "resolved"
-    ? Object.freeze({ ...routing, dataObjectId: namedFile.sourceId })
+    ? Object.freeze({ ...routing, canonicalObjectId: null, dataObjectId: namedFile.sourceId })
     : routing;
-  const explicit = explicitObjectIds(input.workspaceId, input.utterance);
+  const explicit = namedFile.kind === "resolved"
+    ? []
+    : explicitObjectIds(input.workspaceId, input.utterance);
   const canonicalObjectIds = explicit.length > 0
     ? explicit
     : requestRouting.canonicalObjectId
@@ -489,4 +491,153 @@ function explainPareto(result: NexoParetoResult, evidence: NexoFamilyEvidenceRea
 
 export function nexoFamilyExecutionRemainsClosed(): boolean {
   return listNexoFamilyCapabilities().every((record) => record.executionEligible === false && record.engineImplemented === false);
+}
+
+function unavailableAnalyticalRequest(utterance: string): boolean {
+  const query = prepared(utterance);
+  return /\b(forecast|predict|probability|likelihood|simulat\w*|financial return|return on|roi)\b/.test(query)
+    || /\b(root cause|proven cause|causal investigation|confirmed cause)\b/.test(query)
+    || /\b(how much will we save|savings)\b/.test(query)
+    || (/\beliminat\w*\b/.test(query) && /\b(problem|cause|defect)\b/.test(query));
+}
+
+export function answerUnsupportedAnalyticalRequest(utterance: string): string | null {
+  const query = prepared(utterance);
+  if (/\b(forecast|predict)\b/.test(query)) {
+    return "I don't have a validated forecasting model for an exact prediction.";
+  }
+  if (/\b(probability|likelihood)\b/.test(query)) {
+    return "I cannot calculate a probability. No probability model is available.";
+  }
+  if (/\b(financial return|return on|roi)\b/.test(query)) {
+    return "I cannot calculate a financial return. No return model is available.";
+  }
+  if (/\bsimulat\w*\b/.test(query)) {
+    return "I cannot simulate that change. No simulation engine is available.";
+  }
+  if (/\b(root cause|proven cause|causal investigation|confirmed cause)\b/.test(query)) {
+    return "I cannot identify a proven cause. The available evidence does not establish one.";
+  }
+  if (/\b(how much will we save|savings)\b/.test(query) || (/\beliminat\w*\b/.test(query) && /\b(problem|cause|defect)\b/.test(query))) {
+    return "I cannot calculate a saving or claim that a change will remove the issue. A contribution ranking does not establish a financial result or a cause.";
+  }
+  return null;
+}
+
+function requestedMeasureKind(utterance: string): "cost" | "defect" | null {
+  const query = prepared(utterance);
+  const cost = /\boperating costs?\b/.test(query);
+  const defect = /\bdefect/.test(query);
+  if (cost === defect) return null;
+  return cost ? "cost" : "defect";
+}
+
+function presentationMeasureKind(label: string): "cost" | "defect" | "other" {
+  if (/operating cost/i.test(label)) return "cost";
+  if (/defect/i.test(label)) return "defect";
+  return "other";
+}
+
+function analyticalFollowUp(utterance: string): boolean {
+  const query = prepared(utterance);
+  if (/\.csv\b/.test(query) || unavailableAnalyticalRequest(utterance)) return false;
+  if (/\b(create|confirm|approve|dismiss|close) a problem\b/.test(query)) return false;
+  if (/\b(reporting period|related goal|this indicator|this kpi|on-time|delivery rate)\b/.test(query)) return false;
+  if (/\bwhy\b/.test(query) && !/\b(this|that|result|analysis|happen)\b/.test(query)) return false;
+  return /\b(total|amount|largest|biggest|percentage|percent|chart|graph|stage|visuali[sz]e|file|records?|rows|measurement|measure|mean|why|threshold|80)\b/.test(query)
+    || /\b(previous|that|this) (result|analysis)\b/.test(query)
+    || (/\bmost\b/.test(query) && /\b(product|contributor|contributed)\b/.test(query));
+}
+
+export function answerExistingAnalyticalFollowUp(input: Readonly<{
+  presentation: NexoParetoPresentation | null;
+  utterance: string;
+  workspaceId: string;
+  deckId: string | null;
+}>): Readonly<{ text: string; restoreChart: boolean }> | null {
+  if (!analyticalFollowUp(input.utterance)) return null;
+  const presentation = input.presentation;
+  const chart = /\b(chart|graph|stage|visuali[sz]e)\b/i.test(input.utterance);
+  if (!presentation) {
+    return { text: "I do not have an analytical result in this conversation to continue.", restoreChart: false };
+  }
+  if (presentation.workspaceId !== input.workspaceId || (presentation.deckId != null && input.deckId != null && presentation.deckId !== input.deckId)) {
+    return {
+      text: "The previous analysis is not authorized for this Deck or Workspace, so I did not reuse it.",
+      restoreChart: false,
+    };
+  }
+  const file = presentation.datasetId
+    ? listCsvRealDataImports(input.workspaceId).find((source) => source.sourceContextId === presentation.datasetId)?.prepared.fileName ?? null
+    : null;
+  const ranked = [...presentation.bars].sort((left, right) => left.rank - right.rank);
+  const top = ranked[0] ?? null;
+  const threshold = ranked.filter((bar) => bar.reachesThreshold);
+  const query = prepared(input.utterance);
+  const askedMeasure = requestedMeasureKind(input.utterance);
+  const heldMeasure = presentationMeasureKind(presentation.measureLabel);
+  if (askedMeasure && heldMeasure !== "other" && askedMeasure !== heldMeasure) return null;
+  if (/\bwhy\b/.test(query) || /\bcause\b/.test(query) || /\broot\b/.test(query) || /\beliminat\w*\b/.test(query)) {
+    return {
+      text: `This ranking describes contribution of ${presentation.measureLabel}. It does not establish a cause, a forecast, or a financial result.`,
+      restoreChart: false,
+    };
+  }
+  if (chart) {
+    return {
+      text: file
+        ? `The existing ${presentation.measureLabel} chart for ${file} is available. I did not run a new analysis.`
+        : `The existing ${presentation.measureLabel} chart is available. I did not run a new analysis.`,
+      restoreChart: true,
+    };
+  }
+  if (/\bamount\b/.test(query) && top) {
+    const unit = presentation.unit ? ` ${presentation.unit}` : "";
+    return { text: `The highest ${presentation.measureLabel} is ${top.contribution}${unit} for ${top.label}.`, restoreChart: false };
+  }
+  if (/\btotal\b/.test(query)) {
+    const unit = presentation.unit ? ` ${presentation.unit}` : "";
+    return { text: `The analytical total is ${presentation.total ?? "Unknown"}${unit} ${presentation.measureLabel}.`, restoreChart: false };
+  }
+  if (/\b(largest|biggest|most)\b/.test(query) && top) {
+    return { text: `${top.label} is the largest contributor, with ${top.contribution} ${presentation.measureLabel}.`, restoreChart: false };
+  }
+  if (/\b(those|they|two|together)\b/.test(query) && threshold.length > 0) {
+    const last = threshold[threshold.length - 1]!;
+    return {
+      text: `${threshold.map((bar) => bar.label).join(" and ")} together account for ${formatAnalyticalPercent(last.cumulativePercent ?? 0)}.`,
+      restoreChart: false,
+    };
+  }
+  if (/\b(percentage|percent)\b/.test(query)) {
+    const named = ranked.find((bar) => query.includes(bar.label.toLowerCase()));
+    const subject = named ?? top;
+    if (!subject || subject.contributionPercent == null) return { text: "The previous result does not have that percentage.", restoreChart: false };
+    return { text: `${subject.label} contributes ${formatAnalyticalPercent(subject.contributionPercent)}.`, restoreChart: false };
+  }
+  if (/\b80\b/.test(query) || /\bthreshold\b/.test(query)) {
+    return {
+      text: threshold.length > 0
+        ? `${threshold.map((bar) => bar.label).join(" and ")} reach the ${presentation.thresholdPercent}% threshold.`
+        : "No category reaches the threshold in the previous result.",
+      restoreChart: false,
+    };
+  }
+  if (/\b(file|source)\b/.test(query)) {
+    return { text: file ? `The analysis used ${file}.` : "The previous analysis did not keep a source filename.", restoreChart: false };
+  }
+  if (/\b(records?|rows)\b/.test(query)) {
+    const count = new Set(ranked.flatMap((bar) => bar.recordIds)).size;
+    return { text: `The analysis used ${count} source records.`, restoreChart: false };
+  }
+  if (/\b(measurement|measure)\b/.test(query)) {
+    return { text: `The measurement was ${presentation.measureLabel}.`, restoreChart: false };
+  }
+  if (/\bmean\b/.test(query) || /\b(result|analysis)\b/.test(query)) {
+    return {
+      text: `The result ranks ${presentation.measureLabel} by ${presentation.dimensionLabel}. It is descriptive contribution evidence, not a confirmed cause.`,
+      restoreChart: false,
+    };
+  }
+  return null;
 }

@@ -234,6 +234,13 @@ export function asksHighestDailyTotal(utterance: string): boolean {
   return cost && day && highest;
 }
 
+export function asksDateGroupedComparison(utterance: string): boolean {
+  const text = utterance.toLowerCase();
+  const date = /\b(?:by date|per date|each date|across dates|daily)\b/.test(text);
+  const product = /\bproducts?\b/.test(text);
+  return date && !product;
+}
+
 function namedDimension(utterance: string): "production.product" | "organization.department" | "both" | "none" {
   const product = /\bproducts?\b/i.test(utterance);
   const department = /\bdepartments?\b/i.test(utterance);
@@ -296,7 +303,7 @@ function inspectDataset(
   const needsBars = base.capabilityId === "NexoBars";
   let paretoDimension: CsvColumnMapping | null = null;
   let paretoMeasure: CsvColumnMapping | null = null;
-  if (needsPareto && asksHighestDailyTotal(utterance)) {
+  if (needsPareto && (asksHighestDailyTotal(utterance) || asksDateGroupedComparison(utterance))) {
     const dateGrouping = confirmedMapping(imported, DATE_TARGET);
     if (dateGrouping) paretoDimension = dateGrouping;
     else limitations.push("missing-confirmed-dimension");

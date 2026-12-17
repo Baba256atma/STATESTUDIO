@@ -101,9 +101,9 @@ function roundPlane(value: number): number {
 }
 
 function ringRadius(level: number, countOnRing: number): number {
-  let radius = Math.min(SCENE_ORG_STAGE_PLANE_LIMIT - 0.25, 1.45 + level * 1.05);
+  let radius = Math.min(SCENE_ORG_STAGE_PLANE_LIMIT - 0.25, 1.6 + level * 1.05);
   if (countOnRing > 1) {
-    const needed = 1.05 / (2 * Math.sin(Math.PI / countOnRing));
+    const needed = 1.25 / (2 * Math.sin(Math.PI / countOnRing));
     radius = Math.max(radius, needed);
   }
   return roundPlane(Math.min(SCENE_ORG_STAGE_PLANE_LIMIT - 0.25, radius));

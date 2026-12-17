@@ -17,6 +17,20 @@ import { parseStagePlanePosition } from "../scene-org/sceneOrgSavedSceneSpatialS
 export const nexoraDecisionTheatreDataObjectStageProjectionIdentity =
   "DATA-UX:4/DirectorDataObjectStageProjection" as const;
 
+const ORGANIZATIONAL_TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  ORGANIZATION_UNIT: "Organizational Unit",
+  MACHINE: "Machine",
+  PERSON_ROLE: "Role",
+  ACTIVITY: "Activity",
+  RESOURCE: "Resource",
+  PROJECT: "Project",
+  PRODUCT: "Product",
+});
+
+function readableOrganizationalType(objectType: string): string {
+  return ORGANIZATIONAL_TYPE_LABELS[objectType] ?? objectType.replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 const DENSITY_OMIT_INTENTS = Object.freeze([
   "COMPARE_CANDIDATES",
   "REVIEW_COMMITMENT",
@@ -36,7 +50,7 @@ export function dataObjectStageCaptionLines(
     ];
   }
   if (dataObject.organizational) {
-    return [dataObject.label, dataObject.organizational.objectType];
+    return [dataObject.label, readableOrganizationalType(dataObject.organizational.objectType)];
   }
   const status = dataObject.unresolvedFieldCount > 0 ? "Needs clarification" : "Ready";
   return [dataObject.label, `Data source · CSV · ${status}`];
@@ -62,6 +76,8 @@ export function resolveDataObjectStageCaption(input: {
     kind: "object",
     lines: dataObjectStageCaptionLines(input.dataObject),
     side: input.side ?? "top-right",
+    singleLine: true,
+    footprintScale: 1.6,
     ...(input.viewportHeight != null ? { viewportHeight: input.viewportHeight } : {}),
   });
 }
@@ -99,11 +115,14 @@ function stableUnique(values: readonly string[]): readonly string[] {
   return Object.freeze([...new Set(values)]);
 }
 
+/** Stage-plane tuple. Z stays the render plane, matching SceneOrgStagePlanePosition. */
+type DataObjectStagePlanePosition = readonly [number, number, 0];
+
 function resolvePlacement(
   index: number,
   count: number,
   stageObjects: readonly NexoraMVPStageObjectPresentation[],
-): readonly [number, number, number] {
+): DataObjectStagePlanePosition {
   const visible = stageObjects.filter((entry) => entry.disclosureState !== "hidden");
   const centerX = visible.length
     ? visible.reduce((sum, entry) => sum + entry.targetPosition[0], 0) / visible.length
@@ -111,10 +130,31 @@ function resolvePlacement(
   const lowestY = visible.length
     ? Math.min(...visible.map((entry) => entry.targetPosition[1]))
     : 0;
-  const spacing = Math.min(2.1, 5.4 / Math.max(1, count));
+  const spacing = Math.min(2.1, count <= 1 ? 2.1 : 5.4 / (count - 1));
   const x = Math.max(-2.7, Math.min(2.7, centerX + (index - (count - 1) / 2) * spacing));
   const y = Math.max(-2.65, Math.min(-1.72, lowestY - 1.15));
   return Object.freeze([x, y, 0] as const);
+}
+
+const DATA_OBJECT_BODY_RADIUS = 0.53;
+const DATA_OBJECT_BODY_GAP = 0.28;
+
+/** Keep each mesh inside the space between its center and the nearest neighbor. */
+function dataObjectBodyScales(
+  positions: readonly (readonly [number, number, number])[],
+): readonly number[] {
+  return positions.map((position, index) => {
+    let nearest = Number.POSITIVE_INFINITY;
+    positions.forEach((other, otherIndex) => {
+      if (otherIndex === index) return;
+      nearest = Math.min(nearest, Math.hypot(position[0] - other[0], position[1] - other[1]));
+    });
+    if (!Number.isFinite(nearest)) return 1;
+    return Math.max(
+      0.45,
+      Math.min(1, (nearest - DATA_OBJECT_BODY_GAP) / (DATA_OBJECT_BODY_RADIUS * 2)),
+    );
+  });
 }
 
 export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
@@ -149,16 +189,20 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
     : requestedIds;
   const byId = new Map(input.dataObjects.map((entry) => [entry.id, entry]));
   const visible = visibleIds.flatMap((id) => byId.get(id) ?? []);
+  const positions: readonly DataObjectStagePlanePosition[] = visible.map((dataObject, index) => {
+    const saved = parseStagePlanePosition(
+      input.spatialPositions?.[dataObject.id]
+        ? { x: input.spatialPositions[dataObject.id].x, y: input.spatialPositions[dataObject.id].y, z: 0 }
+        : null,
+    );
+    return saved
+      ? Object.freeze([saved.x, saved.y, 0] as const)
+      : resolvePlacement(index, visible.length, input.stageObjects);
+  });
+  const scales = dataObjectBodyScales(positions);
   const participants = Object.freeze(
     visible.map((dataObject, index): NexoraDecisionTheatreDataObjectStageParticipant => {
-      const saved = parseStagePlanePosition(
-        input.spatialPositions?.[dataObject.id]
-          ? { x: input.spatialPositions[dataObject.id].x, y: input.spatialPositions[dataObject.id].y, z: 0 }
-          : null,
-      );
-      const position = saved
-        ? Object.freeze([saved.x, saved.y, 0] as const)
-        : resolvePlacement(index, visible.length, input.stageObjects);
+      const position = positions[index]!;
       const selected = dataObject.id === input.selectedDataObjectId;
       const unresolved = dataObject.unresolvedFieldCount > 0;
       const caption = resolveDataObjectStageCaption({
@@ -166,8 +210,9 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
         ownerX: position[0],
         ownerY: position[1],
         side: labelSide,
-        scale: NEXORA_DATA_OBJECT_STAGE_SCALE,
+        scale: scales[index] ?? NEXORA_DATA_OBJECT_STAGE_SCALE,
       });
+      const resolvedSide = labelSide;
       return Object.freeze({
         dataObject,
         presentation: Object.freeze({
@@ -177,7 +222,7 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
           role: "peripheral" as const,
           overviewPosition: position,
           targetPosition: position,
-          scale: NEXORA_DATA_OBJECT_STAGE_SCALE,
+          scale: scales[index] ?? NEXORA_DATA_OBJECT_STAGE_SCALE,
           opacity: 0.94,
           emissiveIntensity: selected ? 0.24 : 0.08,
           labelProminence: selected ? "full" as const : "reduced" as const,
@@ -194,7 +239,7 @@ export function projectNexoraDecisionTheatreDataObjectsToStage(input: Readonly<{
           labelVisible: true,
           labelPrimaryLine: dataObject.label,
           labelSecondaryLine: dataObjectStageCaptionLines(dataObject)[1],
-          labelSide,
+          labelSide: resolvedSide,
           labelWorldOffsetX: caption.offsetX,
           labelWorldOffsetY: caption.offsetY,
           labelOwnerDistance: Math.hypot(caption.offsetX, caption.offsetY),

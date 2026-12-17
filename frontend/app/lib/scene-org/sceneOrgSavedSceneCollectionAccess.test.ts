@@ -9,7 +9,15 @@ import { createSceneOrgSavedScene, type SceneOrgSavedScene } from "./sceneOrgWor
 import { resolveNexoraConversationalIntent } from "../conversational-control/conversationalIntentResolver.ts";
 import {
   extractSavedSceneOpenRequest,
+  placeSavedScenePanel,
   resolveSceneOrgSavedSceneAccess,
+  SAVED_SCENE_SUCCESS_NOTICE,
+  savedSceneNameTaken,
+  savedSceneRecordLayoutKey,
+  savedSceneSaveFeedback,
+  savedSceneSpatialLayoutKey,
+  scenePresentationIsModified,
+  selectAutomaticDefaultScene,
   shouldClaimSavedSceneOpenIntent,
 } from "./sceneOrgSavedSceneCollectionAccess.ts";
 
@@ -201,6 +209,80 @@ test("intent consults the hydrated collection and still opens Capacity Review", 
     }).intent.kind,
     "focus",
   );
+});
+
+test("only an explicit persisted result accepts a Saved Scene", () => {
+  const saved = savedSceneSaveFeedback({ persisted: true });
+  assert.equal(saved.persisted, true);
+  assert.equal(saved.clearName, true);
+  assert.equal(saved.notice, SAVED_SCENE_SUCCESS_NOTICE);
+  const failed = savedSceneSaveFeedback({
+    persisted: false,
+    reason: "The scene could not be stored. Your name is unchanged. Try again.",
+  });
+  assert.equal(failed.persisted, false);
+  assert.equal(failed.clearName, false);
+  assert.match(failed.notice, /unchanged/);
+  for (const misleading of [true, false, "Saved scene_01 as view and canonical reference metadata.", "I couldn't durably save Scene_01; the previous Saved Scenes are unchanged.", null, undefined]) {
+    const feedback = savedSceneSaveFeedback(misleading);
+    assert.equal(feedback.persisted, false);
+    assert.equal(feedback.clearName, false);
+  }
+});
+
+test("the Scenes panel stays inside a narrow viewport and a right-edge Stage", () => {
+  const wide = placeSavedScenePanel({
+    anchorRight: 1400,
+    anchorBottom: 120,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+  });
+  assert.equal(wide.width, 280);
+  assert.ok(wide.left >= 8);
+  assert.ok(wide.left + wide.width <= 1440);
+  assert.ok(wide.left + wide.width <= 1400);
+  const narrow = placeSavedScenePanel({
+    anchorRight: 390,
+    anchorBottom: 160,
+    viewportWidth: 400,
+    viewportHeight: 700,
+  });
+  assert.ok(narrow.left >= 8);
+  assert.ok(narrow.left + narrow.width <= 400);
+  assert.ok(narrow.maxHeight >= 120);
+  assert.ok(narrow.top + narrow.maxHeight <= 700);
+});
+
+test("layout changes are detected without treating inspection as a change", () => {
+  const saved = savedSceneSpatialLayoutKey({ a: { x: 1, y: -0.5 }, b: { x: -1.25, y: 0.25 } }, "stage");
+  assert.equal(savedSceneSpatialLayoutKey({ b: { x: -1.25, y: 0.25 }, a: { x: 1.0004, y: -0.5 } }, "stage"), saved);
+  const moved = savedSceneSpatialLayoutKey({ a: { x: 1.4, y: -0.5 }, b: { x: -1.25, y: 0.25 } }, "stage");
+  assert.equal(scenePresentationIsModified({ savedLayoutKey: saved, currentLayoutKey: saved, unsavedManualArrangement: true }), false);
+  assert.equal(scenePresentationIsModified({ savedLayoutKey: saved, currentLayoutKey: moved, unsavedManualArrangement: false }), true);
+  assert.equal(scenePresentationIsModified({ savedLayoutKey: null, currentLayoutKey: saved, unsavedManualArrangement: false }), false);
+  assert.equal(scenePresentationIsModified({ savedLayoutKey: null, currentLayoutKey: saved, unsavedManualArrangement: true }), true);
+});
+
+test("Save As rejects the same name in one deck and keeps another deck's name", () => {
+  const scenes = [
+    scene("scene-finance", "scene_01"),
+    scene("scene-ops", "scene_01"),
+  ];
+  const finance = { ...scenes[0]!, managerWorkspaceId: "company-a", ownerDeckId: "finance" };
+  const operations = { ...scenes[1]!, managerWorkspaceId: "company-a", ownerDeckId: "operations" };
+  assert.equal(savedSceneNameTaken([finance, operations], "Scene 01", { managerWorkspaceId: "company-a", ownerDeckId: "finance" }), true);
+  assert.equal(savedSceneNameTaken([finance, operations], "Scene 01", { managerWorkspaceId: "company-a", ownerDeckId: "finance" }, "scene-finance"), false);
+  assert.equal(savedSceneNameTaken([finance, operations], "Scene 01", { managerWorkspaceId: "company-a", ownerDeckId: "operations" }, "scene-ops"), false);
+});
+
+test("automatic default restoration yields to an explicit scene request", () => {
+  const scenes = [
+    scene("scene-01", "scene_01"),
+    scene("scene-02", "scene_02", "obj-capacity", "DEFAULT_MANAGER"),
+  ];
+  assert.equal(selectAutomaticDefaultScene(scenes, false)?.sceneId, "scene-02");
+  assert.equal(selectAutomaticDefaultScene(scenes, true), null);
+  assert.equal(savedSceneRecordLayoutKey(scenes[0]!), savedSceneSpatialLayoutKey({}, "stage"));
 });
 
 test("scene-id lookup is distinct from canonical subject id", () => {

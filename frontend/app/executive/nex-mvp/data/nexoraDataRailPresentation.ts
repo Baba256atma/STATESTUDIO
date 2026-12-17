@@ -143,6 +143,13 @@ export function csvUnconfirmedMappings(mapping: CsvMappingReview): readonly CsvC
   return Object.freeze(mapping.mappings.filter((entry) => !entry.ignored && !entry.confirmed));
 }
 
+/** Names the existing executive state already computed for this source. It does not add a readiness rule. */
+export function explainCsvSourceAttention(intelligence: ExecutiveSourceIntelligence): string | null {
+  if (intelligence.overallState === "normal") return null;
+  const signal = intelligence.topSignals[0] ?? "";
+  return signal.length > 0 ? `${intelligence.overallState}: ${signal}` : intelligence.overallState;
+}
+
 export function projectCsvDataRailSource(input: Readonly<{
   committed: CsvCommittedImport;
   intelligence: ExecutiveSourceIntelligence;
@@ -210,13 +217,17 @@ export function projectNexoraDataRailLibrary(input: Readonly<{
         intelligence,
         active: input.activeCsvSourceId === committed.sourceContextId,
       });
+      const attention = explainCsvSourceAttention(intelligence);
+      const statusLabel = view.statusLabel === "Needs attention" && attention
+        ? `Needs attention — ${attention}`
+        : view.statusLabel;
       return Object.freeze({
         id: committed.sourceContextId,
         kind: "csv" as const,
         lifecycle: "committed" as const,
         label: view.label,
         typeLabel: "CSV" as const,
-        statusLabel: view.statusLabel,
+        statusLabel,
         active: view.active,
         relatedObjectLabels: view.relatedObjectLabels,
         attention: view.requiresManagerAttention,

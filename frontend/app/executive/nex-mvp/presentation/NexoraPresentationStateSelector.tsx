@@ -128,7 +128,7 @@ export function NexoraPresentationStateSelector({
         flex: "0 0 auto",
         marginLeft: "auto",
         zIndex: 1,
-        minWidth: "7.5rem",
+        minWidth: 0,
         pointerEvents: "auto",
         outline: "none",
       }}
@@ -140,12 +140,10 @@ export function NexoraPresentationStateSelector({
           flexDirection: "column",
           alignItems: "stretch",
           gap: "0.35rem",
-          padding: "0.35rem 0.45rem",
+          padding: "0.22rem 0.45rem",
           borderRadius: cockpit.radius.md,
           border: `1px solid ${cockpit.border}`,
-          background: "var(--nx-bg-hud)",
-          boxShadow: "var(--nx-overlay-card-shadow)",
-          backdropFilter: "blur(8px)",
+          background: "transparent",
         }}
       >
         <summary

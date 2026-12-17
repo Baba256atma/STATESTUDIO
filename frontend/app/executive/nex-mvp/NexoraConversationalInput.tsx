@@ -16,7 +16,7 @@ type Props = {
  */
 export function NexoraConversationalInput({
   disabled = false,
-  placeholder = "Ask Nexora or tell it what to focus on…",
+  placeholder = "Ask Nexora...",
   autoFocusPending = false,
   onSubmit,
 }: Props) {

@@ -256,6 +256,11 @@ function validName(value: string): boolean {
   return name.length > 0 && name.length <= 160;
 }
 
+/** Same rule createDecisionGoal uses for the goal name. */
+export function validDecisionGoalName(value: string): boolean {
+  return validName(value);
+}
+
 function optionalText(value: unknown): string | null {
   if (value == null) return null;
   if (typeof value !== "string") return null;
@@ -1075,6 +1080,9 @@ function setLifecycle(input: {
     if (input.lifecycleStatus !== "ARCHIVED" && input.lifecycleStatus !== "DELETED" && input.lifecycleStatus !== "ACTIVE") return { ok: false, reason: "invalid-status" };
     const next = Object.freeze({ ...goal, lifecycleStatus: input.lifecycleStatus as DecisionGoalStatus, updatedAt: stamp });
     const write = writeBucket(workspaceId, Object.freeze({ ...current, goals: Object.freeze(current.goals.map((entry) => entry.goalId === next.goalId ? next : entry)) }));
+    if (!write && (next.lifecycleStatus === "ARCHIVED" || next.lifecycleStatus === "DELETED")) {
+      notifyDecisionGoalLifecycle(Object.freeze({ workspaceId, deckId, goalId: next.goalId, lifecycleStatus: next.lifecycleStatus }));
+    }
     return write ? { ok: false, reason: write } : { ok: true, value: next.goalId };
   }
   const scenario = current.scenarios.find((entry) => entry.scenarioId === input.nodeId);
@@ -1129,6 +1137,18 @@ export function renameDecisionGoal(input: {
   }));
   if (write) return { ok: false, reason: write };
   return { ok: true, value: next };
+}
+
+type DecisionGoalLifecycleNotice = Readonly<{ workspaceId: string; deckId: string; goalId: string; lifecycleStatus: "ARCHIVED" | "DELETED" }>;
+const decisionGoalLifecycleListeners = new Set<(notice: DecisionGoalLifecycleNotice) => void>();
+
+export function subscribeDecisionGoalLifecycle(listener: (notice: DecisionGoalLifecycleNotice) => void): () => void {
+  decisionGoalLifecycleListeners.add(listener);
+  return () => decisionGoalLifecycleListeners.delete(listener);
+}
+
+function notifyDecisionGoalLifecycle(notice: DecisionGoalLifecycleNotice): void {
+  for (const listener of decisionGoalLifecycleListeners) listener(notice);
 }
 
 export function archiveDecisionNode(input: {

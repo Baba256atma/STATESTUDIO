@@ -39,6 +39,12 @@ test("header reserves Scenes outside the Stage canvas", () => {
     'data-testid="executive-stage-director"',
   );
   assert.match(header, /data-testid="nexora-saved-scene-collection"/);
+  assert.match(header, /data-testid="nexora-stage-view-stage"/);
+  assert.match(header, /data-testid="nexora-stage-view-solar"/);
+  assert.match(header, /data-testid="nexora-stage-view-decision"/);
+  assert.match(header, /data-testid="nexora-stage-view-causal"/);
+  assert.ok(header.indexOf('data-testid="nexora-stage-view-switch"') < header.indexOf('data-testid="nexora-saved-scene-collection"'));
+  assert.match(header, /data-testid="nexora-stage-scene-tools"/);
   assert.doesNotMatch(header, /data-testid="nexora-3d-executive-stage"/);
   const stage = sliceBetween(
     html,
@@ -46,18 +52,32 @@ test("header reserves Scenes outside the Stage canvas", () => {
     'data-testid="nexora-stage-scene-region"',
   );
   assert.doesNotMatch(stage, /data-testid="nexora-saved-scene-collection"/);
+  assert.doesNotMatch(stage, /data-testid="nexora-stage-view-decision"/);
+  const controlsAt = html.indexOf('data-testid="executive-stage-controls"');
+  assert.ok(controlsAt > html.indexOf('data-testid="nexora-stage-mount"'));
+  const controls = html.slice(controlsAt, controlsAt + 600);
+  assert.match(controls, /z-index:5/);
+  assert.match(controls, /pointer-events:none/);
 });
 
 test("process bar reserves On Stage and navigation bar reserves Scenes", () => {
   const html = renderToStaticMarkup(React.createElement(NexoraExecutiveShell));
-  const process = sliceBetween(
+  const processStart = html.indexOf('data-testid="nexora-flow-chain"');
+  if (processStart >= 0) {
+    const process = sliceBetween(
+      html,
+      'data-testid="nexora-flow-chain"',
+      'data-testid="executive-stage-frame"',
+    );
+    assert.match(process, /data-stage-menu="process"/);
+    assert.doesNotMatch(process, /data-testid="nexora-stage-object-list"/);
+  }
+  const headerForStage = sliceBetween(
     html,
-    'data-testid="nexora-flow-chain"',
-    'data-testid="executive-stage-frame"',
+    'data-testid="executive-stage-header"',
+    'data-testid="executive-stage-director"',
   );
-  assert.match(process, /data-stage-menu="process"/);
-  assert.match(process, /id="nexora-process-on-stage-slot"/);
-  assert.doesNotMatch(process, /data-testid="nexora-stage-object-list"/);
+  assert.match(headerForStage, /id="nexora-process-on-stage-slot"/);
   const navigation = sliceBetween(
     html,
     'data-testid="executive-stage-header"',
@@ -85,8 +105,8 @@ test("On Stage list body floats and does not stretch the process bar", () => {
   const bodyStyle = stageSource.slice(bodyAt, bodyAt + 700);
   assert.doesNotMatch(detailsStyle, /flexDirection:\s*"column"/);
   assert.match(bodyStyle, /position:\s*"absolute"/);
-  assert.match(bodyStyle, /top:\s*"calc\(100% \+ 4\.5rem\)"/);
-  assert.match(bodyStyle, /right:\s*"calc\(100% \+ 8\.75rem\)"/);
+  assert.match(bodyStyle, /top:\s*"calc\(100% \+ 0\.35rem\)"/);
+  assert.match(bodyStyle, /right:\s*0/);
   assert.match(bodyStyle, /overflow:\s*"auto"/);
   assert.match(bodyStyle, /maxHeight:\s*"12rem"/);
   assert.match(

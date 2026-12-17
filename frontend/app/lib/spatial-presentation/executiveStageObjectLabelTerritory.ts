@@ -398,10 +398,14 @@ function captionLinesForContent(
   primaryLine: string,
   secondaryLine: string | null,
   valueLine: string | null,
+  singleLine = false,
 ): readonly string[] {
   const primary = primaryLine.trim();
   const secondary = (secondaryLine ?? "").trim();
   const value = (valueLine ?? "").trim();
+  if (singleLine) {
+    return Object.freeze([primary, value, secondary].filter((line) => line.length > 0));
+  }
   if (value.length > 0) {
     return Object.freeze([primary, value, secondary].filter((line) => line.length > 0));
   }
@@ -425,6 +429,8 @@ function labelFootprintForContent(
   secondaryLine: string | null,
   valueLine: string | null = null,
   viewportHeight: number = EXECUTIVE_STAGE_LABEL_MEASUREMENT.referenceViewport.height,
+  singleLine = false,
+  footprintScale = 1,
 ): Readonly<{
   readonly w: number;
   readonly h: number;
@@ -432,7 +438,7 @@ function labelFootprintForContent(
   readonly paintedH: number;
   readonly lines: readonly string[];
 }> {
-  const lines = captionLinesForContent(primaryLine, secondaryLine, valueLine);
+  const lines = captionLinesForContent(primaryLine, secondaryLine, valueLine, singleLine);
   const fontSize = EXECUTIVE_OBJECT_LABEL_FONT_TOKENS.identity;
   void mode;
   const longest = lines.reduce((max, line) => Math.max(max, line.length), 1);
@@ -445,8 +451,8 @@ function labelFootprintForContent(
     ? viewportHeight
     : EXECUTIVE_STAGE_LABEL_MEASUREMENT.referenceViewport.height;
   const worldPerPixel = EXECUTIVE_STAGE_LABEL_MEASUREMENT.distanceFactor / height;
-  const paintedW = cssWidth * worldPerPixel;
-  const paintedH = cssHeight * worldPerPixel;
+  const paintedW = cssWidth * worldPerPixel * footprintScale;
+  const paintedH = cssHeight * worldPerPixel * footprintScale;
   return Object.freeze({
     w: paintedW / 2,
     h: paintedH / 2,
@@ -598,6 +604,8 @@ export function resolveExecutiveStageSharedCaptionBox(input: {
   readonly lines: readonly string[];
   readonly side?: ExecutiveStageLabelSide;
   readonly viewportHeight?: number;
+  readonly singleLine?: boolean;
+  readonly footprintScale?: number;
 }): Readonly<{
   readonly offsetX: number;
   readonly offsetY: number;
@@ -610,6 +618,8 @@ export function resolveExecutiveStageSharedCaptionBox(input: {
     input.lines.length > 2 ? input.lines[2]! : input.lines.length > 1 ? null : null,
     input.lines.length > 2 ? input.lines[1]! : input.lines[1] ?? null,
     input.viewportHeight,
+    input.singleLine === true,
+    input.footprintScale ?? 1,
   );
   const body = bodyRectForObject(
     {

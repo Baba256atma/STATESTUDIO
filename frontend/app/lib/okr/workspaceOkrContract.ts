@@ -794,6 +794,7 @@ export function deleteWorkspaceKeyResult(
   }
   workspaceKeyResultStore = Object.freeze(nextStore);
   commitWorkspaceOkrChange();
+  notifyWorkspaceKeyResultDeletion(Object.freeze({ workspaceId: trimmedWorkspaceId, keyResultId: trimmedKeyResultId }));
   emitOkrDiagnostic({
     workspaceId: trimmedWorkspaceId,
     objectiveId: existing.objectiveId,
@@ -809,6 +810,18 @@ export function deleteWorkspaceKeyResult(
     reason: "deleted",
     message: `Key result "${existing.title}" deleted.`,
   });
+}
+
+type WorkspaceKeyResultDeletion = Readonly<{ workspaceId: string; keyResultId: string }>;
+const workspaceKeyResultDeletionListeners = new Set<(notice: WorkspaceKeyResultDeletion) => void>();
+
+export function subscribeWorkspaceKeyResultDeletion(listener: (notice: WorkspaceKeyResultDeletion) => void): () => void {
+  workspaceKeyResultDeletionListeners.add(listener);
+  return () => workspaceKeyResultDeletionListeners.delete(listener);
+}
+
+function notifyWorkspaceKeyResultDeletion(notice: WorkspaceKeyResultDeletion): void {
+  for (const listener of workspaceKeyResultDeletionListeners) listener(notice);
 }
 
 export function getWorkspaceKeyResults(workspaceId: WorkspaceId): readonly WorkspaceKeyResult[] {

@@ -165,7 +165,7 @@ export function NexoraSceneEnvironmentController({
           metalness={groundResponse.materialMetalness}
           roughness={groundResponse.materialRoughness}
           depthWrite={false}
-          depthTest={false}
+          depthTest
           side={DoubleSide}
           toneMapped={false}
         />
@@ -186,7 +186,7 @@ export function NexoraSceneEnvironmentController({
             map={centerHaze}
             transparent
             depthWrite={false}
-            depthTest={false}
+            depthTest
             side={DoubleSide}
             toneMapped={false}
           />

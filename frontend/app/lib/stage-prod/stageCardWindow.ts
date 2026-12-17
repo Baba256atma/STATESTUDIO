@@ -58,6 +58,17 @@ function defaultPosition(index: number): StageCardPoint {
   return Object.freeze({ x: 16 + (index % 6) * 28, y: 56 + (index % 6) * 28 });
 }
 
+function collapseOtherExpandedCards(
+  cards: readonly StageCardWindow[],
+  expandedCardId: string,
+): readonly StageCardWindow[] {
+  return cards.map((card) => {
+    if (card.cardId === expandedCardId || !card.open || card.status === "minimized") return card;
+    const normalPosition = card.status === "normal" ? card.position : card.normalPosition;
+    return Object.freeze({ ...card, open: true, status: "minimized" as const, normalPosition });
+  });
+}
+
 export function openStageCard(
   cards: readonly StageCardWindow[],
   input: Readonly<{ scopeKey: string; objectId: string }>,
@@ -75,7 +86,7 @@ export function openStageCard(
     normalPosition: position,
     zIndex: STACK_BASE,
   });
-  return stack([...cards.filter((card) => card.cardId !== cardId), next]);
+  return stack(collapseOtherExpandedCards([...cards.filter((card) => card.cardId !== cardId), next], cardId));
 }
 
 export function closeStageCard(
@@ -111,9 +122,9 @@ export function restoreStageCard(
   cards: readonly StageCardWindow[],
   cardId: string,
 ): readonly StageCardWindow[] {
-  return stack(cards.map((card) => card.cardId === cardId
-    ? Object.freeze({ ...card, open: true, status: "normal", position: card.normalPosition })
-    : card));
+  return stack(collapseOtherExpandedCards(cards.map((card) => card.cardId === cardId
+    ? Object.freeze({ ...card, open: true, status: "normal" as const, position: card.normalPosition })
+    : card), cardId));
 }
 
 export function moveStageCard(
@@ -147,6 +158,102 @@ export function retainStageCards(
   input: Readonly<{ scopeKey: string; objectIds: readonly string[] }>,
 ): readonly StageCardWindow[] {
   return stack(cards.filter((card) => card.scopeKey === input.scopeKey && input.objectIds.includes(card.objectId)));
+}
+
+const PARETO_RESERVE_LEFT = 20;
+const PARETO_RESERVE_BOTTOM = 72;
+const PARETO_RESERVE_MAX_WIDTH = 560;
+const PARETO_RESERVE_HEIGHT_RATIO = 0.62;
+const EXPANDED_CARD_WIDTH = 352;
+const EXPANDED_CARD_HEIGHT = 200;
+
+export type StageCardReservedRect = Readonly<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}>;
+
+export function stageParetoReservedRect(viewport: StageCardViewport): StageCardReservedRect {
+  const width = Math.min(PARETO_RESERVE_MAX_WIDTH, Math.max(120, viewport.width - 40));
+  const height = Math.min(
+    Math.round(viewport.height * PARETO_RESERVE_HEIGHT_RATIO),
+    Math.max(0, viewport.height - PARETO_RESERVE_BOTTOM - 8),
+  );
+  return Object.freeze({
+    x: PARETO_RESERVE_LEFT,
+    y: Math.max(0, viewport.height - PARETO_RESERVE_BOTTOM - height),
+    width,
+    height,
+  });
+}
+
+function expandedCardBox(position: StageCardPoint, viewport: StageCardViewport) {
+  return Object.freeze({
+    x: position.x,
+    y: position.y,
+    width: Math.min(EXPANDED_CARD_WIDTH, Math.max(120, viewport.width - 16)),
+    height: EXPANDED_CARD_HEIGHT,
+  });
+}
+
+function boxesOverlap(
+  left: Readonly<{ x: number; y: number; width: number; height: number }>,
+  right: StageCardReservedRect,
+): boolean {
+  return left.x < right.x + right.width
+    && left.x + left.width > right.x
+    && left.y < right.y + right.height
+    && left.y + left.height > right.y;
+}
+
+function cardFits(
+  position: StageCardPoint,
+  viewport: StageCardViewport,
+  reserved: StageCardReservedRect,
+): boolean {
+  const box = expandedCardBox(position, viewport);
+  return position.x >= 0
+    && position.y >= 0
+    && position.x + box.width <= viewport.width
+    && position.y + box.height <= viewport.height
+    && !boxesOverlap(box, reserved);
+}
+
+/**
+ * Keep an expanded card out of the active Pareto panel.
+ * Move it beside or above the reserved area when it fits, and minimize it when it does not.
+ */
+export function placeStageCardsClearOfChart(
+  cards: readonly StageCardWindow[],
+  viewport: StageCardViewport,
+  chartOpen: boolean,
+): readonly StageCardWindow[] {
+  if (!chartOpen) return cards;
+  const reserved = stageParetoReservedRect(viewport);
+  let changed = false;
+  const next = cards.map((card) => {
+    if (!card.open || card.status === "minimized") return card;
+    const width = expandedCardBox(card.position, viewport).width;
+    if (card.status === "normal" && cardFits(card.position, viewport, reserved)) return card;
+    const above = Object.freeze({ x: card.position.x, y: reserved.y - EXPANDED_CARD_HEIGHT - 8 });
+    if (cardFits(above, viewport, reserved)) {
+      changed = true;
+      return Object.freeze({ ...card, status: "normal" as const, position: above, normalPosition: above });
+    }
+    const beside = Object.freeze({
+      x: reserved.x + reserved.width + 8,
+      y: Math.min(card.position.y, Math.max(0, viewport.height - EXPANDED_CARD_HEIGHT)),
+    });
+    if (beside.x + width <= viewport.width && cardFits(beside, viewport, reserved)) {
+      changed = true;
+      return Object.freeze({ ...card, status: "normal" as const, position: beside, normalPosition: beside });
+    }
+    changed = true;
+    const normalPosition = card.status === "normal" ? card.position : card.normalPosition;
+    return Object.freeze({ ...card, open: true, status: "minimized" as const, normalPosition });
+  });
+  return changed ? stack(next) : cards;
 }
 
 export function reconcileStageCardViewport(

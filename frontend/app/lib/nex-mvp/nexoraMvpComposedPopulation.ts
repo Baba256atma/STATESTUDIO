@@ -182,10 +182,16 @@ function inventoryNoun(count: number, singular: string, plural: string): string 
 }
 
 /** Shared badge text. The three counts come from summarizeStageInventory. */
-export function formatStageInventoryReadout(counts: StageInventoryCounts): string {
+export function formatStageInventoryReadout(
+  counts: StageInventoryCounts,
+  hiddenDataSources = 0,
+): string {
+  const dataLine = hiddenDataSources > 0
+    ? inventoryNoun(hiddenDataSources, "Data source hidden", "Data sources hidden")
+    : inventoryNoun(counts.dataSources, "Data source", "Data sources");
   return [
     inventoryNoun(counts.managementSubjects, "Management subject", "Management subjects"),
-    inventoryNoun(counts.dataSources, "Data source", "Data sources"),
+    dataLine,
     inventoryNoun(counts.organizationalObjects, "Organizational object", "Organizational objects"),
   ].join(" · ");
 }

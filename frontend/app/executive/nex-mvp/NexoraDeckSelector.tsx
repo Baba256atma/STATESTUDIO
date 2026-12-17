@@ -1,10 +1,10 @@
 "use client";
 
-import { useId, useState, useSyncExternalStore } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
 
+import { createDeckWithOptionalGoal } from "@/app/lib/deck/createDeckWithOptionalGoal";
 import {
   archiveManagerDeck,
-  createManagerDeck,
   ensureManagerExecutiveDeck,
   listManagerDecks,
   managerDeckWorkspaceEligible,
@@ -19,16 +19,38 @@ import {
 } from "@/app/lib/deck/nexoraDeckRegistry";
 import { NEXORA_EXECUTIVE_DECK_ID } from "@/app/lib/deck/nexoraDeckIdentityContract";
 import { cockpit } from "../exs1/shell/executiveCockpitTheme";
+import { listDeckDatasetReferences, subscribeDeckDatasetReferences, getDeckDatasetReferenceSnapshot } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
+import { canonicalObjectRevision, listDeckCanonicalObjects, subscribeCanonicalObjects } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
 
-export function NexoraDeckSelector({ workspaceId }: { readonly workspaceId: string }) {
+export function NexoraDeckSelector({
+  workspaceId,
+  beforeDeckChange,
+  openRequest = 0,
+}: {
+  readonly workspaceId: string;
+  readonly beforeDeckChange?: (deckId: string, commit: () => void) => void;
+  readonly openRequest?: number;
+}) {
   const registry = useSyncExternalStore(subscribeDeckRegistry, getDeckRegistrySnapshot, getDeckRegistrySnapshot);
+  useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
+  useSyncExternalStore(subscribeDeckDatasetReferences, () => getDeckDatasetReferenceSnapshot().references.length, () => 0);
   const eligible = managerDeckWorkspaceEligible(workspaceId);
   const [open, setOpen] = useState(false);
+  const [seenOpenRequest, setSeenOpenRequest] = useState(openRequest);
+  if (openRequest !== seenOpenRequest) {
+    setSeenOpenRequest(openRequest);
+    if (openRequest > 0) setOpen(true);
+  }
   const [draftName, setDraftName] = useState("");
+  const [draftGoal, setDraftGoal] = useState("");
+  const [pendingDeckId, setPendingDeckId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const submitGuard = useRef(false);
   const menuId = useId();
   const nameId = useId();
+  const goalId = useId();
   if (!eligible) return null;
   const decks = listManagerDecks(workspaceId);
   const active = decks.find((deck) => deck.deckId === registry.workspaces[workspaceId]?.activeDeckId) ?? decks.find((deck) => deck.deckId === NEXORA_EXECUTIVE_DECK_ID) ?? null;
@@ -60,23 +82,29 @@ export function NexoraDeckSelector({ workspaceId }: { readonly workspaceId: stri
         onKeyDown={(event) => {
           if (event.key === "Escape") setOpen(false);
         }}
+        title={active?.name ?? NEXORA_EXECUTIVE_DECK_NAME}
+        aria-label={`Deck ${active?.name ?? NEXORA_EXECUTIVE_DECK_NAME}`}
         style={{
           display: "flex",
-          alignItems: "baseline",
+          alignItems: "center",
           gap: "0.4rem",
           maxWidth: "14rem",
+          height: "2.4rem",
           border: `1px solid ${cockpit.border}`,
           background: "transparent",
           color: cockpit.text,
           font: "inherit",
-          fontSize: "0.78rem",
-          padding: "0.28rem 0.55rem",
-          borderRadius: "0.35rem",
+          fontSize: "0.95rem",
+          padding: "0 0.7rem",
+          borderRadius: "0.55rem",
           cursor: "pointer",
         }}
       >
-        <span style={{ color: cockpit.lowMuted, fontSize: "0.62rem", letterSpacing: "0.06em" }}>DECK</span>
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{active?.name ?? NEXORA_EXECUTIVE_DECK_NAME}</span>
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.2">
+          <path d="M1.5 4.2h4l1.2 1.4h6.8v7.2H1.5z" />
+        </svg>
+        <span dir="auto" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{active?.name ?? NEXORA_EXECUTIVE_DECK_NAME}</span>
+        <span aria-hidden="true" style={{ color: cockpit.muted }}>▾</span>
       </button>
       {open ? (
         <div
@@ -96,7 +124,7 @@ export function NexoraDeckSelector({ workspaceId }: { readonly workspaceId: stri
             top: "calc(100% + 0.35rem)",
             left: 0,
             zIndex: 40,
-            width: "16rem",
+            width: "18rem",
             background: cockpit.charcoal,
             border: `1px solid ${cockpit.border}`,
             borderRadius: "0.4rem",
@@ -110,7 +138,11 @@ export function NexoraDeckSelector({ workspaceId }: { readonly workspaceId: stri
               role="option"
               aria-selected={deck.deckId === active?.deckId}
               data-testid={`nexora-deck-option-${deck.deckId}`}
-              onClick={() => run(() => selectManagerDeck(workspaceId, deck.deckId))}
+              onClick={() => {
+                const commit = () => run(() => selectManagerDeck(workspaceId, deck.deckId));
+                if (beforeDeckChange) beforeDeckChange(deck.deckId, commit);
+                else commit();
+              }}
               style={{
                 display: "block",
                 width: "100%",
@@ -151,20 +183,59 @@ export function NexoraDeckSelector({ workspaceId }: { readonly workspaceId: stri
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              run(() => createManagerDeck({ workspaceId, name: draftName, kind: "DEPARTMENT" }));
+              if (submitGuard.current) return;
+              submitGuard.current = true;
+              setBusy(true);
+              void coordinateWorkspaceMutation({ workspaceId }, () => {
+                const result = createDeckWithOptionalGoal({
+                  workspaceId,
+                  name: draftName,
+                  goal: draftGoal,
+                  deckId: pendingDeckId,
+                });
+                if (result.ok) {
+                  setFailure(null);
+                  setDraftName("");
+                  setDraftGoal("");
+                  setPendingDeckId(null);
+                  return;
+                }
+                if (result.phase === "goal-invalid") {
+                  setPendingDeckId(result.deckId);
+                  setFailure("Enter a goal of 160 characters or fewer.");
+                  return;
+                }
+                if (result.phase === "deck") {
+                  setFailure("Deck change was not saved on this device.");
+                  return;
+                }
+                setPendingDeckId(result.deckId);
+                setDraftGoal(draftGoal.trim());
+                setFailure("Deck created. The goal was not saved. Submit again to save it on this deck.");
+              }).catch(() => setFailure("Deck change was not saved on this device.")).finally(() => {
+                submitGuard.current = false;
+                setBusy(false);
+              });
             }}
-            style={{ display: "flex", gap: "0.35rem", padding: "0.4rem 0.15rem 0.15rem" }}
+            data-pending-deck-id={pendingDeckId ?? ""}
+            style={{ display: "grid", gap: "0.35rem", padding: "0.4rem 0.15rem 0.15rem" }}
           >
             <label htmlFor={nameId} style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Deck name</label>
-            <input id={nameId} data-testid="nexora-deck-name" value={draftName} onChange={(event) => setDraftName(event.target.value)} placeholder="New deck" style={{ flex: 1, font: "inherit", fontSize: "0.72rem" }} />
-            <button type="submit" data-testid="nexora-deck-create" style={{ font: "inherit", fontSize: "0.68rem" }}>Create</button>
+            <input id={nameId} data-testid="nexora-deck-name" value={draftName} onChange={(event) => setDraftName(event.target.value)} placeholder="New deck" readOnly={pendingDeckId != null} style={{ font: "inherit", fontSize: "0.72rem" }} />
+            <label htmlFor={goalId} style={{ color: cockpit.muted, fontSize: "0.66rem" }}>What do you want to achieve in this deck?</label>
+            <textarea id={goalId} data-testid="nexora-deck-goal" value={draftGoal} onChange={(event) => setDraftGoal(event.target.value)} placeholder="Complete Project 1 deliveries on time." rows={2} style={{ font: "inherit", fontSize: "0.72rem", resize: "vertical" }} />
+            <button type="submit" data-testid="nexora-deck-create" disabled={busy} style={{ font: "inherit", fontSize: "0.68rem" }}>
+              {pendingDeckId ? "Save goal" : draftGoal.trim().length > 0 ? "Create deck with goal" : "Create"}
+            </button>
           </form>
           {failure ? <p role="alert" data-testid="nexora-deck-save-failure" style={{ color: cockpit.warning, fontSize: "0.66rem", margin: "0.35rem 0.15rem" }}>{failure}</p> : null}
-          {active?.deckId !== NEXORA_EXECUTIVE_DECK_ID ? (
-            <p style={{ color: cockpit.muted, fontSize: "0.66rem", margin: "0.4rem 0.15rem 0.15rem" }}>Deck Stage — No objects assigned</p>
-          ) : (
+          {active && active.deckId !== NEXORA_EXECUTIVE_DECK_ID ? (
+            listDeckCanonicalObjects(workspaceId, active.deckId).length === 0 && listDeckDatasetReferences(workspaceId, active.deckId).length === 0 ? (
+              <p data-testid="nexora-deck-menu-unassigned" style={{ color: cockpit.muted, fontSize: "0.66rem", margin: "0.4rem 0.15rem 0.15rem" }}>Deck Stage — No objects assigned</p>
+            ) : null
+          ) : active?.deckId === NEXORA_EXECUTIVE_DECK_ID ? (
             <p data-testid="executive-deck-workspace-view" style={{ color: cockpit.lowMuted, fontSize: "0.66rem", margin: "0.4rem 0.15rem 0.15rem" }}>Workspace view. Cross-deck references are not assigned.</p>
-          )}
+          ) : null}
         </div>
       ) : null}
     </div>

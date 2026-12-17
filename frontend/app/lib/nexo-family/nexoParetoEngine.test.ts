@@ -47,7 +47,8 @@ import {
 import { createManagerWorkspaceFromEntry } from "../workspace/managerWorkspaceEntry.ts";
 import { resetWorkspaceRegistryForTests, setActiveWorkspace } from "../workspace/workspaceRegistryStore.ts";
 import { directNexoParetoPresentation } from "../director/nexoParetoDirectorPresentation.ts";
-import { NexoraParetoDirectorSurface, NexoraParetoVisualView } from "../../executive/nex-mvp/stage/NexoraParetoVisualView.tsx";
+import { NexoraParetoDirectorSurface, NexoraParetoVisualView, paretoCategoryAxis } from "../../executive/nex-mvp/stage/NexoraParetoVisualView.tsx";
+import { answerCanonicalSubjectTurn } from "../manager-object/nexoraSubjectReference.ts";
 import { buildNexoFamilyAdvisorContext } from "./nexoFamilyAdvisorRoute.ts";
 import {
   admitNexoFamilyAnalyticalRequest,
@@ -803,4 +804,164 @@ test("highest daily operating cost validates only Date and Operating Cost", () =
   assert.equal(answer?.nexoFamilyRoute?.paretoResult?.groups.find((group) => group.displayValue === "2026-11-01")?.contribution, 1500);
   assert.match(answer?.text ?? "", /The highest is 1500 USD on 2026-11-01/);
   assert.equal(evidence?.recordIds.length, 7);
+});
+
+test("a named CSV answers even when Capacity and Product are in the Workspace", () => {
+  isolate();
+  const workspace = company("NDW Named Capacity");
+  const deck = createManagerDeck({ workspaceId: workspace.workspaceId, name: "Executive", kind: "DEPARTMENT" });
+  assert.equal(deck.ok, true);
+  if (!deck.ok) return;
+  assert.equal(selectManagerDeck(workspace.workspaceId, deck.value.deckId).ok, true);
+  const capacity = createCanonicalObject({
+    workspaceId: workspace.workspaceId,
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "Capacity",
+    deckId: deck.value.deckId,
+  });
+  const product = createCanonicalObject({
+    workspaceId: workspace.workspaceId,
+    objectType: "PRODUCT",
+    displayName: "Product",
+    deckId: deck.value.deckId,
+  });
+  assert.equal(capacity.ok, true);
+  assert.equal(product.ok, true);
+  if (!capacity.ok || !product.ok) return;
+  const ambiguous = commitMapped(
+    workspace.workspaceId,
+    "Date,Product,Planned_Production,Actual_Production,Defective_Units\n2026-11-01,Z,1,1,9\n",
+    "data-ux3-ambiguous.csv",
+    "import-ambiguous",
+    ["Product"],
+  );
+  assert.equal(associateCanonicalObjectSource({
+    workspaceId: workspace.workspaceId,
+    canonicalObjectId: capacity.value.canonicalObjectId,
+    datasetId: ambiguous.sourceContextId,
+    sourceKey: "ambiguous",
+  }).ok, true);
+  assert.equal(assignManagerDatasetReference({
+    workspaceId: workspace.workspaceId,
+    deckId: deck.value.deckId,
+    datasetId: ambiguous.sourceContextId,
+  }).ok, true);
+  const previous = commitMapped(
+    workspace.workspaceId,
+    "Date,Product,Planned_Production,Actual_Production,Defective_Units\n2026-11-01,A,1,1,1\n",
+    "production.csv",
+    "import-production",
+    ["Product"],
+  );
+  const named = commitMapped(
+    workspace.workspaceId,
+    `Date,Product,Planned_Production,Actual_Production,Defective_Units,Operating_Cost
+2026-11-01,A,100,60,8,1000
+2026-11-01,B,200,180,3,1500
+2026-11-01,C,150,140,1,1200
+2026-11-02,A,100,80,5,1100
+2026-11-02,B,220,200,4,1600
+`,
+    "nf05_production.csv",
+    "import-nf05",
+    ["Product"],
+  );
+  for (const sourceId of [previous.sourceContextId, named.sourceContextId]) {
+    assert.equal(assignManagerDatasetReference({
+      workspaceId: workspace.workspaceId,
+      deckId: deck.value.deckId,
+      datasetId: sourceId,
+    }).ok, true);
+  }
+  const question = "Using only nf05_production.csv, which products contribute most to total defective units across all five rows? Group by product and show the NexoPareto chart on Stage.";
+  const answer = ask(workspace.workspaceId, question, capacity.value.canonicalObjectId);
+  assert.equal(answer?.nexoFamilyRoute?.dataObjectId, named.sourceContextId);
+  assert.equal(answer?.nexoFamilyRoute?.canonicalObjectId, null);
+  assert.equal(answer?.nexoFamilyRoute?.evidence?.datasetId, named.sourceContextId);
+  assert.equal(answer?.nexoFamilyRoute?.paretoResult?.total, 21);
+  assert.deepEqual(answer?.nexoFamilyRoute?.paretoResult?.groups.map((group) => [group.displayValue, group.contribution]), [["A", 13], ["B", 7], ["C", 1]]);
+  assert.equal(answer?.text.includes("Capacity"), false);
+  assert.equal(answer?.text.includes("data-ux3-ambiguous.csv"), false);
+  assert.equal(answer?.text.includes(previous.sourceContextId), false);
+  const catalog = getDefaultNexoraMVPObjectInteractionCatalog();
+  const runtime = createInitialNexoraMVPObjectInteractionState({
+    workspace: "overview",
+    presentationState: "minimum",
+    environmentIntent: "neutral",
+  });
+  const turn = executeNexoraConversationalExperience({
+    utterance: question,
+    executiveSubjects: projectManagerObjectConversationalSubjects(catalog),
+    runtimeState: { ...runtime, focusedSubject: { id: capacity.value.canonicalObjectId, kind: "object", label: "Capacity" } },
+    catalog,
+    advisorDataWorkspaceId: workspace.workspaceId,
+    previousManagerObjectSession: createEmptyManagerObjectSession(),
+    messageIdSeed: "named-capacity",
+  });
+  assert.match(turn.response, /21/);
+  assert.equal(turn.response.includes("data-ux3-ambiguous.csv"), false);
+  assert.deepEqual(turn.paretoDirectorPresentation?.bars.map((bar) => bar.contribution), [13, 7, 1]);
+  assert.equal(turn.paretoDirectorPresentation?.datasetId, named.sourceContextId);
+  const missing = ask(
+    workspace.workspaceId,
+    "Using only missing.csv, which products contribute most to total defective units? Group by product and show the NexoPareto chart on Stage.",
+    capacity.value.canonicalObjectId,
+  );
+  assert.match(missing?.text ?? "", /missing\.csv/);
+  assert.equal(missing?.text.includes("data-ux3-ambiguous.csv"), false);
+  assert.equal(missing?.nexoFamilyRoute?.paretoPresentation, null);
+  const explained = answerCanonicalSubjectTurn({
+    utterance: "Explain Capacity.",
+    advisorDataWorkspaceId: workspace.workspaceId,
+    runtimeWorkspace: workspace.workspaceId,
+    focusedSubjectId: capacity.value.canonicalObjectId,
+  });
+  assert.match(explained?.text ?? "", /Capacity/);
+  assert.equal(explained?.text.includes("nf05_production.csv"), false);
+});
+
+test("seven date labels use an angled Pareto axis", () => {
+  const labels = ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07"];
+  assert.equal(paretoCategoryAxis(labels).angled, true);
+  assert.equal(paretoCategoryAxis(["2026-11-01", "2026-11-02"]).angled, false);
+  const result = calculateNexoPareto({
+    dimensionTargetId: "date",
+    dimensionLabel: "Date",
+    measureTargetId: "cost.operating",
+    measureLabel: "Operating Cost",
+    unit: "USD",
+    observations: labels.map((group, index) => ({ group, value: 1000 + index, recordId: `row-${index}` })),
+  });
+  const presentation = directNexoParetoPresentation({
+    source: "nexo-pareto-result",
+    status: result.status,
+    dimensionLabel: "Date",
+    measureLabel: "Operating Cost",
+    unit: "USD",
+    total: result.total,
+    thresholdPercent: result.thresholdPercent,
+    bars: result.groups.map((group) => ({
+      rank: group.rank,
+      label: group.displayValue,
+      contribution: group.contribution,
+      contributionPercent: group.contributionPercent,
+      cumulativePercent: group.cumulativePercent,
+      reachesThreshold: group.reachesThreshold,
+      recordIds: group.recordIds,
+    })),
+    limitations: result.limitations,
+    recalculates: false,
+    rendered: false,
+    datasetId: "csv:dates",
+    importId: "rev",
+    workspaceId: "workspace",
+    deckId: null,
+    canonicalObjectId: null,
+    timeScope: null,
+  });
+  assert.ok(presentation);
+  const html = renderToStaticMarkup(createElement(NexoraParetoVisualView, { presentation: presentation! }));
+  assert.match(html, /data-pareto-axis="angled"/);
+  assert.match(html, /rotate\(55 /);
+  for (const label of labels) assert.match(html, new RegExp(label));
 });

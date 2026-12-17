@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canonicalStageObjectIdentity,
+  resolveDeckStageCatalogMode,
   resolveDeckStageProjection,
   retainDeckStageSelection,
   type DeckStageDatasetRecord,
@@ -122,4 +123,33 @@ test("removal, replacement, refresh, and archive keep or drop the same object id
   assert.equal(retainDeckStageSelection(first.objectId, [first.objectId]), first.objectId);
   assert.equal(retainDeckStageSelection(first.objectId, []), null);
   assert.equal(retainDeckStageSelection(null, [first.objectId]), null);
+});
+
+test("organizational objects keep a Deck Stage from reporting that nothing is assigned", () => {
+  const empty = resolveDeckStageProjection({
+    workspaceId,
+    deck: deck("finance"),
+    references: [],
+    datasets: [],
+  });
+  assert.equal(resolveDeckStageCatalogMode({
+    eligible: true,
+    projection: empty,
+    organizationalObjectCount: 1,
+  }), "projected");
+  assert.equal(resolveDeckStageCatalogMode({
+    eligible: true,
+    projection: empty,
+    organizationalObjectCount: 0,
+  }), "empty");
+  assert.equal(resolveDeckStageCatalogMode({
+    eligible: true,
+    projection: { status: "loading", objects: [] },
+    organizationalObjectCount: 1,
+  }), "loading");
+  assert.equal(resolveDeckStageCatalogMode({
+    eligible: false,
+    projection: empty,
+    organizationalObjectCount: 1,
+  }), "demo");
 });
