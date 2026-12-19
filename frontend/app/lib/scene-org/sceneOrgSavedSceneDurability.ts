@@ -3,6 +3,7 @@ import {
   type SceneOrgCanonicalReferenceKind,
   type SceneOrgRegionId,
 } from "./sceneOrgRegionContract";
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import {
   createSceneOrgSavedScene,
   parseSceneOrgCausalSelection,
@@ -233,7 +234,7 @@ export function parseSceneOrgSavedScenes(raw: string): SceneOrgSavedSceneLoadRes
 function browserStorage(): SceneOrgSavedSceneStorage | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }

@@ -44,7 +44,6 @@ import {
 } from "../../../lib/data-reality/proactiveMonitoringFoundation.ts";
 import type { NexoraLiveCommittedObservation, NexoraLiveConnection } from "../../../lib/data-reality/liveDataConnectorFoundation.ts";
 import { disconnectNexoraLiveConnection, getLiveDataConnectionVersion, removeWorkspaceLiveObservation, subscribeLiveDataConnections } from "../../../lib/data-reality/liveDataConnectionStore.ts";
-import { requestDemoLibraryFocus } from "../../../lib/demo-profile/demoLibrary.ts";
 import { readManagerLiveConnections, readManagerLiveObservations } from "../../../lib/workspace/legacyWorkspaceIdentityMigration.ts";
 import { removeHostedManagerSource } from "../../../lib/workspace-auth/hostedManagerDataClient.ts";
 import { readHostedManagerDataPhase, subscribeHostedManagerDataPhase } from "../../../lib/workspace-auth/hostedManagerDataPhase.ts";
@@ -63,6 +62,7 @@ import { managerDeckWorkspaceEligible } from "../../../lib/deck/nexoraDeckRegist
 import { getDeckRegistrySnapshot, subscribeDeckRegistry } from "../../../lib/deck/nexoraDeckRegistry.ts";
 import { isRealManagerWorkspaceId } from "../../../lib/workspace/liveManagerDataWorkspaceGuard.ts";
 import { coordinateWorkspaceMutation } from "../../../lib/workspace/workspaceAuthorityFence.ts";
+import { assignDatasetReference, removeDatasetReference } from "../../../lib/deck/nexoraDeckDatasetReferenceRegistry.ts";
 import { getWorkspaceById } from "../../../lib/workspace/workspaceRegistryStore.ts";
 import {
   disableAutomaticMonitoring,
@@ -582,7 +582,7 @@ export function NexoraExecutiveDataExplorer({ workspaceId, deckId = null, active
       <p style={{ margin: 0, color: cockpit.lowMuted, fontSize: "0.55rem", letterSpacing: "0.1em", textTransform: "uppercase" }}>CSV files</p>
       {deckAssignmentReady && activeDeckId ? <p data-testid="deck-dataset-panel" data-active-deck-id={activeDeckId} style={{ margin: 0, color: cockpit.muted, fontSize: "0.62rem", lineHeight: 1.45 }}>Workspace datasets stay owned by this workspace. Active deck: {activeDeckName}. Assigning a dataset does not copy it.</p> : null}
       {assignmentFailure ? <p role="alert" data-testid="deck-dataset-save-failure" style={{ margin: 0, color: cockpit.warning, fontSize: "0.62rem" }}>{assignmentFailure}</p> : null}
-      {library.csvEmpty ? <div data-testid="nexora-data-rail-empty" data-hosted-data-phase={hostedCustomer ? hostedDataPhase : "local"} style={{ padding: "0.85rem 0.25rem", borderBottom: `1px solid ${cockpit.border}` }}>{hostedCustomer && hostedDataPhase === "loading" ? <p data-testid="hosted-data-loading" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem" }}>Loading workspace data…</p> : hostedCustomer && hostedDataPhase === "error" ? <p data-testid="hosted-data-error" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem" }}>Unable to load workspace data</p> : managerDataWorkspace ? <div data-testid="manager-workspace-ready"><p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem", lineHeight: 1.45 }}>{projectWorkspace ? "Your project workspace is ready." : "Your workspace is ready."}</p><p style={{ margin: "0.35rem 0 0", color: cockpit.muted, fontSize: "0.64rem", lineHeight: 1.5 }}>{projectWorkspace ? "Add project data to begin." : "Add your business data to begin."}</p></div> : <><p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem" }}>No CSV sources yet.</p><p style={{ margin: "0.45rem 0 0", color: cockpit.muted, fontSize: "0.64rem", lineHeight: 1.5 }}>Add a CSV to let Nexora work with your business data.</p></>}{managerDataWorkspace && hostedDataPhase !== "loading" && hostedDataPhase !== "error" && library.connectedCount === 0 ? <div data-testid="try-a-demo" style={{ marginTop: "0.7rem" }}><p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.68rem", lineHeight: 1.45 }}>Want to see how Nexora works?</p><button type="button" data-testid="try-a-demo-action" aria-label="Try a Demo. Opens example situations without changing this workspace." onClick={() => requestDemoLibraryFocus()} style={{ marginTop: "0.4rem", font: "inherit", fontSize: "0.68rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.5rem", cursor: "pointer" }}>Try a Demo</button><p style={{ margin: "0.35rem 0 0", color: cockpit.lowMuted, fontSize: "0.6rem", lineHeight: 1.4 }}>Your workspace stays unchanged.</p></div> : null}</div> : null}
+      {library.csvEmpty ? <div data-testid="nexora-data-rail-empty" data-hosted-data-phase={hostedCustomer ? hostedDataPhase : "local"} style={{ padding: "0.85rem 0.25rem", borderBottom: `1px solid ${cockpit.border}` }}>{hostedCustomer && hostedDataPhase === "loading" ? <p data-testid="hosted-data-loading" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem" }}>Loading workspace data…</p> : hostedCustomer && hostedDataPhase === "error" ? <p data-testid="hosted-data-error" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem" }}>Unable to load workspace data</p> : managerDataWorkspace ? <div data-testid="manager-workspace-ready"><p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem", lineHeight: 1.45 }}>No data sources have been added yet.</p><p style={{ margin: "0.35rem 0 0", color: cockpit.muted, fontSize: "0.64rem", lineHeight: 1.5 }}>{projectWorkspace ? "Add project data to begin." : "Add your business data to begin."}</p></div> : <><p style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem" }}>No data sources have been added yet.</p><p style={{ margin: "0.45rem 0 0", color: cockpit.muted, fontSize: "0.64rem", lineHeight: 1.5 }}>Add a data source or create an organizational object to begin.</p></>}</div> : null}
       {library.csvRows.map((row) => {
         const committed = imports.find((entry) => entry.sourceContextId === row.id) ?? null;
         const selectedCard = selectedSourceId === row.id;
@@ -597,7 +597,25 @@ export function NexoraExecutiveDataExplorer({ workspaceId, deckId = null, active
           </button>
           {deckAssignmentReady && committed && activeDeckId ? <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", alignItems: "center", padding: "0.2rem 0.55rem 0.45rem" }}>
             <button type="button" data-testid={assigned ? `deck-dataset-remove-${committed.sourceContextId}` : `deck-dataset-assign-${committed.sourceContextId}`} onClick={() => {
-              void coordinateWorkspaceMutation({ workspaceId }, () => {
+              void coordinateWorkspaceMutation({ workspaceId }, async () => {
+                if (hostedCustomer) {
+                  const response = assigned
+                    ? await fetch(`/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/decks/${encodeURIComponent(activeDeckId)}/datasets/${encodeURIComponent(committed.sourceContextId)}`, { method: "DELETE" })
+                    : await fetch(`/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/decks/${encodeURIComponent(activeDeckId)}/datasets`, {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ sourceId: committed.sourceContextId }),
+                    });
+                  if (!response.ok) {
+                    setAssignmentFailure("That dataset assignment was not saved.");
+                    return;
+                  }
+                  const projected = assigned
+                    ? removeDatasetReference({ workspaceId, deckId: activeDeckId, datasetId: committed.sourceContextId })
+                    : assignDatasetReference({ workspaceId, deckId: activeDeckId, datasetId: committed.sourceContextId });
+                  setAssignmentFailure(projected.ok || projected.reason === "duplicate-reference" ? null : "The assignment was saved. Reload to refresh this deck.");
+                  return;
+                }
                 const result = assigned
                   ? removeManagerDatasetReference({ workspaceId, deckId: activeDeckId, datasetId: committed.sourceContextId })
                   : assignManagerDatasetReference({ workspaceId, deckId: activeDeckId, datasetId: committed.sourceContextId });

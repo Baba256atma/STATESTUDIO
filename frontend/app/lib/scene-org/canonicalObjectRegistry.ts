@@ -9,6 +9,7 @@
  * in the registry. Stage and topology rendering keep their existing limits.
  */
 
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import type { NexoraDecisionTheatreDataObject } from "../decision-theatre/nexoraDecisionTheatreDataObjectProjection.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination } from "../workspace/workspaceAuthorityFence.ts";
 import { isProtectedDemoWorkspaceId } from "../workspace/workspaceRegistryContract.ts";
@@ -68,8 +69,13 @@ export type CanonicalOrganizationalObject = Readonly<{
   reconciliationStatus: CanonicalObjectReconciliation;
   deckIds: readonly string[];
   sourceLinks: readonly CanonicalObjectSourceLink[];
+  /** Workspace Dataset identities linked to this Object. Absent on objects saved before this field. */
+  datasetIds: readonly string[];
+  /** Optional business description. Absent on objects saved before this field. */
+  description: string | null;
   /** Practical result this object is accountable for. Absent on objects saved before this field. */
   responsibility: string | null;
+  revision: number;
   createdAt: string;
   updatedAt: string;
 }>;
@@ -179,7 +185,7 @@ function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }
@@ -242,8 +248,24 @@ export function validateCanonicalObjectAttributes(
 
 export function validCanonicalResponsibility(value: string): boolean {
   const text = value.trim();
-  if (text.length < 8 || text.length > 240 || /[\u0000-\u001f]/.test(text)) return false;
-  return /[A-Za-z]/.test(text) && text.split(/\s+/).length >= 2;
+  if (text.length < 8 || text.length > 240) return false;
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return false;
+  return /\p{L}/u.test(text) && text.split(/\s+/).filter(Boolean).length >= 2;
+}
+
+function parseDescription(value: unknown): string | null | "invalid" {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string") return "invalid";
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) return "invalid";
+  return trimmed;
+}
+
+function parseDatasetIds(value: unknown): readonly string[] | null {
+  if (value == null) return Object.freeze([]);
+  if (!Array.isArray(value) || value.some((id) => typeof id !== "string" || id.trim().length === 0)) return null;
+  return Object.freeze([...new Set(value.map((id) => id.trim()))]);
 }
 
 function parseResponsibility(value: unknown): string | null | "invalid" {
@@ -308,6 +330,13 @@ function parseObject(value: unknown, workspaceId: string): CanonicalOrganization
   if (typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") return null;
   const responsibility = parseResponsibility(value.responsibility);
   if (responsibility === "invalid") return null;
+  const description = parseDescription(value.description);
+  if (description === "invalid") return null;
+  const datasetIds = parseDatasetIds(value.datasetIds);
+  if (!datasetIds) return null;
+  const revision = typeof value.revision === "number" && Number.isInteger(value.revision) && value.revision > 0
+    ? value.revision
+    : 1;
   return Object.freeze({
     schemaVersion: CANONICAL_OBJECT_SCHEMA_VERSION,
     workspaceId,
@@ -320,7 +349,10 @@ function parseObject(value: unknown, workspaceId: string): CanonicalOrganization
     reconciliationStatus: value.reconciliationStatus,
     deckIds: Object.freeze([...value.deckIds]),
     sourceLinks: Object.freeze(sourceLinks),
+    datasetIds,
+    description,
     responsibility,
+    revision,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   });
@@ -513,6 +545,7 @@ export function createCanonicalObject(input: {
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly deckId?: string | null;
   readonly responsibility?: string | null;
+  readonly description?: string | null;
   readonly now?: string;
 }): CanonicalObjectResult<CanonicalOrganizationalObject> {
   const workspaceId = input.workspaceId.trim();
@@ -522,6 +555,8 @@ export function createCanonicalObject(input: {
     ? null
     : parseResponsibility(input.responsibility);
   if (responsibility === "invalid") return { ok: false, reason: "invalid-attribute" };
+  const description = parseDescription(input.description);
+  if (description === "invalid") return { ok: false, reason: "invalid-attribute" };
   const attributes = validateCanonicalObjectAttributes(input.objectType, input.attributes ?? {});
   if (!attributes.ok) return attributes;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -545,7 +580,10 @@ export function createCanonicalObject(input: {
       reconciliationStatus: "NONE" as const,
       deckIds: Object.freeze(input.deckId ? [input.deckId] : []),
       sourceLinks: Object.freeze([]),
+      datasetIds: Object.freeze([]),
+      description,
       responsibility,
+      revision: 1,
       createdAt: timestamp,
       updatedAt: timestamp,
     });
@@ -577,8 +615,9 @@ function updateObject(
     const object = current.objects.find((entry) => entry.canonicalObjectId === canonicalObjectId);
     if (!object || object.lifecycleStatus === "DELETED") return { ok: false, reason: "missing" };
     const timestamp = now ?? nowIso();
-    const next = change(object, timestamp);
-    if (typeof next === "string") return { ok: false, reason: next };
+    const changed = change(object, timestamp);
+    if (typeof changed === "string") return { ok: false, reason: changed };
+    const next = changed === object ? object : Object.freeze({ ...changed, revision: object.revision + 1 });
     const write = commit(replaceWorkspace(workspaceId, Object.freeze({
       ...current,
       objects: Object.freeze(current.objects.map((entry) => entry.canonicalObjectId === canonicalObjectId ? next : entry)),
@@ -617,6 +656,51 @@ export function updateCanonicalObjectResponsibility(input: {
     responsibility,
     updatedAt: timestamp,
   }), input.now);
+}
+
+export function updateCanonicalObjectDescription(input: {
+  readonly workspaceId: string;
+  readonly canonicalObjectId: string;
+  readonly description: string | null;
+  readonly now?: string;
+}): CanonicalObjectResult<CanonicalOrganizationalObject> {
+  const description = parseDescription(input.description);
+  if (description === "invalid") return { ok: false, reason: "invalid-attribute" };
+  return updateObject(input.workspaceId, input.canonicalObjectId, (object, timestamp) => Object.freeze({
+    ...object,
+    description,
+    updatedAt: timestamp,
+  }), input.now);
+}
+
+export function linkCanonicalObjectDataset(input: {
+  readonly workspaceId: string;
+  readonly canonicalObjectId: string;
+  readonly datasetId: string;
+}): CanonicalObjectResult<CanonicalOrganizationalObject> {
+  const datasetId = input.datasetId.trim();
+  if (datasetId.length === 0) return { ok: false, reason: "invalid-attribute" };
+  return updateObject(input.workspaceId, input.canonicalObjectId, (object, timestamp) => {
+    if (object.lifecycleStatus !== "ACTIVE") return "missing";
+    if (object.datasetIds.includes(datasetId)) return object;
+    return Object.freeze({
+      ...object,
+      datasetIds: Object.freeze([...object.datasetIds, datasetId]),
+      updatedAt: timestamp,
+    });
+  });
+}
+
+export function unlinkCanonicalObjectDataset(input: {
+  readonly workspaceId: string;
+  readonly canonicalObjectId: string;
+  readonly datasetId: string;
+}): CanonicalObjectResult<CanonicalOrganizationalObject> {
+  return updateObject(input.workspaceId, input.canonicalObjectId, (object, timestamp) => Object.freeze({
+    ...object,
+    datasetIds: Object.freeze(object.datasetIds.filter((id) => id !== input.datasetId)),
+    updatedAt: timestamp,
+  }));
 }
 
 export function updateCanonicalObjectAttributes(input: {
@@ -1056,7 +1140,10 @@ export function applyDatasetReconciliation(input: {
           objectType: input.objectType,
           sourceKey: proposal.sourceKey,
         })]),
+        datasetIds: Object.freeze([input.datasetId]),
+        description: null,
         responsibility: null,
+        revision: 1,
         createdAt: timestamp,
         updatedAt: timestamp,
       });
@@ -1183,17 +1270,20 @@ export function approveCanonicalObjectProposal(input: {
     lifecycleStatus: "ACTIVE" as const,
     reconciliationStatus: "NONE" as const,
     deckIds: Object.freeze(input.deckId ? [input.deckId] : []),
-    sourceLinks: Object.freeze([]),
-    responsibility: null,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  });
-  const write = commit(replaceWorkspace(input.workspaceId, Object.freeze({
-    ...current,
-    nextNumber: current.nextNumber + 1,
-    objects: Object.freeze([...current.objects, created]),
-    proposals: Object.freeze(current.proposals.filter((entry) => entry.proposalId !== proposal.proposalId)),
-  })));
+      sourceLinks: Object.freeze([]),
+      datasetIds: Object.freeze([]),
+      description: null,
+      responsibility: null,
+      revision: 1,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    const write = commit(replaceWorkspace(input.workspaceId, Object.freeze({
+      ...current,
+      nextNumber: current.nextNumber + 1,
+      objects: Object.freeze([...current.objects, created]),
+      proposals: Object.freeze(current.proposals.filter((entry) => entry.proposalId !== proposal.proposalId)),
+    })));
   if (write) return { ok: false, reason: write };
   return { ok: true, value: created };
 }
@@ -1264,10 +1354,68 @@ export function presentCanonicalObjectForStage(object: CanonicalOrganizationalOb
       attributes: object.attributes,
       deckIds: object.deckIds,
       reconciliationStatus: object.reconciliationStatus,
-      sourceDatasetIds: Object.freeze([...new Set(object.sourceLinks.map((link) => link.datasetId))]),
+      sourceDatasetIds: Object.freeze([...new Set([...object.datasetIds, ...object.sourceLinks.map((link) => link.datasetId)])]),
       sourceAssociations: Object.freeze(object.sourceLinks.map((link) => `${link.datasetId}/${link.sourceKey}`)),
     }),
   });
+}
+
+/**
+ * Installs server-authoritative Objects into the account-scoped projection.
+ * An empty server list is a valid hosted empty state and does not import local Objects.
+ * Failed or stale callers must not invoke this installer.
+ */
+export function installHostedCanonicalObjects(input: {
+  readonly workspaceId: string;
+  readonly objects: readonly CanonicalOrganizationalObject[];
+}): CanonicalObjectResult<readonly CanonicalOrganizationalObject[]> {
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
+  const failure = blocked();
+  if (failure) return { ok: false, reason: failure };
+  const current = bucket(workspaceId);
+  const previous = new Map(current.objects.map((object) => [object.canonicalObjectId, object]));
+  const accepted: CanonicalOrganizationalObject[] = [];
+  let nextNumber = current.nextNumber;
+  for (const object of input.objects) {
+    if (object.workspaceId !== workspaceId) return { ok: false, reason: "invalid-workspace" };
+    const parsed = parseObject(object, workspaceId);
+    if (!parsed) return { ok: false, reason: "corrupt" };
+    const prior = previous.get(parsed.canonicalObjectId);
+    accepted.push(Object.freeze({
+      ...parsed,
+      sourceLinks: prior?.sourceLinks ?? parsed.sourceLinks,
+    }));
+    const match = parsed.canonicalObjectId.match(/:o(\d+)$/);
+    if (match) nextNumber = Math.max(nextNumber, Number(match[1]) + 1);
+  }
+  const write = commit(replaceWorkspace(workspaceId, Object.freeze({
+    ...current,
+    nextNumber,
+    objects: Object.freeze(accepted),
+  })), true);
+  if (write) return { ok: false, reason: write };
+  return { ok: true, value: Object.freeze(accepted) };
+}
+
+export function upsertHostedCanonicalObject(object: CanonicalOrganizationalObject): CanonicalObjectResult<CanonicalOrganizationalObject> {
+  const parsed = parseObject(object, object.workspaceId);
+  if (!parsed) return { ok: false, reason: "corrupt" };
+  const current = bucket(parsed.workspaceId);
+  const prior = current.objects.find((entry) => entry.canonicalObjectId === parsed.canonicalObjectId);
+  const next = Object.freeze({
+    ...parsed,
+    sourceLinks: prior?.sourceLinks ?? parsed.sourceLinks,
+  });
+  const objects = prior
+    ? current.objects.map((entry) => entry.canonicalObjectId === next.canonicalObjectId ? next : entry)
+    : [...current.objects, next];
+  const write = commit(replaceWorkspace(parsed.workspaceId, Object.freeze({
+    ...current,
+    objects: Object.freeze(objects),
+  })), true);
+  if (write) return { ok: false, reason: write };
+  return { ok: true, value: next };
 }
 
 export function resetCanonicalObjectsForTests(nextStorage?: Storage | null): void {

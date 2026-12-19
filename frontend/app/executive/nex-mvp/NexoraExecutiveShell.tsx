@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   createInitialNexoraExecutiveShellApplicationState,
   getNexoraExecutiveShellIdentity,
@@ -96,6 +97,20 @@ import { loadHostedManagerSnapshot } from "@/app/lib/workspace-auth/hostedManage
 import { loadHostedOperations, saveHostedOperations } from "@/app/lib/workspace-auth/hostedOperationalClient";
 import { setHostedManagerDataPhase } from "@/app/lib/workspace-auth/hostedManagerDataPhase";
 import { isCustomerHostedWorkspaceId } from "@/app/lib/workspace-auth/hostedWorkspaceId";
+import {
+  bindNexoraAccountStorage,
+  legacyBusinessRecordsPresent,
+  hostedAccountSessionKey,
+  hostedAccountStorageUserId,
+  nexoraAccountStorageGeneration,
+} from "@/app/lib/workspace-auth/hostedAccountStorage";
+import { hostedResponseStillCurrent } from "@/app/lib/workspace-auth/hostedStaleResponse";
+import {
+  HOSTED_ACCOUNT_EPOCH_KEY,
+  publishHostedAccountEpoch,
+  readHostedSessionWatch,
+  type HostedSessionWatch,
+} from "@/app/lib/workspace-auth/hostedSessionWatch";
 import type { NexoraAuthProviderId } from "@/app/lib/auth/nexoraAuthProviders";
 import { ANONYMOUS_NEXORA_SESSION, type NexoraClientSessionProjection } from "@/app/lib/auth/nexoraPrincipal";
 import { recoverWorkspaceRegistryFromStorage, subscribeWorkspaceRegistry } from "@/app/lib/workspace/workspaceRegistryStore";
@@ -366,6 +381,8 @@ import {
 } from "@/app/lib/nex-mvp/nexoraMVPWorkspacePresentation";
 import { ExecutiveContextBar } from "../exs1/shell/ExecutiveContextBar";
 import { NexoraDeckSelector } from "./NexoraDeckSelector";
+import { hydrateHostedDecks } from "@/app/lib/workspace-auth/hostedDeckClient";
+import { hydrateHostedCanonicalObjects } from "@/app/lib/workspace-auth/hostedObjectClient";
 import { NexoraManagerWorkspaceControl } from "./NexoraManagerWorkspaceControl";
 import { ExecutiveEmptyState } from "../exs1/shell/ExecutiveEmptyState";
 import { ExecutiveExplorerDrawer } from "../exs1/shell/ExecutiveExplorerDrawer";
@@ -646,6 +663,57 @@ export function NexoraExecutiveShell({
   readonly hostedWorkspaces?: readonly HostedWorkspaceProjection[];
   readonly hostedWorkspaceStatus?: "ready" | "unavailable";
 }) {
+  bindNexoraAccountStorage({
+    deploymentMode,
+    userId: session.authenticated ? session.userId : null,
+  });
+  const accountStorageGeneration = nexoraAccountStorageGeneration();
+  const [legacyOwnershipReview, setLegacyOwnershipReview] = useState(false);
+  const [hostedSessionWatch, setHostedSessionWatch] = useState<HostedSessionWatch>(
+    () => ({ state: "confirmed", userId: session.authenticated ? session.userId : null }),
+  );
+  const [hostedDeckStatus, setHostedDeckStatus] = useState<"ready" | "unavailable">("ready");
+  useEffect(() => {
+    setLegacyOwnershipReview(
+      deploymentMode === "hosted" && session.authenticated && legacyBusinessRecordsPresent(),
+    );
+  }, [deploymentMode, session.authenticated, session.userId]);
+  useEffect(() => {
+    if (deploymentMode !== "hosted" || typeof window === "undefined") return;
+    publishHostedAccountEpoch();
+    let stopped = false;
+    const previousUserId = session.authenticated ? session.userId : null;
+    const check = async () => {
+      const watch = await readHostedSessionWatch(previousUserId);
+      if (stopped) return;
+      setHostedSessionWatch((current) => {
+        if (current.state === watch.state && (watch.state !== "confirmed" || ("userId" in current && current.userId === watch.userId))) {
+          return current;
+        }
+        return watch;
+      });
+      if (watch.state === "expired") {
+        bindNexoraAccountStorage({ deploymentMode: "hosted", userId: null });
+      }
+      if (watch.state === "confirmed" && watch.userId && previousUserId && watch.userId !== previousUserId) {
+        window.location.assign("/executive");
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === HOSTED_ACCOUNT_EPOCH_KEY) void check();
+    };
+    const onFocus = () => { void check(); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    void check();
+    return () => {
+      stopped = true;
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [deploymentMode, session.authenticated, session.userId]);
   const shellIdentity = getNexoraExecutiveShellIdentity();
   const [application, setApplication] = useState(
     createInitialNexoraExecutiveShellApplicationState,
@@ -735,8 +803,7 @@ export function NexoraExecutiveShell({
     getDeckDatasetReferenceSnapshot,
     getDeckDatasetReferenceSnapshot,
   );
-  const modernDemoActive =
-    isDemoProfileId(storedDemoProfile) && dataWorkspaceId === DEMO_WORKSPACE_ID;
+  const modernDemoActive = false && isDemoProfileId(storedDemoProfile) && dataWorkspaceId === DEMO_WORKSPACE_ID;
   const managerDecksEligible = managerDeckWorkspaceEligible(dataWorkspaceId);
   const activeDeckId = managerDecksEligible
     ? deckRegistry.workspaces[dataWorkspaceId]?.activeDeckId ?? NEXORA_EXECUTIVE_DECK_ID
@@ -744,6 +811,7 @@ export function NexoraExecutiveShell({
   const deckStageUnassigned =
     managerDecksEligible && activeDeckId !== NEXORA_EXECUTIVE_DECK_ID;
   const permitProductFixtures =
+    false &&
     workspaceAuthorityReady &&
     managerWorkspaceProjectionReady &&
     productFixturesPermittedForWorkspace(dataWorkspaceId) &&
@@ -761,10 +829,32 @@ export function NexoraExecutiveShell({
   }, [deploymentMode]);
   useEffect(() => {
     if (!workspaceAuthorityReady || !managerDecksEligible) return;
+    if (deploymentMode === "hosted" && isCustomerHostedWorkspaceId(dataWorkspaceId)) {
+      const generation = nexoraAccountStorageGeneration();
+      void coordinateWorkspaceMutation({ workspaceId: dataWorkspaceId }, async () => {
+        const hydrated = await hydrateHostedDecks({
+          workspaceId: dataWorkspaceId,
+          generation,
+          currentWorkspaceId: () => dataWorkspaceIdRef.current,
+        });
+        if (hydrated === "stale" || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+        setHostedDeckStatus(hydrated === "unavailable" ? "unavailable" : "ready");
+        if (hydrated === "installed" || hydrated === "schema-unavailable") {
+          ensureManagerExecutiveDeck(dataWorkspaceId);
+        }
+        const objectsHydrated = await hydrateHostedCanonicalObjects({
+          workspaceId: dataWorkspaceId,
+          generation,
+          currentWorkspaceId: () => dataWorkspaceIdRef.current,
+        });
+        if (objectsHydrated === "stale" || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+      });
+      return;
+    }
     void coordinateWorkspaceMutation({ workspaceId: dataWorkspaceId }, () => {
       ensureManagerExecutiveDeck(dataWorkspaceId);
     });
-  }, [workspaceAuthorityReady, managerDecksEligible, dataWorkspaceId]);
+  }, [workspaceAuthorityReady, managerDecksEligible, dataWorkspaceId, deploymentMode]);
   useEffect(() => {
     void coordinateCanonicalStoreMutation(() => {
       syncWorkspaceDeletionGuards();
@@ -785,7 +875,7 @@ export function NexoraExecutiveShell({
   }, [dataWorkspaceId, modernDemoActive, storedDemoProfile]);
   useEffect(() => {
     if (dataWorkspaceId !== BUSINESS_DEMO_WORKSPACE_ID) publishBusinessDemoActivation(null);
-    if (dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID) {
+    if (false && dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID) {
       let cancelled = false;
       let unbind: (() => void) | null = null;
       void (async () => {
@@ -807,12 +897,22 @@ export function NexoraExecutiveShell({
       if (isCustomerHostedWorkspaceId(dataWorkspaceId)) {
         setHostedManagerDataPhase("loading");
         releaseWorkspaceCsvAuthority(dataWorkspaceId);
-        void loadHostedManagerSnapshot(dataWorkspaceId).then((phase) => {
-          if (cancelled || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+        const startedGeneration = accountStorageGeneration;
+        const startedUserId = session.userId;
+        const stillCurrent = () => hostedResponseStillCurrent({
+          startedGeneration,
+          currentGeneration: nexoraAccountStorageGeneration(),
+          startedWorkspaceId: dataWorkspaceId,
+          currentWorkspaceId: dataWorkspaceIdRef.current,
+          startedUserId,
+          currentUserId: hostedAccountStorageUserId(),
+        });
+        void loadHostedManagerSnapshot(dataWorkspaceId, stillCurrent).then((phase) => {
+          if (cancelled || phase === "stale" || !stillCurrent()) return;
           setHostedManagerDataPhase(phase);
           setCsvHydrated(true);
         }).catch(() => {
-          if (cancelled || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+          if (cancelled || !stillCurrent()) return;
           releaseWorkspaceCsvAuthority(dataWorkspaceId);
           setHostedManagerDataPhase("error");
           setCsvHydrated(true);
@@ -826,6 +926,7 @@ export function NexoraExecutiveShell({
       const storedProfile = readStoredDemoProfile();
       const modernProfile = isDemoProfileId(storedProfile) && dataWorkspaceId === DEMO_WORKSPACE_ID;
       if (
+        false &&
         modernProfile &&
         binding.workspaceId === dataWorkspaceId &&
         acceptNewManagerPersistenceWorkspaceId(binding.workspaceId)
@@ -836,6 +937,7 @@ export function NexoraExecutiveShell({
           ensureManufacturingDemoPackage({ workspaceId: binding.workspaceId });
         }
       } else if (
+        false &&
         binding.demoBootstrapPermitted &&
         binding.workspaceId === dataWorkspaceId &&
         acceptNewManagerPersistenceWorkspaceId(binding.workspaceId)
@@ -866,6 +968,7 @@ export function NexoraExecutiveShell({
       const modernProfile =
         isDemoProfileId(storedProfile) && dataWorkspaceId === DEMO_WORKSPACE_ID;
       if (
+        false &&
         modernProfile &&
         binding.workspaceId === dataWorkspaceId &&
         acceptNewManagerPersistenceWorkspaceId(binding.workspaceId)
@@ -876,6 +979,7 @@ export function NexoraExecutiveShell({
           ensureManufacturingDemoPackage({ workspaceId: binding.workspaceId });
         }
       } else if (
+        false &&
         binding.demoBootstrapPermitted &&
         binding.workspaceId === dataWorkspaceId &&
         acceptNewManagerPersistenceWorkspaceId(binding.workspaceId)
@@ -892,7 +996,7 @@ export function NexoraExecutiveShell({
       cancelled = true;
       unbind?.();
     };
-  }, [dataWorkspaceId, storedDemoProfile, deploymentMode]);
+  }, [accountStorageGeneration, dataWorkspaceId, deploymentMode, session.userId, storedDemoProfile]);
   const committedCsvImports = useMemo(
     () => {
       const imports = listCsvRealDataImports(dataWorkspaceId);
@@ -1014,19 +1118,11 @@ export function NexoraExecutiveShell({
       ...(activeSourceDataset ? { dataset: activeSourceDataset } : {}),
       ...(permitProductFixtures
         ? {}
-          : dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID
-          ? (() => {
-              const businessStage = resolveBusinessDemoStageMaterials();
-              return businessStage
-                ? {
-                    baseCatalog: businessStage.catalog,
-                    dataset: businessStage.dataset,
-                  }
-                : {
-                    baseCatalog: createEmptyNexoraMVPObjectInteractionCatalog(),
-                    suppressUnownedDemoDataset: true as const,
-                  };
-            })()
+          : false && dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID
+          ? {
+              baseCatalog: createEmptyNexoraMVPObjectInteractionCatalog(),
+              suppressUnownedDemoDataset: true as const,
+            }
           : modernDemoActive
           ? (() => {
               const demoStage = resolveActiveDemoProfileStageMaterials();
@@ -1692,8 +1788,18 @@ export function NexoraExecutiveShell({
         );
         setDecisionRevision((revision) => revision + 1);
       };
+      const startedGeneration = accountStorageGeneration;
+      const startedUserId = session.userId;
+      const stillCurrent = () => hostedResponseStillCurrent({
+        startedGeneration,
+        currentGeneration: nexoraAccountStorageGeneration(),
+        startedWorkspaceId: dataWorkspaceId,
+        currentWorkspaceId: dataWorkspaceIdRef.current,
+        startedUserId,
+        currentUserId: hostedAccountStorageUserId(),
+      });
       void loadHostedOperations(dataWorkspaceId).then((snapshot) => {
-        if (cancelled || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+        if (cancelled || !stillCurrent()) return;
         decisionRuntime.hydrateDecisions(snapshot.decisions);
         executionRuntime.hydrateExecutions(snapshot.executions);
         const scenes = Object.freeze([...snapshot.scenes]);
@@ -1707,7 +1813,7 @@ export function NexoraExecutiveShell({
         hostedOperationalApplyRef.current = false;
         project();
       }).catch(() => {
-        if (cancelled || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+        if (cancelled || !stillCurrent()) return;
         setHostedOperationalPhase("error");
         setSavedSceneHydration({ status: "unavailable", rejectedRecords: 0 });
         hostedOperationalApplyRef.current = false;
@@ -1724,7 +1830,7 @@ export function NexoraExecutiveShell({
     try {
       hydrated = hydrateNexoraCanonicalDecisionRuntimeRecords(
         window.sessionStorage.getItem(
-          NEXORA_CANONICAL_DECISION_RUNTIME_SESSION_KEY,
+          hostedAccountSessionKey(NEXORA_CANONICAL_DECISION_RUNTIME_SESSION_KEY),
         ),
         fallback,
       );
@@ -1755,7 +1861,7 @@ export function NexoraExecutiveShell({
       setDecisionRevision((revision) => revision + 1);
       try {
         window.sessionStorage.setItem(
-          NEXORA_CANONICAL_DECISION_RUNTIME_SESSION_KEY,
+          hostedAccountSessionKey(NEXORA_CANONICAL_DECISION_RUNTIME_SESSION_KEY),
           serializeNexoraCanonicalDecisionRuntimeState(
             decisionRuntime.getState(),
           ),
@@ -1767,7 +1873,7 @@ export function NexoraExecutiveShell({
 
     syncDecisionProjection();
     return decisionRuntime.subscribe(syncDecisionProjection);
-  }, [dataWorkspaceId, decisionRuntime, deploymentMode, executionRuntime, permitProductFixtures]);
+  }, [accountStorageGeneration, dataWorkspaceId, decisionRuntime, deploymentMode, executionRuntime, permitProductFixtures, session.userId]);
   useEffect(() => {
     if (deploymentMode === "hosted" && !isCustomerHostedWorkspaceId(dataWorkspaceId)) return;
     const hosted = deploymentMode === "hosted" && isCustomerHostedWorkspaceId(dataWorkspaceId);
@@ -1780,10 +1886,28 @@ export function NexoraExecutiveShell({
         const executions = executionRuntime.listExecutions().filter(
           (record) => record.workspaceId === dataWorkspaceId,
         );
+        const startedGeneration = nexoraAccountStorageGeneration();
+        const startedUserId = hostedAccountStorageUserId();
         void saveHostedOperations(dataWorkspaceId, { decisions, executions }).then(() => {
-          if (dataWorkspaceIdRef.current === dataWorkspaceId) setHostedOperationalPhase("ready");
+          if (!hostedResponseStillCurrent({
+            startedGeneration,
+            currentGeneration: nexoraAccountStorageGeneration(),
+            startedWorkspaceId: dataWorkspaceId,
+            currentWorkspaceId: dataWorkspaceIdRef.current,
+            startedUserId,
+            currentUserId: hostedAccountStorageUserId(),
+          })) return;
+          setHostedOperationalPhase("ready");
         }).catch(() => {
-          if (dataWorkspaceIdRef.current === dataWorkspaceId) setHostedOperationalPhase("error");
+          if (!hostedResponseStillCurrent({
+            startedGeneration,
+            currentGeneration: nexoraAccountStorageGeneration(),
+            startedWorkspaceId: dataWorkspaceId,
+            currentWorkspaceId: dataWorkspaceIdRef.current,
+            startedUserId,
+            currentUserId: hostedAccountStorageUserId(),
+          })) return;
+          setHostedOperationalPhase("error");
         });
       };
       const unsubscribeDecision = decisionRuntime.subscribe(() => {
@@ -1823,7 +1947,7 @@ export function NexoraExecutiveShell({
     try {
       hydrated = hydrateNexoraCanonicalExecutionRuntimeRecords(
         window.sessionStorage.getItem(
-          NEXORA_CANONICAL_EXECUTION_RUNTIME_SESSION_KEY,
+          hostedAccountSessionKey(NEXORA_CANONICAL_EXECUTION_RUNTIME_SESSION_KEY),
         ),
         [],
       );
@@ -1849,7 +1973,7 @@ export function NexoraExecutiveShell({
       setExecutionRevision((revision) => revision + 1);
       try {
         window.sessionStorage.setItem(
-          NEXORA_CANONICAL_EXECUTION_RUNTIME_SESSION_KEY,
+          hostedAccountSessionKey(NEXORA_CANONICAL_EXECUTION_RUNTIME_SESSION_KEY),
           serializeNexoraCanonicalExecutionRuntimeState(
             executionRuntime.getState(),
           ),
@@ -1861,7 +1985,7 @@ export function NexoraExecutiveShell({
 
     persistExecutionProjection();
     return executionRuntime.subscribe(persistExecutionProjection);
-  }, [dataWorkspaceId, decisionRuntime, deploymentMode, executionRuntime, permitProductFixtures]);
+  }, [accountStorageGeneration, dataWorkspaceId, decisionRuntime, deploymentMode, executionRuntime, permitProductFixtures, session.userId]);
   const executiveContextRef = useRef(executiveContext);
   executiveContextRef.current = executiveContext;
   const [conversationalProcessing, setConversationalProcessing] =
@@ -4985,6 +5109,7 @@ export function NexoraExecutiveShell({
         deckId={activeDeckId}
         deckName={activeDeckName}
         committedDatasets={stageCommittedDatasets}
+        hosted={deploymentMode === "hosted" && isCustomerHostedWorkspaceId(dataWorkspaceId)}
         onInspect={setSelectedDataObjectId}
         kpiFocus={objectKpiFocus}
         onAdvisorSelection={setObjectAdvisorSelection}
@@ -6236,7 +6361,7 @@ export function NexoraExecutiveShell({
       style={{
         height: "100%",
         width: "100%",
-        display: "flex",
+        display: hostedSessionWatch.state === "expired" || hostedSessionWatch.state === "unavailable" ? "none" : "flex",
         flexDirection: "column",
         background: cockpit.bg,
         color: cockpit.text,
@@ -6245,11 +6370,84 @@ export function NexoraExecutiveShell({
         overflow: "hidden",
       }}
     >
+      {hostedSessionWatch.state === "expired" && typeof document !== "undefined"
+        ? createPortal(
+          <p
+            role="status"
+            data-testid="hosted-session-expired"
+            style={{
+              margin: 0,
+              position: "fixed",
+              inset: 0,
+              zIndex: 80,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              background: cockpit.bg,
+              color: cockpit.text,
+              fontFamily: '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif',
+              fontSize: "1rem",
+              padding: "2rem",
+            }}
+          >
+            Your session has ended. Sign in again to continue.
+          </p>,
+          document.body,
+        )
+        : null}
+      {hostedSessionWatch.state === "unavailable" && typeof document !== "undefined"
+        ? createPortal(
+          <p
+            role="status"
+            data-testid="hosted-session-unavailable"
+            style={{
+              margin: 0,
+              position: "fixed",
+              inset: 0,
+              zIndex: 80,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              background: cockpit.bg,
+              color: cockpit.text,
+              fontFamily: '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif',
+              fontSize: "1rem",
+              padding: "2rem",
+            }}
+          >
+            Nexora could not confirm this session. Your records were not changed.
+          </p>,
+          document.body,
+        )
+        : null}
       <NexoraAutomaticMonitoringCoordinator
         workspaceId={dataWorkspaceId}
         activeSourceContextId={activeLiveObservation?.sourceContextId ?? activeCsvImport?.sourceContextId ?? null}
         onActiveObservation={onLiveObservationActivated}
       />
+      {legacyOwnershipReview ? (
+        <p role="status" data-testid="legacy-ownership-review">
+          Some existing local records require an ownership review before they can be used with this account.
+        </p>
+      ) : null}
+      {deploymentMode === "hosted" && hostedWorkspaceStatus === "unavailable" ? (
+        <p role="alert" data-testid="customer-workspace-unavailable" style={{ margin: "0.6rem 0.9rem 0", color: "#fbbf24", fontSize: "0.82rem" }}>
+          Your workspace is temporarily unavailable. Please try again.
+        </p>
+      ) : null}
+      {deploymentMode === "hosted" && hostedWorkspaceStatus === "ready" && session.authenticated && hostedWorkspaces.length === 0 ? (
+        <div data-testid="customer-first-use" style={{ margin: "0.7rem 0.9rem 0" }}>
+          <p style={{ margin: 0, fontSize: "0.95rem", fontWeight: 600 }}>Welcome to Nexora</p>
+          <p data-testid="customer-advisor-context" style={{ margin: "0.3rem 0 0", color: "#94a3b8", fontSize: "0.78rem" }}>
+            Create a company or project to begin organizing your business information.
+          </p>
+        </div>
+      ) : null}
+      {deploymentMode === "hosted" && hostedWorkspaceStatus === "unavailable" ? (
+        <p data-testid="customer-advisor-unavailable" style={{ margin: "0.35rem 0.9rem 0", color: "#94a3b8", fontSize: "0.78rem" }}>
+          Your workspace information is currently unavailable. Please retry before continuing.
+        </p>
+      ) : null}
       {hostedOperationalPhase === "error" ? (
         <p role="status" data-testid="hosted-operational-failure">
           Decision, Execution, and Saved Scene changes were not saved.
@@ -6281,6 +6479,8 @@ export function NexoraExecutiveShell({
             />
             <NexoraDeckSelector
               workspaceId={dataWorkspaceId}
+              hosted={deploymentMode === "hosted" && isCustomerHostedWorkspaceId(dataWorkspaceId)}
+              hostedDeckStatus={hostedDeckStatus}
               openRequest={deckOpenRequest}
               beforeDeckChange={(deckId, commit) => {
                 if (deckId === activeDeckId) {
@@ -6938,11 +7138,7 @@ export function NexoraExecutiveShell({
             stageCatalogObjects={
               !workspaceAuthorityReady
                 ? unresolvedWorkspaceAdvisorCatalog
-                : modernDemoActive ||
-                    dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID ||
-                    (!permitProductFixtures && isRealManagerWorkspaceId(dataWorkspaceId))
-                  ? dataRealityExperience.catalog.objects
-                  : undefined
+                : dataRealityExperience.catalog.objects
             }
             presentationViewModel={presentationViewModel}
             focusedSubject={advisorFocusedSubject}

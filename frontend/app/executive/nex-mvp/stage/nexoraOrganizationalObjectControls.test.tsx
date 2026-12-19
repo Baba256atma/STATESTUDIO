@@ -581,3 +581,11 @@ function restoreGlobal(name: "window" | "document", descriptor: PropertyDescript
   }
   Object.defineProperty(globalThis, name, descriptor);
 }
+
+test("hosted Object creation reuses one operation identity until the create succeeds", () => {
+  const source = readFileSync(join(here, "NexoraOrganizationalObjectControls.tsx"), "utf8");
+  assert.match(source, /createOperationId\.current \?\?= `obj_/);
+  assert.match(source, /operationId: createOperationId\.current/);
+  assert.match(source, /createOperationId\.current = null/);
+  assert.doesNotMatch(source, /operationId: `obj_\$\{Date\.now\(\)\}/);
+});

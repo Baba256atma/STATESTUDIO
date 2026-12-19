@@ -6,7 +6,6 @@
 
 import {
   readActiveDemoProfile,
-  readStoredDemoProfile,
   releaseDemoProfileForManagerWorkspace,
 } from "@/app/lib/demo-profile/demoProfileStore.ts";
 import { readLiveExecutiveDataWorkspaceId } from "@/app/lib/workspace/managerWorkspaceIdentity.ts";
@@ -15,26 +14,33 @@ import { adoptAuthorizedHostedWorkspace, getActiveWorkspaceId } from "@/app/lib/
 import { isCustomerHostedWorkspaceId } from "./hostedWorkspaceId.ts";
 import type { HostedWorkspaceProjection } from "./hostedWorkspaceRecord.ts";
 
+import { hostedAccountStorageUserId } from "./hostedAccountStorage.ts";
+
 const HOSTED_ACTIVE_WORKSPACE_KEY = "nexora.hosted.active-workspace.v1";
+
+function activeWorkspaceKey(): string {
+  const userId = hostedAccountStorageUserId();
+  return userId ? `${HOSTED_ACTIVE_WORKSPACE_KEY}:${encodeURIComponent(userId)}` : HOSTED_ACTIVE_WORKSPACE_KEY;
+}
 
 let selectedWorkspaceId: string | null = null;
 
 export function rememberHostedWorkspaceSelection(workspaceId: string | null): void {
   selectedWorkspaceId = workspaceId;
   if (typeof sessionStorage === "undefined") return;
-  if (workspaceId) sessionStorage.setItem(HOSTED_ACTIVE_WORKSPACE_KEY, workspaceId);
-  else sessionStorage.removeItem(HOSTED_ACTIVE_WORKSPACE_KEY);
+  if (workspaceId) sessionStorage.setItem(activeWorkspaceKey(), workspaceId);
+  else sessionStorage.removeItem(activeWorkspaceKey());
 }
 
 export function readStoredHostedWorkspaceSelection(): string | null {
   if (typeof sessionStorage === "undefined") return selectedWorkspaceId;
-  const stored = sessionStorage.getItem(HOSTED_ACTIVE_WORKSPACE_KEY);
+  const stored = sessionStorage.getItem(activeWorkspaceKey());
   return stored && stored.length > 0 ? stored : null;
 }
 
-/** An explicit demo profile wins over a stale hosted company id during hydration. */
+/** Customer hosted hydration restores the authorized workspace. Historical Demo profile storage is not a customer destination. */
 export function hostedWorkspaceSelectionForHydration(storedHostedId: string | null): string | null {
-  return readStoredDemoProfile() ? null : storedHostedId;
+  return storedHostedId;
 }
 
 /**
@@ -68,8 +74,7 @@ export function selectAuthorizedHostedWorkspace(
     && readActiveDemoProfile() == null;
 }
 
-/** Demo exploration never becomes an authorized customer workspace. */
+/** Hosted Advisor context uses the authorized customer workspace. Historical Demo profile storage is ignored. */
 export function readHostedLlmWorkspaceId(): string | null {
-  if (readActiveDemoProfile()) return null;
   return selectedWorkspaceId;
 }

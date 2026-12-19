@@ -3,6 +3,7 @@
  * Not a second source lifecycle. Restore hydrates; it does not commit.
  */
 import { applyCsvLegacyIdentityMigration } from "../workspace/legacyWorkspaceIdentityMigration.ts";
+import { nexoraHostedBrowserPersistenceActive } from "../workspace-auth/hostedAccountStorage.ts";
 import {
   clearCsvRealDataImportStore,
   exportCsvRealDataImportState,
@@ -322,6 +323,9 @@ export function createIndexedDbCsvDurabilityStorage(): CsvDurabilityStorage {
 }
 
 export async function persistCsvRealDataImportDurabilityBrowser(writtenAt = new Date().toISOString()): Promise<CsvDurabilityPersistReport> {
+  if (nexoraHostedBrowserPersistenceActive()) {
+    return Object.freeze({ persisted: false, reason: "write-failed" });
+  }
   if (typeof indexedDB === "undefined") {
     setHealth("session-only", "This data is available for this session, but Nexora could not save it for future sessions.");
     return Object.freeze({ persisted: false, reason: "write-failed" });
@@ -330,6 +334,9 @@ export async function persistCsvRealDataImportDurabilityBrowser(writtenAt = new 
 }
 
 export async function recoverCsvRealDataImportDurabilityBrowser(): Promise<CsvDurabilityRecoverReport> {
+  if (nexoraHostedBrowserPersistenceActive()) {
+    return Object.freeze({ recovered: false, reason: "empty", rejectedCommitted: 0, rejectedPending: 0, snapshot: null });
+  }
   if (typeof indexedDB === "undefined") {
     return Object.freeze({ recovered: false, reason: "empty", rejectedCommitted: 0, rejectedPending: 0, snapshot: null });
   }

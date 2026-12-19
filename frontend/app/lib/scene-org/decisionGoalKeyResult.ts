@@ -5,6 +5,7 @@
  * target and unit. Baseline, due date, and Deck scope stay on this record.
  * Current value and progress are derived from the approved KPI calculation.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { getExecutiveOperationsKpiDefinitions } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
 import {
   createWorkspaceKeyResult,
@@ -71,7 +72,7 @@ function emptySnapshot(): Snapshot {
 function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
-  return window.localStorage;
+  return readNexoraBusinessStorage();
 }
 
 function notify(): void {

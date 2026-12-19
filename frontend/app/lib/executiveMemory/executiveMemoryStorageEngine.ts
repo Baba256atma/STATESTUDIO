@@ -3,6 +3,7 @@
  * Official storage entry point — extends APP-4:1 and APP-4:2 only.
  */
 
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { createExecutiveMemoryInMemoryProvider } from "./executiveMemoryInMemoryProvider.ts";
 import { createExecutiveMemoryLocalStorageProvider } from "./executiveMemoryLocalStorageProvider.ts";
 import { createExecutiveMemoryRepository, type ExecutiveMemoryRepository } from "./executiveMemoryRepository.ts";
@@ -43,7 +44,11 @@ function resolveBrowserStorage(): Storage {
   if (typeof window === "undefined" || window.localStorage == null) {
     throw new Error("Durable Executive Memory local storage is available only in a browser environment.");
   }
-  return window.localStorage;
+  const storage = readNexoraBusinessStorage();
+  if (storage == null) {
+    throw new Error("Durable Executive Memory local storage is available only in a browser environment.");
+  }
+  return storage;
 }
 
 export function initializeExecutiveMemoryStorageEngine(

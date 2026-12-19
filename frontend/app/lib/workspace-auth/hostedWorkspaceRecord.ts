@@ -14,6 +14,8 @@ export type HostedWorkspace = Readonly<{
   ownerUserId: string;
   name: string;
   kind: HostedWorkspaceKind;
+  description?: string | null;
+  metadataRevision?: number;
   createdAt: string;
   updatedAt: string;
 }>;
@@ -22,6 +24,8 @@ export type HostedWorkspaceProjection = Readonly<{
   workspaceId: string;
   name: string;
   kind: HostedWorkspaceKind;
+  description?: string | null;
+  metadataRevision?: number;
   createdAt: string;
   updatedAt: string;
 }>;
@@ -31,6 +35,8 @@ export function projectHostedWorkspace(workspace: HostedWorkspace): HostedWorksp
     workspaceId: workspace.workspaceId,
     name: workspace.name,
     kind: workspace.kind,
+    description: workspace.description ?? null,
+    metadataRevision: workspace.metadataRevision ?? 0,
     createdAt: workspace.createdAt,
     updatedAt: workspace.updatedAt,
   });

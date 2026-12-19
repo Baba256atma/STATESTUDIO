@@ -172,7 +172,8 @@ test("distinguishes Nexora Demo from a Company or Project", () => {
   assert.notEqual(view.active.typeLabel, "Business");
   assert.notEqual(view.active.typeLabel, "Project");
   const html = renderToStaticMarkup(React.createElement(NexoraManagerWorkspaceControl));
-  assert.match(html, /Try Nexora/);
+  assert.match(html, /Welcome to Nexora/);
+  assert.doesNotMatch(html, /Try Demo|Try Nexora|Manufacturing Demo|Business Demo/);
 });
 
 test("switching from demo to a real workspace contains product fixtures", () => {

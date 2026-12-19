@@ -31,6 +31,16 @@ async function deleteWorkspaceGraph(tx: HostedDeletionTransaction, workspaceId: 
   await tx.query(`DELETE FROM hosted_observation WHERE workspace_id = $1`, [workspaceId]);
   await tx.query(`DELETE FROM hosted_pending_csv WHERE workspace_id = $1`, [workspaceId]);
   await tx.query(`DELETE FROM hosted_data_source WHERE workspace_id = $1`, [workspaceId]);
+  const membership = await tx.query<{ present: boolean | string | number }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_name = 'hosted_workspace_membership'
+     ) AS present`,
+  );
+  const present = membership.rows[0]?.present;
+  if (present === true || present === "t" || present === 1 || present === "1") {
+    await tx.query(`DELETE FROM hosted_workspace_membership WHERE workspace_id = $1`, [workspaceId]);
+  }
   await tx.query(`DELETE FROM hosted_workspace WHERE workspace_id = $1`, [workspaceId]);
 }
 

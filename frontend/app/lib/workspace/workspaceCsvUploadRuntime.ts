@@ -24,6 +24,7 @@ import {
   discoverDataSourceSchema,
 } from "./workspaceDataSourceSchemaResolver.ts";
 import { updateOwnedWorkspaceDataSource } from "./workspaceDataSourceResolver.ts";
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 
 const STATUS_STORAGE_KEY = "nexora.workspaceCsvUploadStatuses.v1";
 
@@ -62,7 +63,7 @@ function notifyWorkspaceCsvUploadListeners(): void {
 function readStorage(): Record<WorkspaceId, readonly WorkspaceCsvUploadStatusEntry[]> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(STATUS_STORAGE_KEY);
+    const raw = readNexoraBusinessStorage()?.getItem(STATUS_STORAGE_KEY) ?? null;
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, readonly WorkspaceCsvUploadStatusEntry[]>;
     if (!parsed || typeof parsed !== "object") return {};
@@ -75,7 +76,7 @@ function readStorage(): Record<WorkspaceId, readonly WorkspaceCsvUploadStatusEnt
 function writeStorage(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STATUS_STORAGE_KEY, JSON.stringify(workspaceCsvUploadStatuses));
+    readNexoraBusinessStorage()?.setItem(STATUS_STORAGE_KEY, JSON.stringify(workspaceCsvUploadStatuses));
   } catch {
     // Status history remains available in-memory if storage is unavailable.
   }

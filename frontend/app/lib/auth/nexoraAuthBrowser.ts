@@ -67,5 +67,7 @@ export async function endNexoraSession(): Promise<void> {
       body: new URLSearchParams({ csrfToken: token, callbackUrl: "/executive", json: "true" }),
     });
   }
+  const { publishHostedAccountEpoch } = await import("../workspace-auth/hostedSessionWatch.ts");
+  publishHostedAccountEpoch();
   if (typeof window !== "undefined") window.location.assign("/executive");
 }

@@ -8,6 +8,7 @@
  * KPI definitions stay in the executive operations registry.
  */
 
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { EXECUTIVE_OPERATIONS_KPI_DEFINITIONS } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
 import type { CsvCommittedImport } from "../data-reality/csvRealDataImportStore.ts";
 import { CANONICAL_MANAGED_SUBJECT_BINDINGS } from "./managedSubjectIdentity.ts";
@@ -60,7 +61,7 @@ let hydrated = false;
 function storage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }

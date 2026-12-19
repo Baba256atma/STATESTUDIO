@@ -281,7 +281,8 @@ test("Business Demo package loading stays off the demo profile store", () => {
   const profileStore = readFileSync(join(here, "demoProfileStore.ts"), "utf8");
   assert.match(shell, /dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID/);
   assert.match(shell, /ensureBusinessDemoPackage\(\)/);
-  assert.match(menu, /open-business-demo/);
+  assert.doesNotMatch(menu, /<DemoLibrarySection/);
+  assert.match(menu, /data-try-nexora="unavailable"/);
   assert.equal(menu.includes("releaseDemoProfileForManagerWorkspace"), false);
   assert.equal(profileStore.includes("ensureBusinessDemoPackage"), false);
   assert.equal(profileStore.includes("openBusinessDemo"), false);

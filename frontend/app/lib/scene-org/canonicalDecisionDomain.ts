@@ -7,6 +7,7 @@
  * authority records execution evidence. This module does not record that evidence.
  */
 
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination, retainAuthorizedWorkspaceBuckets } from "../workspace/workspaceAuthorityFence.ts";
 import { isProtectedDemoWorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 import { getCanonicalObject } from "./canonicalObjectRegistry.ts";
@@ -214,7 +215,7 @@ function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }

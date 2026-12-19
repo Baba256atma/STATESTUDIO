@@ -53,7 +53,12 @@ export async function uploadHostedPendingCsv(workspaceId: string, fileName: stri
   return { pendingId: body.pendingId, prepared: body.prepared };
 }
 
-export async function acceptHostedPendingCsv(workspaceId: string, pendingId: string, mapping: CsvMappingReview): Promise<SnapshotBody> {
+export async function acceptHostedPendingCsv(
+  workspaceId: string,
+  pendingId: string,
+  mapping: CsvMappingReview,
+  stillCurrent: () => boolean = () => true,
+): Promise<SnapshotBody> {
   const response = await fetch(`/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/data/pending/${encodeURIComponent(pendingId)}/accept`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -61,15 +66,20 @@ export async function acceptHostedPendingCsv(workspaceId: string, pendingId: str
   });
   const body = await response.json().catch(() => ({})) as SnapshotBody;
   if (!response.ok || !body.sources) throw new Error(body.error ?? "invalid_csv");
+  if (!stillCurrent()) return body;
   applyHostedManagerSnapshot(workspaceId as WorkspaceId, body.sources, new Date().toISOString());
   return body;
 }
 
-export async function loadHostedManagerSnapshot(workspaceId: string): Promise<"empty" | "ready"> {
+export async function loadHostedManagerSnapshot(
+  workspaceId: string,
+  stillCurrent: () => boolean = () => true,
+): Promise<"empty" | "ready" | "stale"> {
   const response = await fetch(`/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/data/snapshot`, {
     cache: "no-store",
   });
   const body = await response.json().catch(() => ({})) as SnapshotBody;
+  if (!stillCurrent()) return "stale";
   if (!response.ok || !body.sources) throw new Error(body.error ?? "data_store_unavailable");
   applyHostedManagerSnapshot(workspaceId as WorkspaceId, body.sources, new Date().toISOString());
   return body.sources.length === 0 ? "empty" : "ready";

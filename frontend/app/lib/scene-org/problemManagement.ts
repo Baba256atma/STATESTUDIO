@@ -4,6 +4,7 @@
  * approve a KPI or Goal, or copy evidence values.
  * Relationship rows live on the Problem record. Reverse queries are derived.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { listDeckDatasetReferences, subscribeDeckDatasetDetachment } from "../deck/nexoraDeckDatasetReferenceRegistry.ts";
 import { listWorkspaceDecks } from "../deck/nexoraDeckRegistry.ts";
 import { getExecutiveOperationsKpiDefinitions } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
@@ -317,7 +318,7 @@ function emptySnapshot(): Snapshot {
 function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
-  return window.localStorage;
+  return readNexoraBusinessStorage();
 }
 
 function emptyBucket(): Bucket {

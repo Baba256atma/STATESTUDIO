@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { listManagerDeckDatasetIds } from "@/app/lib/deck/nexoraDeckDatasetReferenceAuthority";
 import {
   getDeckDatasetReferenceSnapshot,
@@ -12,14 +12,28 @@ import {
   canonicalObjectRevision,
   createCanonicalObject,
   getCanonicalObject,
+  linkCanonicalObjectDataset,
   listCanonicalObjects,
   removeCanonicalObjectFromDeck,
   renameCanonicalObject,
   subscribeCanonicalObjects,
+  unlinkCanonicalObjectDataset,
+  updateCanonicalObjectDescription,
   updateCanonicalObjectResponsibility,
   validCanonicalResponsibility,
   type CanonicalObjectType,
 } from "@/app/lib/scene-org/canonicalObjectRegistry";
+import { listWorkspaceDecks } from "@/app/lib/deck/nexoraDeckRegistry";
+import {
+  assignHostedObjectDeckFromBrowser,
+  createHostedCanonicalObjectFromBrowser,
+  hydrateHostedCanonicalObjects,
+  linkHostedObjectDatasetFromBrowser,
+  removeHostedObjectDeckFromBrowser,
+  unlinkHostedObjectDatasetFromBrowser,
+  updateHostedCanonicalObjectFromBrowser,
+} from "@/app/lib/workspace-auth/hostedObjectClient";
+import { nexoraAccountStorageGeneration } from "@/app/lib/workspace-auth/hostedAccountStorage";
 import {
   adviseCanonicalObjectResponsibility,
   preselectResponsibilityKpis,
@@ -87,13 +101,23 @@ type Props = Readonly<{
   deckName?: string;
   /** Workspace-scoped committed files already read by the shell. The control filters them to this Deck. */
   committedDatasets?: readonly { sourceContextId: string; fileName: string }[];
+  hosted?: boolean;
   onInspect: (canonicalObjectId: string) => void;
   kpiFocus?: Readonly<{ canonicalObjectId: string; request: number }> | null;
   onAdvisorSelection?: (canonicalObjectId: string | null) => void;
 }>;
 
+function hostedObjectMessage(error: string): string {
+  if (error === "revision_conflict") return "This Object changed in another session. Reload the current Object before saving.";
+  if (error === "management_schema_unavailable") return "Organizational Objects are unavailable until hosted Object storage is prepared.";
+  if (error === "authentication_required") return "Sign in again to change this Object.";
+  if (error === "stale") return "The Object response belonged to a previous account or Workspace and was ignored.";
+  if (error === "object_unavailable") return "The Object save could not be confirmed. Retry to recover the same Object, or reload the current Object.";
+  return "The Object could not be saved. The previous server value was kept.";
+}
+
 /** Manager creation and approved mapping of a committed Dataset. Preview writes nothing. */
-export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckName, committedDatasets = [], onInspect, kpiFocus = null, onAdvisorSelection }: Props) {
+export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckName, committedDatasets = [], hosted = false, onInspect, kpiFocus = null, onAdvisorSelection }: Props) {
   const revision = useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
   const referenceVersion = useSyncExternalStore(
     subscribeDeckDatasetReferences,
@@ -114,6 +138,9 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
   const [objectType, setObjectType] = useState<CanonicalObjectType>("MACHINE");
   const [displayName, setDisplayName] = useState("");
   const [responsibility, setResponsibility] = useState("");
+  const [description, setDescription] = useState("");
+  const [linkSourceId, setLinkSourceId] = useState("");
+  const [targetDeckId, setTargetDeckId] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(kpiFocus?.canonicalObjectId ?? null);
   const [appliedFocusRequest, setAppliedFocusRequest] = useState<number | null>(kpiFocus?.request ?? null);
   if (kpiFocus != null && kpiFocus.request !== appliedFocusRequest) {
@@ -131,6 +158,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
   }, [kpiFocus, visibleSelectedId]);
   const [editingResponsibilityId, setEditingResponsibilityId] = useState<string | null>(null);
   const [responsibilityDraft, setResponsibilityDraft] = useState("");
+  const [editRevision, setEditRevision] = useState<number | null>(null);
   const [sourceContextId, setSourceContextId] = useState("");
   const [sourceKeyColumn, setSourceKeyColumn] = useState("");
   const [displayNameColumn, setDisplayNameColumn] = useState("");
@@ -142,6 +170,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
   const [linkSourceKey, setLinkSourceKey] = useState("");
   const [linkPlan, setLinkPlan] = useState<SourceLinkPlan | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const createOperationId = useRef<string | null>(null);
   const snapshot = sourceContextId ? readCommittedDatasetSnapshot(workspaceId, sourceContextId) : null;
   const linkSnapshot = linkDatasetId ? readCommittedDatasetSnapshot(workspaceId, linkDatasetId) : null;
   const linkColumns = linkSnapshot?.ok ? linkSnapshot.value.columns : [];
@@ -172,6 +201,20 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
     });
   }
 
+  function changeHosted(success: string, change: () => Promise<{ ok: true } | { ok: false; error: string }>, onOk?: () => void) {
+    void runFencedWorkspaceMutation(workspaceId, async () => {
+      const result = await change();
+      if (!result.ok) {
+        setMessage(hostedObjectMessage(result.error));
+        return;
+      }
+      setMessage(success);
+      onOk?.();
+    }).catch(() => {
+      setMessage(hostedObjectMessage("object_unavailable"));
+    });
+  }
+
   return (
     <section
       data-testid="nexora-org-panel"
@@ -179,6 +222,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
       data-canonical-recovery-pending={recovery}
       data-workspace-id={workspaceId}
       data-deck-id={deckId}
+      data-hosted={hosted ? "true" : "false"}
       style={{ display: "grid", gap: "0.75rem", padding: "0.85rem", color: cockpit.text }}
     >
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem" }}>
@@ -190,7 +234,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
       </p>
       {objects.length === 0 ? (
         <p data-testid="nexora-org-empty" style={{ margin: 0, color: cockpit.textSoft, fontSize: "0.72rem", lineHeight: 1.45 }}>
-          No organizational objects in this workspace yet. Add one by name. A file is not required.
+          No organizational objects have been created yet. Add one by name. A file is not required.
         </p>
       ) : (
         <ul data-testid="nexora-org-list" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid" }}>
@@ -218,11 +262,17 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                     <button
                       type="button"
                       data-testid={`nexora-org-row-remove-${object.canonicalObjectId}`}
-                      onClick={() => changeExisting(`Removed ${object.displayName} from ${deckLabel}`, () => removeCanonicalObjectFromDeck({
-                        workspaceId,
-                        canonicalObjectId: object.canonicalObjectId,
-                        deckId,
-                      }))}
+                      onClick={() => hosted
+                        ? changeHosted(`Removed ${object.displayName} from ${deckLabel}`, () => removeHostedObjectDeckFromBrowser({
+                          workspaceId,
+                          canonicalObjectId: object.canonicalObjectId,
+                          deckId,
+                        }))
+                        : changeExisting(`Removed ${object.displayName} from ${deckLabel}`, () => removeCanonicalObjectFromDeck({
+                          workspaceId,
+                          canonicalObjectId: object.canonicalObjectId,
+                          deckId,
+                        }))}
                       style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
                     >
                       Remove from {deckLabel}
@@ -231,11 +281,17 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                     <button
                       type="button"
                       data-testid={`nexora-org-row-show-${object.canonicalObjectId}`}
-                      onClick={() => changeExisting(`Showing ${object.displayName} on ${deckLabel}`, () => assignCanonicalObjectToDeck({
-                        workspaceId,
-                        canonicalObjectId: object.canonicalObjectId,
-                        deckId,
-                      }))}
+                      onClick={() => hosted
+                        ? changeHosted(`Showing ${object.displayName} on ${deckLabel}`, () => assignHostedObjectDeckFromBrowser({
+                          workspaceId,
+                          canonicalObjectId: object.canonicalObjectId,
+                          deckId,
+                        }))
+                        : changeExisting(`Showing ${object.displayName} on ${deckLabel}`, () => assignCanonicalObjectToDeck({
+                          workspaceId,
+                          canonicalObjectId: object.canonicalObjectId,
+                          deckId,
+                        }))}
                       style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
                     >
                       Show on {deckLabel}
@@ -248,6 +304,21 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                         event.preventDefault();
                         const nextName = renameName.trim();
                         if (!nextName) return;
+                        if (hosted) {
+                          changeHosted(`Renamed to ${nextName}`, async () => {
+                            const updated = await updateHostedCanonicalObjectFromBrowser({
+                              workspaceId,
+                              canonicalObjectId: object.canonicalObjectId,
+                              displayName: nextName,
+                              expectedRevision: editRevision ?? object.revision,
+                            });
+                            return updated.ok ? { ok: true } : updated;
+                          }, () => {
+                            setRenamingId(null);
+                            setRenameName("");
+                          });
+                          return;
+                        }
                         changeExisting(`Renamed to ${nextName}`, () => renameCanonicalObject({
                           workspaceId,
                           canonicalObjectId: object.canonicalObjectId,
@@ -282,7 +353,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                     <button
                       type="button"
                       data-testid={`nexora-org-row-rename-${object.canonicalObjectId}`}
-                      onClick={() => { setRenamingId(object.canonicalObjectId); setRenameName(object.displayName); setMessage(null); }}
+                      onClick={() => { setRenamingId(object.canonicalObjectId); setRenameName(object.displayName); setEditRevision(object.revision); setMessage(null); }}
                       style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
                     >
                       Rename
@@ -301,15 +372,141 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                     onEdit={() => {
                       setEditingResponsibilityId(object.canonicalObjectId);
                       setResponsibilityDraft(object.responsibility ?? "");
+                      setEditRevision(object.revision);
                     }}
                     onDraft={setResponsibilityDraft}
                     onCancel={() => setEditingResponsibilityId(null)}
-                    onSave={() => changeExisting(`Saved responsibility for ${object.displayName}`, () => updateCanonicalObjectResponsibility({
-                      workspaceId,
-                      canonicalObjectId: object.canonicalObjectId,
-                      responsibility: responsibilityDraft,
-                    }), () => setEditingResponsibilityId(null))}
+                    onSave={() => hosted
+                      ? changeHosted(`Saved responsibility for ${object.displayName}`, async () => {
+                        const updated = await updateHostedCanonicalObjectFromBrowser({
+                          workspaceId,
+                          canonicalObjectId: object.canonicalObjectId,
+                          responsibility: responsibilityDraft,
+                          expectedRevision: editRevision ?? object.revision,
+                        });
+                        return updated.ok ? { ok: true } : updated;
+                      }, () => setEditingResponsibilityId(null))
+                      : changeExisting(`Saved responsibility for ${object.displayName}`, () => updateCanonicalObjectResponsibility({
+                        workspaceId,
+                        canonicalObjectId: object.canonicalObjectId,
+                        responsibility: responsibilityDraft,
+                      }), () => setEditingResponsibilityId(null))}
                   />
+                ) : null}
+                {visibleSelectedId === object.canonicalObjectId ? (
+                  <div data-testid={`nexora-org-relationships-${object.canonicalObjectId}`} style={{ display: "grid", gap: "0.35rem" }}>
+                    <p data-testid={`nexora-org-description-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
+                      {object.description ?? "No description yet"}
+                    </p>
+                    <p data-testid={`nexora-org-decks-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.64rem" }}>
+                      Available in Decks · {object.deckIds.join(", ") || "none"}
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem" }}>
+                      <select
+                        data-testid={`nexora-org-deck-choice-${object.canonicalObjectId}`}
+                        value={targetDeckId}
+                        onChange={(event) => setTargetDeckId(event.target.value)}
+                        style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem" }}
+                      >
+                        <option value="">Add to Deck</option>
+                        {listWorkspaceDecks(workspaceId).filter((deck) => deck.status === "ACTIVE" && !object.deckIds.includes(deck.deckId)).map((deck) => (
+                          <option key={deck.deckId} value={deck.deckId}>{deck.name}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        data-testid={`nexora-org-add-deck-${object.canonicalObjectId}`}
+                        disabled={!targetDeckId}
+                        onClick={() => hosted
+                          ? changeHosted(`Added ${object.displayName} to the selected Deck`, () => assignHostedObjectDeckFromBrowser({
+                            workspaceId,
+                            canonicalObjectId: object.canonicalObjectId,
+                            deckId: targetDeckId,
+                          }), () => setTargetDeckId(""))
+                          : changeExisting(`Added ${object.displayName} to the selected Deck`, () => assignCanonicalObjectToDeck({
+                            workspaceId,
+                            canonicalObjectId: object.canonicalObjectId,
+                            deckId: targetDeckId,
+                          }), () => setTargetDeckId(""))}
+                        style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                      >
+                        Add to Deck
+                      </button>
+                    </div>
+                    <p data-testid={`nexora-org-datasets-${object.canonicalObjectId}`} style={{ margin: 0, color: cockpit.text, fontSize: "0.64rem" }}>
+                      Related data sources · {object.datasetIds.map((id) => committedDatasets.find((dataset) => dataset.sourceContextId === id)?.fileName ?? id).join(", ") || "No data source linked yet"}
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem" }}>
+                      <select
+                        data-testid={`nexora-org-dataset-choice-${object.canonicalObjectId}`}
+                        value={linkSourceId}
+                        onChange={(event) => setLinkSourceId(event.target.value)}
+                        style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem" }}
+                      >
+                        <option value="">Link data source</option>
+                        {committedDatasets.filter((dataset) => !object.datasetIds.includes(dataset.sourceContextId)).map((dataset) => (
+                          <option key={dataset.sourceContextId} value={dataset.sourceContextId}>{dataset.fileName} · {dataset.sourceContextId}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        data-testid={`nexora-org-link-dataset-${object.canonicalObjectId}`}
+                        disabled={!linkSourceId}
+                        onClick={() => hosted
+                          ? changeHosted(`Linked data source to ${object.displayName}`, () => linkHostedObjectDatasetFromBrowser({
+                            workspaceId,
+                            canonicalObjectId: object.canonicalObjectId,
+                            sourceId: linkSourceId,
+                          }), () => setLinkSourceId(""))
+                          : changeExisting(`Linked data source to ${object.displayName}`, () => linkCanonicalObjectDataset({
+                            workspaceId,
+                            canonicalObjectId: object.canonicalObjectId,
+                            datasetId: linkSourceId,
+                          }), () => setLinkSourceId(""))}
+                        style={{ font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                      >
+                        Link data source
+                      </button>
+                    </div>
+                    {object.datasetIds.map((sourceId) => (
+                      <button
+                        key={sourceId}
+                        type="button"
+                        data-testid={`nexora-org-unlink-dataset-${object.canonicalObjectId}-${sourceId}`}
+                        onClick={() => hosted
+                          ? changeHosted(`Removed link from ${object.displayName}`, () => unlinkHostedObjectDatasetFromBrowser({
+                            workspaceId,
+                            canonicalObjectId: object.canonicalObjectId,
+                            sourceId,
+                          }))
+                          : changeExisting(`Removed link from ${object.displayName}`, () => unlinkCanonicalObjectDataset({
+                            workspaceId,
+                            canonicalObjectId: object.canonicalObjectId,
+                            datasetId: sourceId,
+                          }))}
+                        style={{ justifySelf: "start", font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                      >
+                        Remove link · {committedDatasets.find((dataset) => dataset.sourceContextId === sourceId)?.fileName ?? sourceId}
+                      </button>
+                    ))}
+                    {hosted ? (
+                      <button
+                        type="button"
+                        data-testid={`nexora-org-reload-${object.canonicalObjectId}`}
+                        onClick={() => {
+                          void hydrateHostedCanonicalObjects({
+                            workspaceId,
+                            generation: nexoraAccountStorageGeneration(),
+                          }).then((result) => {
+                            setMessage(result === "installed" ? `Reloaded ${object.displayName}` : hostedObjectMessage(result));
+                          });
+                        }}
+                        style={{ justifySelf: "start", font: "inherit", fontSize: "0.66rem", color: cockpit.text, background: "transparent", border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.28rem 0.45rem", cursor: "pointer" }}
+                      >
+                        Reload current Object
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
               </li>
             );
@@ -322,11 +519,35 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
           onSubmit={(event) => {
             event.preventDefault();
             if (!displayName.trim() || !validCanonicalResponsibility(responsibility)) return;
-            void runFencedWorkspaceMutation(workspaceId, () => {
+            void runFencedWorkspaceMutation(workspaceId, async () => {
+              if (hosted) {
+                createOperationId.current ??= `obj_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+                const created = await createHostedCanonicalObjectFromBrowser({
+                  workspaceId,
+                  objectType,
+                  displayName,
+                  description,
+                  responsibility,
+                  deckId: showOnDeck ? deckId : null,
+                  operationId: createOperationId.current,
+                });
+                setMessage(created.ok ? `Created ${created.object.displayName}` : hostedObjectMessage(created.error));
+                if (created.ok) {
+                  createOperationId.current = null;
+                  setSelectedId(created.object.canonicalObjectId);
+                  setDisplayName("");
+                  setDescription("");
+                  setResponsibility("");
+                  setShowOnDeck(false);
+                  setAdding(false);
+                }
+                return;
+              }
               const created = createCanonicalObject({
                 workspaceId,
                 objectType,
                 displayName,
+                description,
                 responsibility,
                 deckId: showOnDeck ? deckId : null,
               });
@@ -336,11 +557,16 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
               if (created.ok) {
                 setSelectedId(created.value.canonicalObjectId);
                 setDisplayName("");
+                setDescription("");
                 setResponsibility("");
                 setShowOnDeck(false);
                 setAdding(false);
               }
             }).catch(() => {
+              if (hosted) {
+                setMessage(hostedObjectMessage("object_unavailable"));
+                return;
+              }
               window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: WORKSPACE_UNAVAILABLE_MESSAGE }));
               setMessage(WORKSPACE_UNAVAILABLE_MESSAGE);
             });
@@ -360,6 +586,10 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
             <input data-testid="nexora-org-create-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Display name" style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }} />
           </label>
           <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
+            Description
+            <textarea data-testid="nexora-org-create-description" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }} />
+          </label>
+          <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.64rem", color: cockpit.lowMuted }}>
             Responsibility
             <span style={{ color: cockpit.muted, fontSize: "0.62rem" }}>What result is this Object responsible for?</span>
             <textarea data-testid="nexora-org-create-responsibility" value={responsibility} onChange={(event) => setResponsibility(event.target.value)} rows={3} style={{ font: "inherit", color: cockpit.text, background: cockpit.graphite, border: `1px solid ${cockpit.border}`, borderRadius: "0.3rem", padding: "0.35rem" }} />
@@ -376,8 +606,10 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
               type="button"
               data-testid="nexora-org-cancel"
               onClick={() => {
+                createOperationId.current = null;
                 setAdding(false);
                 setDisplayName("");
+                setDescription("");
                 setResponsibility("");
                 setShowOnDeck(false);
                 setMessage(null);

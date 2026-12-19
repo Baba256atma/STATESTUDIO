@@ -271,19 +271,19 @@ test("Demo Library markup keeps Try Nexora apart from My Workspaces", () => {
   assert.match(control, /\+ New Company/);
   assert.match(control, /\+ New Project/);
   assert.match(control, /Start with your own data/);
-  assert.match(control, /openDemoLibraryItem/);
-  assert.match(control, /resetActiveDemo\(\)/);
+  assert.doesNotMatch(control, /<DemoLibrarySection/);
   assert.match(control, /createManagerWorkspaceFromEntry/);
   assert.match(control, /role="dialog"/);
-  assert.match(control, /aria-label="Try Nexora and my workspaces"/);
+  assert.match(control, /aria-label="Workspaces"/);
   assert.match(control, /width: "min\(22rem, calc\(100vw - 1rem\)\)"/);
   assert.doesNotMatch(control, /Save Demo|Save as Workspace|Save Manufacturing/);
   const explorer = readFileSync(
     fileURLToPath(new URL("../../executive/nex-mvp/data/NexoraExecutiveDataExplorer.tsx", import.meta.url)),
     "utf8",
   );
-  assert.match(explorer, /Want to see how Nexora works\?/);
-  assert.match(explorer, /requestDemoLibraryFocus\(\)/);
+  assert.doesNotMatch(explorer, /Want to see how Nexora works\?/);
+  assert.doesNotMatch(explorer, /requestDemoLibraryFocus\(\)/);
+  assert.doesNotMatch(explorer, /Try a Demo/);
   assert.equal(explorer.includes("openManufacturingDemo"), false);
   assert.equal(explorer.includes("openProjectDemo"), false);
 });

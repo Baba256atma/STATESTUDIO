@@ -136,10 +136,9 @@ afterEach(() => {
 test("Business Demo Advisor receives only the Business Demo stage catalog", async () => {
   const shell = readFileSync(join(here, "../../executive/nex-mvp/NexoraExecutiveShell.tsx"), "utf8");
   assert.match(shell, /!workspaceAuthorityReady\s*\?\s*unresolvedWorkspaceAdvisorCatalog/);
-  assert.match(
-    shell,
-    /modernDemoActive \|\|\s*dataWorkspaceId === BUSINESS_DEMO_WORKSPACE_ID \|\|\s*\(!permitProductFixtures && isRealManagerWorkspaceId\(dataWorkspaceId\)\)/,
-  );
+  assert.match(shell, /stageCatalogObjects=\{/);
+  assert.match(shell, /dataRealityExperience\.catalog\.objects/);
+  assert.doesNotMatch(shell, /permitProductFixtures && isRealManagerWorkspaceId/);
   assert.match(shell, /workspaceAuthorityReady &&/);
   const advisor = readFileSync(join(here, "../../executive/nex-mvp/NexoraAdvisorInsightRegion.tsx"), "utf8");
   assert.match(advisor, /restrictAttentionToCatalog: stageCatalogObjects != null/);

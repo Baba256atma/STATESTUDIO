@@ -2,6 +2,8 @@
  * Deck-scoped presentation preference. It hides CSV bodies on the Stage.
  * It does not detach datasets, meanings, KPIs, or saved coordinates.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
+
 export const STAGE_DATA_SOURCE_VISIBILITY_KEY = "nexora.stage-data-sources.v1" as const;
 
 export function stageDataSourcePreferenceId(workspaceId: string, deckId: string | null): string {
@@ -9,7 +11,7 @@ export function stageDataSourcePreferenceId(workspaceId: string, deckId: string 
 }
 
 function readMap(): Record<string, boolean> {
-  const storage = globalThis.localStorage;
+  const storage = readNexoraBusinessStorage();
   if (storage == null) return {};
   try {
     const raw = storage.getItem(STAGE_DATA_SOURCE_VISIBILITY_KEY);
@@ -38,7 +40,7 @@ export function writeStageDataSourceVisibility(
   deckId: string | null,
   visible: boolean,
 ): void {
-  const storage = globalThis.localStorage;
+  const storage = readNexoraBusinessStorage();
   if (storage == null) return;
   const next = { ...readMap(), [stageDataSourcePreferenceId(workspaceId, deckId)]: visible };
   storage.setItem(STAGE_DATA_SOURCE_VISIBILITY_KEY, JSON.stringify(next));

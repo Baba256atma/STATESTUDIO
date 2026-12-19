@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { NexoraAuthProviderId } from "@/app/lib/auth/nexoraAuthProviders";
 import { beginNexoraSignIn, endNexoraSession } from "@/app/lib/auth/nexoraAuthBrowser";
 import type { NexoraClientSessionProjection } from "@/app/lib/auth/nexoraPrincipal";
+import { HOSTED_ACCOUNT_EPOCH_KEY, readHostedSessionWatch } from "@/app/lib/workspace-auth/hostedSessionWatch";
 
 export function NexoraExecutiveAuthBoundary({
   provider,
@@ -68,7 +69,30 @@ export function NexoraAccountControl({
   readonly session: NexoraClientSessionProjection;
 }) {
   const [phase, setPhase] = useState<"idle" | "loading">("idle");
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    if (!session.authenticated || !session.userId) return;
+    let stopped = false;
+    const check = async () => {
+      const watch = await readHostedSessionWatch(session.userId);
+      if (!stopped && watch.state === "expired") setEnded(true);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === HOSTED_ACCOUNT_EPOCH_KEY) void check();
+    };
+    const onFocus = () => { void check(); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      stopped = true;
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [session.authenticated, session.userId]);
   const label = session.name ?? session.displayLabel ?? "Signed in";
+  if (ended) return null;
   return (
     <div
       data-testid="nexora-account-control"

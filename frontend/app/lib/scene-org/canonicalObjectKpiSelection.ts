@@ -4,6 +4,7 @@
  * manager-approved set. Absence means never reviewed. An empty set means
  * the manager saved zero KPIs. Nothing here calls suggestKpiObjectBindings.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { getExecutiveOperationsKpiDefinitions } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination } from "../workspace/workspaceAuthorityFence.ts";
 import { workspaceMutationsBlocked } from "../workspace/workspaceDeletionGuard.ts";
@@ -70,7 +71,7 @@ function emptySnapshot(): Snapshot {
 function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
-  return window.localStorage;
+  return readNexoraBusinessStorage();
 }
 
 function notify(): void {

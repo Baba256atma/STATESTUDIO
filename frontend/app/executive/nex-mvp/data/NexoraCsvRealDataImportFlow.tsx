@@ -49,6 +49,8 @@ import {
   persistCsvRealDataImportDurabilityBrowser,
 } from "../../../lib/data-reality/csvRealDataImportDurability.ts";
 import { acceptHostedPendingCsv, discardHostedPendingReview, uploadHostedPendingCsv } from "../../../lib/workspace-auth/hostedManagerDataClient.ts";
+import { hostedAccountStorageUserId, nexoraAccountStorageGeneration } from "../../../lib/workspace-auth/hostedAccountStorage.ts";
+import { hostedResponseStillCurrent } from "../../../lib/workspace-auth/hostedStaleResponse.ts";
 import { refuseCrossWorkspaceCsvTarget } from "../../../lib/workspace/liveManagerDataWorkspaceGuard.ts";
 import { coordinateWorkspaceMutation } from "../../../lib/workspace/workspaceAuthorityFence.ts";
 import { DEMO_WORKSPACE_ID, type WorkspaceId } from "../../../lib/workspace/workspaceRegistryContract.ts";
@@ -434,7 +436,18 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
         dispatch({ type: "error", message: "Import was not committed; previous Runtime truth is unchanged." });
         return;
       }
-      void acceptHostedPendingCsv(props.workspaceId, pendingId, flow.mapping).then(() => {
+      const startedGeneration = nexoraAccountStorageGeneration();
+      const startedUserId = hostedAccountStorageUserId();
+      const stillCurrent = () => hostedResponseStillCurrent({
+        startedGeneration,
+        currentGeneration: nexoraAccountStorageGeneration(),
+        startedWorkspaceId: props.workspaceId,
+        currentWorkspaceId: props.workspaceId,
+        startedUserId,
+        currentUserId: hostedAccountStorageUserId(),
+      });
+      void acceptHostedPendingCsv(props.workspaceId, pendingId, flow.mapping, stillCurrent).then(() => {
+        if (!stillCurrent()) return;
         const current = getCsvRealDataImport(props.workspaceId, flow.prepared?.sourceContextId ?? "");
         if (!current) {
           dispatch({ type: "error", message: "Import was not committed; previous Runtime truth is unchanged." });
@@ -443,6 +456,7 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
         dispatch({ type: "completed", commit: { committed: true, reason: "committed", previous: null, current } });
         props.onCompleted?.(current);
       }).catch((error: unknown) => {
+        if (!stillCurrent()) return;
         dispatch({ type: "error", message: error instanceof Error && error.message.includes("no longer available")
           ? error.message
           : "Import was not committed; previous Runtime truth is unchanged." });

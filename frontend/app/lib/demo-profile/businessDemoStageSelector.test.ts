@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -88,7 +89,10 @@ afterEach(() => {
   resetBusinessDemoActivationForTests();
 });
 
-test("Try Nexora offers Business Demo without making it a customer or a demo profile", async () => {
+test("internal Business Demo fixtures remain loadable while customer entry excludes Demo", async () => {
+  const control = readFileSync(new URL("../../executive/nex-mvp/NexoraManagerWorkspaceControl.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(control, /<DemoLibrarySection/);
+  assert.match(control, /data-try-nexora="unavailable"/);
   const markup = renderToStaticMarkup(React.createElement(DemoLibrarySection, {
     activeProfile: null,
     confirmingReset: false,

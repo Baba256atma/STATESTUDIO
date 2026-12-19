@@ -4,6 +4,7 @@
  * The registry and each manager-owned store already persist on write.
  * This seam checks that recovery contract. It does not copy state into a second store.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { listCsvRealDataImports } from "../data-reality/csvRealDataImportStore.ts";
 import { DURABLE_MONITORING_STORAGE_KEY } from "../data-reality/durableMonitoringRuntime.ts";
 import { loadSceneOrgSavedScenes } from "../scene-org/sceneOrgSavedSceneDurability.ts";
@@ -50,7 +51,7 @@ export type ManagerWorkspaceSaveResult = Readonly<{
 function storage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }

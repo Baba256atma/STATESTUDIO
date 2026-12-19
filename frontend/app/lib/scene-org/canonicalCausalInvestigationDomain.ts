@@ -9,6 +9,7 @@
  * snapshot and do not form a second status authority.
  */
 
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { resolveManagerDeckDataset } from "../deck/nexoraDeckDatasetReferenceAuthority.ts";
 import { getCsvRealDataImport } from "../data-reality/csvRealDataImportStore.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination, retainAuthorizedWorkspaceBuckets } from "../workspace/workspaceAuthorityFence.ts";
@@ -277,7 +278,7 @@ function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }

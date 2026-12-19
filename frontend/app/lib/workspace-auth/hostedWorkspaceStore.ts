@@ -152,7 +152,14 @@ async function database(): Promise<HostedSql> {
   }
   if (!directory) throw new HostedWorkspaceUnavailable();
   const globalDatabase = globalThis as DatabaseGlobal;
-  globalDatabase[PRODUCTION_KEY] ??= openDatabase(directory).then(asHostedSql).catch((error: unknown) => {
+  globalDatabase[PRODUCTION_KEY] ??= openDatabase(directory).then(async (database) => {
+      const sql = asHostedSql(database);
+      if (process.env.NEXORA_HOSTED_SCHEMA_PREPARE === "isolated") {
+        const { applyHostedManagementSchema } = await import("./hostedManagementPersistence.ts");
+        await applyHostedManagementSchema(sql);
+      }
+      return sql;
+    }).catch((error: unknown) => {
     delete globalDatabase[PRODUCTION_KEY];
     throw error instanceof HostedWorkspaceUnavailable ? error : new HostedWorkspaceUnavailable();
   });
@@ -172,11 +179,20 @@ export async function insertHostedWorkspace(input: {
   readonly createdAt: string;
 }): Promise<HostedWorkspace> {
   const db = await database();
-  await db.query(
-    `INSERT INTO hosted_workspace (workspace_id, owner_user_id, name, kind, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $5)`,
-    [input.workspaceId, input.ownerUserId, input.name, input.kind, input.createdAt],
-  );
+  const { insertHostedOwnerMembership } = await import("./hostedWorkspaceMembership.ts");
+  await db.transaction(async (tx) => {
+    await tx.query(
+      `INSERT INTO hosted_workspace (workspace_id, owner_user_id, name, kind, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $5)`,
+      [input.workspaceId, input.ownerUserId, input.name, input.kind, input.createdAt],
+    );
+    await insertHostedOwnerMembership({
+      workspaceId: input.workspaceId,
+      ownerUserId: input.ownerUserId,
+      createdAt: input.createdAt,
+      db: tx,
+    });
+  });
   const loaded = await readHostedWorkspaceRow(input.workspaceId);
   if (!loaded) throw new HostedWorkspaceUnavailable();
   return loaded;

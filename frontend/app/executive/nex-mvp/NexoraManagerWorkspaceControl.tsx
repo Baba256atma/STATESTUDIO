@@ -7,6 +7,7 @@ import type { NexoraDeploymentMode } from "@/app/lib/auth/nexoraDeploymentMode";
 import { ANONYMOUS_NEXORA_SESSION, type NexoraClientSessionProjection } from "@/app/lib/auth/nexoraPrincipal";
 import { assessHostedMyWorkspaceAccess } from "@/app/lib/auth/hostedWorkspaceGate";
 import { hostedWorkspaceSelectionForHydration, readStoredHostedWorkspaceSelection, rememberHostedWorkspaceSelection, selectAuthorizedHostedWorkspace } from "@/app/lib/workspace-auth/hostedActiveWorkspace";
+import { HOSTED_ACCOUNT_EPOCH_KEY, readHostedSessionWatch } from "@/app/lib/workspace-auth/hostedSessionWatch";
 import { releaseWorkspaceCsvAuthority } from "@/app/lib/data-reality/csvRealDataImportStore";
 import { persistCsvRealDataImportDurabilityBrowser } from "@/app/lib/data-reality/csvRealDataImportDurability";
 import { persistDurableMonitoringRuntimeBrowser } from "@/app/lib/data-reality/durableMonitoringRuntime";
@@ -286,6 +287,7 @@ function HostedMyWorkspaceGate({
   onSignOut,
   onSelect,
   onCreate,
+  onWorkspaceUpdated,
   onWorkspaceDeleted,
   onAccountDeleted,
 }: {
@@ -304,12 +306,24 @@ function HostedMyWorkspaceGate({
   readonly onSignOut: () => Promise<void>;
   readonly onSelect: (workspaceId: string) => void;
   readonly onCreate: (kind: "BUSINESS" | "PROJECT") => void;
+  readonly onWorkspaceUpdated: (workspace: HostedWorkspaceProjection) => void;
   readonly onWorkspaceDeleted: (workspaceId: string) => void;
   readonly onAccountDeleted: () => void;
 }) {
   const [confirmWorkspaceId, setConfirmWorkspaceId] = useState<string | null>(null);
   const [confirmAccount, setConfirmAccount] = useState(false);
   const [deletePhase, setDeletePhase] = useState<"idle" | "failed">("idle");
+  const selectedWorkspace = workspaces.find((workspace) => workspace.workspaceId === selectedId) ?? null;
+  const [descriptionDraft, setDescriptionDraft] = useState(selectedWorkspace?.description ?? "");
+  const [descriptionFailure, setDescriptionFailure] = useState<string | null>(null);
+  const [descriptionBusy, setDescriptionBusy] = useState(false);
+  const [descriptionWorkspaceKey, setDescriptionWorkspaceKey] = useState("");
+  const selectedDescriptionKey = `${selectedWorkspace?.workspaceId ?? ""}:${selectedWorkspace?.metadataRevision ?? 0}`;
+  if (selectedDescriptionKey !== descriptionWorkspaceKey) {
+    setDescriptionWorkspaceKey(selectedDescriptionKey);
+    setDescriptionDraft(selectedWorkspace?.description ?? "");
+    setDescriptionFailure(null);
+  }
   const confirmWorkspace = workspaces.find((workspace) => workspace.workspaceId === confirmWorkspaceId) ?? null;
   if (access === "authenticated-account") {
     return (
@@ -325,11 +339,11 @@ function HostedMyWorkspaceGate({
         </div>
         {unavailable ? (
           <p role="alert" data-testid="hosted-workspace-unavailable" style={{ margin: 0, color: cockpit.warning, fontSize: "0.68rem", lineHeight: 1.4 }}>
-            Workspaces cannot be verified right now.
+            Your workspace is temporarily unavailable. Please try again.
           </p>
         ) : workspaces.length === 0 ? (
           <p data-testid="hosted-workspace-empty" style={{ margin: 0, color: cockpit.muted, fontSize: "0.72rem" }}>
-            No Company or Project yet
+            Create your first company or project to get started.
           </p>
         ) : (
           <div data-testid="hosted-workspace-list" style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
@@ -345,6 +359,11 @@ function HostedMyWorkspaceGate({
                   style={{ ...quietButton, flex: "1 1 auto" }}
                 >
                   {workspace.name}
+                  {workspace.description ? (
+                    <span data-testid="hosted-workspace-description" style={{ display: "block", color: cockpit.muted, fontSize: "0.64rem", whiteSpace: "pre-wrap" }}>
+                      {workspace.description}
+                    </span>
+                  ) : null}
                 </button>
                 <button
                   type="button"
@@ -363,6 +382,50 @@ function HostedMyWorkspaceGate({
             ))}
           </div>
         )}
+        {selectedWorkspace ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (descriptionBusy) return;
+              setDescriptionBusy(true);
+              void fetch(`/api/nexora/workspaces/${encodeURIComponent(selectedWorkspace.workspaceId)}`, {
+                method: "PATCH",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  description: descriptionDraft,
+                  expectedRevision: selectedWorkspace.metadataRevision ?? 0,
+                }),
+              }).then(async (response) => {
+                const body = await response.json().catch(() => null) as { workspace?: HostedWorkspaceProjection; error?: string } | null;
+                if (!response.ok || !body?.workspace) {
+                  setDescriptionFailure(body?.error === "revision_conflict"
+                    ? "This description changed in another session. Reload and review before saving."
+                    : "The description was not saved.");
+                  return;
+                }
+                setDescriptionFailure(null);
+                onWorkspaceUpdated(body.workspace);
+              }).catch(() => setDescriptionFailure("The description was not saved.")).finally(() => setDescriptionBusy(false));
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: "0.3rem" }}
+          >
+            <label htmlFor="hosted-workspace-description-edit" style={{ color: cockpit.lowMuted, fontSize: "0.62rem" }}>
+              {selectedWorkspace.kind === "BUSINESS" ? "Company description" : "Project description"}
+            </label>
+            <textarea
+              id="hosted-workspace-description-edit"
+              data-testid="hosted-workspace-description-edit"
+              value={descriptionDraft}
+              onChange={(event) => setDescriptionDraft(event.target.value)}
+              rows={3}
+              style={{ font: "inherit", fontSize: "0.72rem", resize: "vertical" }}
+            />
+            <button type="submit" data-testid="hosted-workspace-description-save" disabled={descriptionBusy} style={quietButton}>
+              Save description
+            </button>
+            {descriptionFailure ? <p role="alert" style={{ margin: 0, color: cockpit.warning, fontSize: "0.66rem" }}>{descriptionFailure}</p> : null}
+          </form>
+        ) : null}
         {unavailable ? null : (
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
             <button type="button" data-testid="manager-workspace-new-company" onClick={() => onCreate("BUSINESS")} style={quietButton}>
@@ -688,8 +751,25 @@ export function NexoraManagerWorkspaceControl({
     entry.importId.startsWith("demo-profile:project:"),
   ).length;
   const [open, setOpen] = useState(() => readDemoLibraryFocus() > 0);
+  useEffect(() => {
+    if (deploymentMode !== "hosted" || !session.authenticated || !session.userId) return;
+    let stopped = false;
+    const check = async () => {
+      const watch = await readHostedSessionWatch(session.userId);
+      if (!stopped && watch.state === "expired") setOpen(false);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === HOSTED_ACCOUNT_EPOCH_KEY) void check();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      stopped = true;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [deploymentMode, session.authenticated, session.userId]);
   const [draftKind, setDraftKind] = useState<ManagerWorkspaceKind | null>(null);
   const [draftName, setDraftName] = useState("");
+  const [draftDescription, setDraftDescription] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
   const [deletionWorkspaceId, setDeletionWorkspaceId] = useState<string | null>(null);
   const [deletionOperationId, setDeletionOperationId] = useState<string | null>(null);
@@ -706,7 +786,7 @@ export function NexoraManagerWorkspaceControl({
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const nameId = useId();
-  const modernDemoActive = manufacturingActive || projectActive;
+  const modernDemoActive = false && (manufacturingActive || projectActive);
 
   useLayoutEffect(() => {
     if (deploymentMode === "hosted") return;
@@ -729,17 +809,13 @@ export function NexoraManagerWorkspaceControl({
   useLayoutEffect(() => {
     if (deploymentMode !== "hosted") return;
     const stored = hostedWorkspaceSelectionForHydration(readStoredHostedWorkspaceSelection());
-    if (readStoredHostedWorkspaceSelection() && stored == null) {
-      rememberHostedWorkspaceSelection(null);
-      return;
-    }
     const known = hostedWorkspaces.find((workspace) => workspace.workspaceId === stored);
     if (!known) return;
     selectAuthorizedHostedWorkspace(known, hostedWorkspaces);
   }, [deploymentMode, hostedWorkspaces]);
 
   useEffect(() => subscribeDemoLibraryFocus(() => {
-    if (readDemoLibraryFocus() > 0) setOpen(true);
+    if (readDemoLibraryFocus() > 0) setOpen(false);
   }), []);
 
   useLayoutEffect(() => {
@@ -759,7 +835,7 @@ export function NexoraManagerWorkspaceControl({
   useEffect(() => {
     if (!open || draftKind) return;
     const frame = window.requestAnimationFrame(() => {
-      menuRef.current?.querySelector<HTMLButtonElement>("[data-testid='open-manufacturing-demo']")?.focus();
+      menuRef.current?.querySelector<HTMLButtonElement>("[data-testid='manager-workspace-new-company']")?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [open, draftKind, libraryFocus]);
@@ -768,6 +844,7 @@ export function NexoraManagerWorkspaceControl({
     setOpen(false);
     setDraftKind(null);
     setDraftName("");
+    setDraftDescription("");
     setFailure(null);
     setConfirmingReset(false);
   };
@@ -837,14 +914,17 @@ export function NexoraManagerWorkspaceControl({
       }
       const kind = draftKind;
       const name = draftName;
+      const description = draftDescription;
       void fetch("/api/nexora/workspaces", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, kind }),
+        body: JSON.stringify({ name, kind, description }),
       }).then(async (response) => {
         const body = await response.json().catch(() => null) as { workspace?: HostedWorkspaceProjection; error?: string } | null;
         if (!response.ok || !body?.workspace) {
-          setFailure(body?.error === "workspace_unavailable" ? "Workspaces cannot be verified right now." : "That workspace could not be created.");
+          setFailure(body?.error === "workspace_unavailable" || body?.error === "management_schema_unavailable"
+            ? "Your workspace is temporarily unavailable. Please try again."
+            : "That workspace could not be created.");
           return;
         }
         const created = body.workspace as HostedWorkspaceProjection;
@@ -852,7 +932,7 @@ export function NexoraManagerWorkspaceControl({
         selectAuthorizedHostedWorkspace(created, [...accountWorkspaces, created]);
         close();
       }).catch(() => {
-        setFailure("Workspaces cannot be verified right now.");
+        setFailure("Your workspace is temporarily unavailable. Please try again.");
       });
       return;
     }
@@ -875,18 +955,33 @@ export function NexoraManagerWorkspaceControl({
     ? snapshot.activeWorkspaceId
     : null;
   const selectedHosted = accountWorkspaces.find((workspace) => workspace.workspaceId === selectedHostedId) ?? null;
-  const headerLabel = manufacturingActive
-    ? "Nexora Demo · Manufacturing"
-    : projectActive
-      ? "Nexora Demo · Project"
-      : hosted && selectedHosted && !modernDemoActive
-        ? selectedHosted.name
-        : !hosted && view.active.role !== "demo"
-          ? view.active.identityLabel
-          : "Try Nexora";
+  const headerLabel = hosted && selectedHosted
+    ? selectedHosted.name
+    : !hosted && view.active.role !== "demo"
+      ? view.active.identityLabel
+      : hosted && hostedWorkspaceStatus === "unavailable"
+        ? "Workspace unavailable"
+        : "Welcome to Nexora";
+
+  const showFirstUse = (!hosted && view.real.length === 0) || (hosted && session.authenticated && hostedWorkspaceStatus === "ready" && accountWorkspaces.length === 0);
 
   return (
     <div style={{ position: "relative", flexShrink: 0, minWidth: 0 }}>
+      {showFirstUse ? (
+        <div data-testid="customer-first-use-actions" style={{ display: "flex", flexDirection: "column", gap: "0.25rem", marginBottom: "0.25rem" }}>
+          <span style={{ color: cockpit.text, fontSize: "0.72rem" }}>Welcome to Nexora</span>
+          <span style={{ color: cockpit.muted, fontSize: "0.66rem" }}>Create your first company or project to get started.</span>
+          <div style={{ display: "flex", gap: "0.35rem" }}>
+            <button type="button" data-testid="first-use-create-company" onClick={() => { setOpen(true); beginCreate("BUSINESS"); }} style={quietButton}>Create Company</button>
+            <button type="button" data-testid="first-use-create-project" onClick={() => { setOpen(true); beginCreate("PROJECT"); }} style={quietButton}>Create Project</button>
+          </div>
+        </div>
+      ) : null}
+      {hosted && hostedWorkspaceStatus === "unavailable" ? (
+        <button type="button" data-testid="hosted-workspace-retry" onClick={() => window.location.reload()} style={{ ...quietButton, marginBottom: "0.25rem" }}>
+          Please try again
+        </button>
+      ) : null}
       {authorityNotice ? (
         <p role="alert" data-testid="workspace-unavailable" style={{ margin: "0 0 0.25rem", color: cockpit.warning, fontSize: "0.68rem", maxWidth: "18rem" }}>
           {authorityNotice}
@@ -903,8 +998,8 @@ export function NexoraManagerWorkspaceControl({
         data-deployment-mode={deploymentMode}
         data-auth-state={hosted ? (session.authenticated ? "authenticated" : "anonymous") : "local"}
         data-my-workspace-access={workspaceAccess.access}
-        data-hosted-workspace-id={hosted && selectedHosted && !modernDemoActive ? selectedHosted.workspaceId : ""}
-        data-try-nexora="available"
+        data-hosted-workspace-id={hosted && selectedHosted ? selectedHosted.workspaceId : ""}
+        data-try-nexora="unavailable"
         data-manager-workspace-id={view.active.workspaceId}
         data-manager-workspace-role={view.active.role}
         data-demo-profile={demoProfile ?? "none"}
@@ -988,7 +1083,7 @@ export function NexoraManagerWorkspaceControl({
           id={menuId}
           ref={menuRef}
           role="dialog"
-          aria-label="Try Nexora and my workspaces"
+          aria-label="Workspaces"
           data-testid="manager-workspace-menu"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
@@ -1038,6 +1133,7 @@ export function NexoraManagerWorkspaceControl({
                     event.stopPropagation();
                     setDraftKind(null);
                     setDraftName("");
+                    setDraftDescription("");
                     setFailure(null);
                   }
                 }}
@@ -1049,6 +1145,29 @@ export function NexoraManagerWorkspaceControl({
                   border: `1px solid ${cockpit.border}`,
                   borderRadius: "0.3rem",
                   padding: "0.35rem 0.45rem",
+                }}
+              />
+              <label htmlFor={`${nameId}-description`} style={{ fontSize: "0.62rem", letterSpacing: "0.08em", color: cockpit.lowMuted }}>
+                {draftKind === "BUSINESS" ? "Company description" : "Project description"}
+              </label>
+              <p style={{ margin: 0, color: cockpit.lowMuted, fontSize: "0.66rem" }}>
+                {draftKind === "BUSINESS" ? "What does this company do?" : "What is this project about?"}
+              </p>
+              <textarea
+                id={`${nameId}-description`}
+                data-testid="manager-workspace-description"
+                value={draftDescription}
+                onChange={(event) => setDraftDescription(event.target.value)}
+                rows={3}
+                style={{
+                  font: "inherit",
+                  fontSize: "0.78rem",
+                  color: cockpit.text,
+                  background: cockpit.graphite,
+                  border: `1px solid ${cockpit.border}`,
+                  borderRadius: "0.3rem",
+                  padding: "0.35rem 0.45rem",
+                  resize: "vertical",
                 }}
               />
               {failure ? (
@@ -1075,6 +1194,7 @@ export function NexoraManagerWorkspaceControl({
                   onClick={() => {
                     setDraftKind(null);
                     setDraftName("");
+                    setDraftDescription("");
                     setFailure(null);
                   }}
                   style={{ ...quietButton, color: cockpit.muted }}
@@ -1085,37 +1205,7 @@ export function NexoraManagerWorkspaceControl({
             </form>
           ) : (
             <>
-              {hosted ? (
-                <p data-testid="hosted-demo-without-account" style={{ margin: "0.2rem 0.7rem 0.35rem", color: cockpit.muted, fontSize: "0.68rem", lineHeight: 1.4 }}>
-                  You can try Nexora without signing in.
-                </p>
-              ) : null}
-              <DemoLibrarySection
-                activeProfile={demoProfile}
-                businessDemoActive={businessDemoActive}
-                confirmingReset={confirmingReset}
-                notice={notice}
-                failure={failure}
-                onOpen={openLibraryItem}
-                onOpenBusinessDemo={openBusinessDemoItem}
-                onRequestReset={() => {
-                  setFailure(null);
-                  setConfirmingReset(true);
-                }}
-                onConfirmReset={() => {
-                  const result = resetActiveDemo();
-                  if (result.status !== "reset") {
-                    setFailure("Demo could not be reset.");
-                    setNotice(null);
-                    return;
-                  }
-                  setFailure(null);
-                  setNotice("Demo reset");
-                  setConfirmingReset(false);
-                }}
-                onCancelReset={() => setConfirmingReset(false)}
-              />
-              <section aria-labelledby="my-workspaces-heading" data-testid="my-workspaces" style={{ borderTop: `1px solid ${cockpit.border}`, paddingTop: "0.45rem" }}>
+              <section aria-labelledby="my-workspaces-heading" data-testid="my-workspaces" style={{ paddingTop: "0.15rem" }}>
                 <div style={{ padding: "0.15rem 0.7rem 0.35rem" }}>
                   <h2 id="my-workspaces-heading" style={sectionLabel}>My Workspaces</h2>
                   <p style={{ margin: "0.28rem 0 0", color: cockpit.textSoft, fontSize: "0.72rem", lineHeight: 1.4 }}>
@@ -1144,6 +1234,9 @@ export function NexoraManagerWorkspaceControl({
                       close();
                     }}
                     onCreate={beginCreate}
+                    onWorkspaceUpdated={(workspace) => {
+                      setAccountWorkspaces((current) => current.map((entry) => entry.workspaceId === workspace.workspaceId ? workspace : entry));
+                    }}
                     onWorkspaceDeleted={(workspaceId) => {
                       releasedHostedWorkspaceIds.current.add(workspaceId);
                       const remaining = accountWorkspaces.filter((workspace) => workspace.workspaceId !== workspaceId);
@@ -1185,7 +1278,7 @@ export function NexoraManagerWorkspaceControl({
                   <>
                     {visibleReal.length === 0 ? (
                       <div style={{ padding: "0.15rem 0.7rem 0.35rem", color: cockpit.muted, fontSize: "0.72rem" }}>
-                        No Company or Project yet
+                        Create your first company or project to get started.
                       </div>
                     ) : (
                       visibleReal.map((entry) => (

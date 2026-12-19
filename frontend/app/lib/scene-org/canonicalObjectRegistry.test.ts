@@ -21,6 +21,8 @@ import {
   createCanonicalObject,
   deleteCanonicalObject,
   getCanonicalObject,
+  installHostedCanonicalObjects,
+  linkCanonicalObjectDataset,
   forgetWorkspaceCanonicalObjects,
   listCanonicalObjects,
   listDeckCanonicalObjects,
@@ -304,6 +306,35 @@ test("five hundred registry objects stay addressable without raising the topolog
   assert.equal(renameCanonicalObject({ workspaceId, canonicalObjectId: lastId, displayName: "Material last" }).ok, true);
   assert.equal(forgetWorkspaceCanonicalObjects(workspaceId).ok, true);
   assert.equal(listDeckCanonicalObjects(workspaceId, "production").length, 0);
+});
+
+test("persian and multiline responsibility stay readable and a dataset link does not copy rows", () => {
+  resetCanonicalObjectsForTests(memory());
+  const created = createCanonicalObject({
+    workspaceId,
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "کنترل کیفیت",
+    description: "واحد کیفیت",
+    responsibility: "نظارت بر کیفیت محصول\nو کاهش خروجی معیوب",
+    deckId: "executive",
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  assert.equal(created.value.description, "واحد کیفیت");
+  const linked = linkCanonicalObjectDataset({
+    workspaceId,
+    canonicalObjectId: created.value.canonicalObjectId,
+    datasetId: "src_quality",
+  });
+  assert.equal(linked.ok, true);
+  if (!linked.ok) return;
+  assert.deepEqual(linked.value.datasetIds, ["src_quality"]);
+  const installed = installHostedCanonicalObjects({
+    workspaceId,
+    objects: [{ ...linked.value, displayName: "Quality Control", datasetIds: ["src_quality"] }],
+  });
+  assert.equal(installed.ok, true);
+  assert.equal(getCanonicalObject(workspaceId, created.value.canonicalObjectId)?.displayName, "Quality Control");
 });
 
 test("a responsibility is saved with the object and an older object can receive one later", () => {

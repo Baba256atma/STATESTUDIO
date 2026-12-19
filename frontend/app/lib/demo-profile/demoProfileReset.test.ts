@@ -543,7 +543,7 @@ test("reset does not read hidden truth, clear global CSV storage, switch profile
   const labels = collectNexoraLivePrioritySources().map((item) => item.subjectLabel);
   for (const label of FIXTURE_LABELS) assert.equal(labels.includes(label), false);
   const control = readFileSync(fileURLToPath(new URL("../../executive/nex-mvp/NexoraManagerWorkspaceControl.tsx", import.meta.url)), "utf8");
-  assert.match(control, /data-testid="reset-demo"/);
-  assert.match(control, /Reset this demo to its original starting point\?/);
+  assert.doesNotMatch(control, /<DemoLibrarySection/);
+  assert.match(control, /data-try-nexora="unavailable"/);
   assert.match(control, /data-reset-demo=\{manufacturingActive \|\| projectActive \? "available" : "unavailable"\}/);
 });

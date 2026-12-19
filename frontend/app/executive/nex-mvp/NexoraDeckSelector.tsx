@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { createDeckWithOptionalGoal } from "@/app/lib/deck/createDeckWithOptionalGoal";
 import {
@@ -22,15 +22,25 @@ import { cockpit } from "../exs1/shell/executiveCockpitTheme";
 import { listDeckDatasetReferences, subscribeDeckDatasetReferences, getDeckDatasetReferenceSnapshot } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { canonicalObjectRevision, listDeckCanonicalObjects, subscribeCanonicalObjects } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
+import { createHostedDeckFromBrowser, updateHostedDeckFromBrowser } from "@/app/lib/workspace-auth/hostedDeckClient";
+import { createDecisionGoal, listDecisionGoals, validDecisionGoalName } from "@/app/lib/scene-org/canonicalDecisionDomain";
+
+function activeDeckIdForLoad(workspaceId: string): string | null {
+  return listManagerDecks(workspaceId).length > 0 ? (getDeckRegistrySnapshot().workspaces[workspaceId]?.activeDeckId ?? "executive") : null;
+}
 
 export function NexoraDeckSelector({
   workspaceId,
   beforeDeckChange,
   openRequest = 0,
+  hosted = false,
+  hostedDeckStatus = "ready",
 }: {
   readonly workspaceId: string;
   readonly beforeDeckChange?: (deckId: string, commit: () => void) => void;
   readonly openRequest?: number;
+  readonly hosted?: boolean;
+  readonly hostedDeckStatus?: "ready" | "unavailable";
 }) {
   const registry = useSyncExternalStore(subscribeDeckRegistry, getDeckRegistrySnapshot, getDeckRegistrySnapshot);
   useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
@@ -44,13 +54,49 @@ export function NexoraDeckSelector({
   }
   const [draftName, setDraftName] = useState("");
   const [draftGoal, setDraftGoal] = useState("");
+  const [draftDescription, setDraftDescription] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [savedDescription, setSavedDescription] = useState("");
+  const [hostedRevision, setHostedRevision] = useState(1);
+  const operationId = useRef<string | null>(null);
   const [pendingDeckId, setPendingDeckId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const submitGuard = useRef(false);
+  const loadedDeckKey = useRef("");
+  const draftDirty = useRef(false);
+  const draftDeckKey = useRef("");
+  const loadSequence = useRef(0);
   const menuId = useId();
   const nameId = useId();
   const goalId = useId();
+  useEffect(() => {
+    draftDirty.current = editDescription !== savedDescription;
+    if (!draftDirty.current) draftDeckKey.current = "";
+  }, [editDescription, savedDescription]);
+  useEffect(() => {
+    if (!hosted || !eligible || !activeDeckIdForLoad(workspaceId)) return;
+    const requestedId = activeDeckIdForLoad(workspaceId);
+    if (!requestedId) return;
+    const key = `${workspaceId}:${requestedId}`;
+    const sequence = ++loadSequence.current;
+    let cancelled = false;
+    void fetch(`/api/nexora/workspaces/${encodeURIComponent(workspaceId)}/decks`, { cache: "no-store" }).then(async (response) => {
+      if (!response.ok || cancelled || sequence !== loadSequence.current) return;
+      const body = await response.json() as { decks?: { deckId: string; revision: number; description: string | null }[] };
+      if (cancelled || sequence !== loadSequence.current) return;
+      if (activeDeckIdForLoad(workspaceId) !== requestedId) return;
+      const deck = body.decks?.find((entry) => entry.deckId === requestedId);
+      if (!deck) return;
+      const editingThisDeck = draftDirty.current && draftDeckKey.current === key;
+      if (editingThisDeck && loadedDeckKey.current === key) return;
+      loadedDeckKey.current = key;
+      setHostedRevision(deck.revision);
+      setSavedDescription(deck.description ?? "");
+      if (!editingThisDeck) setEditDescription(deck.description ?? "");
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [hosted, eligible, workspaceId, registry]);
   if (!eligible) return null;
   const decks = listManagerDecks(workspaceId);
   const active = decks.find((deck) => deck.deckId === registry.workspaces[workspaceId]?.activeDeckId) ?? decks.find((deck) => deck.deckId === NEXORA_EXECUTIVE_DECK_ID) ?? null;
@@ -67,6 +113,11 @@ export function NexoraDeckSelector({
 
   return (
     <div style={{ position: "relative", flexShrink: 0, minWidth: 0 }}>
+      {hosted && hostedDeckStatus === "unavailable" ? (
+        <p role="alert" data-testid="hosted-deck-unavailable" style={{ margin: "0 0 0.25rem", color: cockpit.warning, fontSize: "0.68rem", maxWidth: "16rem" }}>
+          Decks cannot be verified right now.
+        </p>
+      ) : null}
       <button
         type="button"
         aria-haspopup="listbox"
@@ -159,10 +210,102 @@ export function NexoraDeckSelector({
               {deck.name}
             </button>
           ))}
+          {hosted && active ? (
+            <textarea
+              data-testid="nexora-deck-description-edit"
+              value={editDescription}
+              onChange={(event) => {
+                const currentId = activeDeckIdForLoad(workspaceId);
+                draftDirty.current = true;
+                draftDeckKey.current = currentId ? `${workspaceId}:${currentId}` : "";
+                setEditDescription(event.target.value);
+              }}
+              placeholder="What does this deck monitor or manage?"
+              rows={2}
+              style={{ font: "inherit", fontSize: "0.72rem", margin: "0.35rem 0.15rem", resize: "vertical" }}
+            />
+          ) : null}
+          {hosted && active?.deckId === NEXORA_EXECUTIVE_DECK_ID ? (
+            <div style={{ display: "flex", gap: "0.35rem", padding: "0.35rem 0.45rem" }}>
+              <button type="button" data-testid="nexora-deck-description-save" onClick={() => {
+                void updateHostedDeckFromBrowser({
+                  workspaceId,
+                  deckId: active.deckId,
+                  description: editDescription,
+                  expectedRevision: hostedRevision,
+                }).then((result) => {
+                  if (!result.ok) {
+                    setFailure(result.error === "revision_conflict" ? "This deck changed in another session. Reload and review before saving." : "Deck change was not saved.");
+                    return;
+                  }
+                  setHostedRevision(result.deck.revision);
+                  setSavedDescription(result.deck.description ?? "");
+                  setFailure(null);
+                }).catch(() => setFailure("We could not confirm whether your change was saved. Refresh or retry to check the latest version."));
+              }} style={{ font: "inherit", fontSize: "0.68rem" }}>
+                Save description
+              </button>
+              <button type="button" data-testid="nexora-deck-description-cancel" onClick={() => {
+                draftDirty.current = false;
+                draftDeckKey.current = "";
+                setEditDescription(savedDescription);
+                setFailure(null);
+              }} style={{ font: "inherit", fontSize: "0.68rem" }}>
+                Cancel
+              </button>
+            </div>
+          ) : null}
           {active && active.deckId !== NEXORA_EXECUTIVE_DECK_ID ? (
             <div style={{ display: "flex", gap: "0.35rem", padding: "0.35rem 0.45rem" }}>
-              <button type="button" data-testid="nexora-deck-rename" onClick={() => run(() => renameManagerDeck({ workspaceId, deckId: active.deckId, name: draftName }))} style={{ font: "inherit", fontSize: "0.68rem" }}>
+              <button type="button" data-testid="nexora-deck-rename" onClick={() => {
+                if (!hosted) {
+                  run(() => renameManagerDeck({ workspaceId, deckId: active.deckId, name: draftName }));
+                  return;
+                }
+                void updateHostedDeckFromBrowser({
+                  workspaceId,
+                  deckId: active.deckId,
+                  name: draftName,
+                  expectedRevision: hostedRevision,
+                }).then((result) => {
+                  if (!result.ok) {
+                    setFailure(result.error === "revision_conflict" ? "This deck changed in another session. Reload and review before saving." : "Deck change was not saved.");
+                    return;
+                  }
+                  setHostedRevision(result.deck.revision);
+                  setFailure(null);
+                  setDraftName("");
+                }).catch(() => setFailure("We could not confirm whether your change was saved. Refresh or retry to check the latest version."));
+              }} style={{ font: "inherit", fontSize: "0.68rem" }}>
                 Rename
+              </button>
+              <button type="button" data-testid="nexora-deck-description-save" onClick={() => {
+                if (!hosted) return;
+                void updateHostedDeckFromBrowser({
+                  workspaceId,
+                  deckId: active.deckId,
+                  description: editDescription,
+                  expectedRevision: hostedRevision,
+                }).then((result) => {
+                  if (!result.ok) {
+                    setFailure(result.error === "revision_conflict" ? "This deck changed in another session. Reload and review before saving." : "Deck change was not saved.");
+                    return;
+                  }
+                  setHostedRevision(result.deck.revision);
+                  setSavedDescription(result.deck.description ?? "");
+                  setFailure(null);
+                }).catch(() => setFailure("We could not confirm whether your change was saved. Refresh or retry to check the latest version."));
+              }} style={{ font: "inherit", fontSize: "0.68rem" }}>
+                Save description
+              </button>
+              <button type="button" data-testid="nexora-deck-description-cancel" onClick={() => {
+                draftDirty.current = false;
+                draftDeckKey.current = "";
+                setEditDescription(savedDescription);
+                setDraftName("");
+                setFailure(null);
+              }} style={{ font: "inherit", fontSize: "0.68rem" }}>
+                Cancel
               </button>
               <button type="button" data-testid="nexora-deck-archive" onClick={() => run(() => archiveManagerDeck(workspaceId, active.deckId))} style={{ font: "inherit", fontSize: "0.68rem" }}>
                 Archive
@@ -186,7 +329,65 @@ export function NexoraDeckSelector({
               if (submitGuard.current) return;
               submitGuard.current = true;
               setBusy(true);
-              void coordinateWorkspaceMutation({ workspaceId }, () => {
+              void coordinateWorkspaceMutation({ workspaceId }, async () => {
+                if (hosted) {
+                  const goal = draftGoal.trim();
+                  if (goal.length > 0 && !validDecisionGoalName(goal)) {
+                    setFailure("Enter a goal of 160 characters or fewer.");
+                    return;
+                  }
+                  let deckId = pendingDeckId;
+                  if (!deckId) {
+                    operationId.current ??= `deck-${Date.now().toString(36)}`;
+                    const created = await createHostedDeckFromBrowser({
+                      workspaceId,
+                      name: draftName,
+                      description: draftDescription,
+                      operationId: operationId.current,
+                    });
+                    if (!created.ok) {
+                      setFailure(created.error === "revision_conflict" ? "This deck could not be created because the request conflicted." : "Deck change was not saved.");
+                      return;
+                    }
+                    deckId = created.deck.deckId;
+                    setHostedRevision(created.deck.revision);
+                  }
+                  if (goal.length === 0) {
+                    setFailure(null);
+                    setDraftName("");
+                    setDraftDescription("");
+                    setDraftGoal("");
+                    setPendingDeckId(null);
+                    operationId.current = null;
+                    return;
+                  }
+                  const existing = listDecisionGoals(workspaceId, deckId).find((entry) => entry.lifecycleStatus === "ACTIVE" && entry.name === goal);
+                  if (existing) {
+                    selectManagerDeck(workspaceId, deckId);
+                    setFailure(null);
+                    setDraftName("");
+                    setDraftDescription("");
+                    setDraftGoal("");
+                    setPendingDeckId(null);
+                    operationId.current = null;
+                    return;
+                  }
+                  const recorded = createDecisionGoal({ workspaceId, deckId, name: goal });
+                  if (!recorded.ok) {
+                    setPendingDeckId(deckId);
+                    setDraftGoal(goal);
+                    setFailure("Deck created. The goal was not saved. Submit again to save it on this deck.");
+                    return;
+                  }
+                  selectManagerDeck(workspaceId, deckId);
+                  setFailure(null);
+                  setDraftName("");
+                  setDraftDescription("");
+                  setDraftGoal("");
+                  setPendingDeckId(null);
+                  operationId.current = null;
+                  return;
+                }
                 const result = createDeckWithOptionalGoal({
                   workspaceId,
                   name: draftName,
@@ -196,6 +397,7 @@ export function NexoraDeckSelector({
                 if (result.ok) {
                   setFailure(null);
                   setDraftName("");
+                  setDraftDescription("");
                   setDraftGoal("");
                   setPendingDeckId(null);
                   return;
@@ -212,7 +414,7 @@ export function NexoraDeckSelector({
                 setPendingDeckId(result.deckId);
                 setDraftGoal(draftGoal.trim());
                 setFailure("Deck created. The goal was not saved. Submit again to save it on this deck.");
-              }).catch(() => setFailure("Deck change was not saved on this device.")).finally(() => {
+              }).catch(() => setFailure("We could not confirm whether your change was saved. Refresh or retry to check the latest version.")).finally(() => {
                 submitGuard.current = false;
                 setBusy(false);
               });
@@ -222,6 +424,8 @@ export function NexoraDeckSelector({
           >
             <label htmlFor={nameId} style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Deck name</label>
             <input id={nameId} data-testid="nexora-deck-name" value={draftName} onChange={(event) => setDraftName(event.target.value)} placeholder="New deck" readOnly={pendingDeckId != null} style={{ font: "inherit", fontSize: "0.72rem" }} />
+            <label htmlFor={`${nameId}-description`} style={{ color: cockpit.muted, fontSize: "0.66rem" }}>What does this deck monitor or manage?</label>
+            <textarea id={`${nameId}-description`} data-testid="nexora-deck-description" value={draftDescription} onChange={(event) => setDraftDescription(event.target.value)} placeholder="Monitor production performance." rows={2} readOnly={pendingDeckId != null} style={{ font: "inherit", fontSize: "0.72rem", resize: "vertical" }} />
             <label htmlFor={goalId} style={{ color: cockpit.muted, fontSize: "0.66rem" }}>What do you want to achieve in this deck?</label>
             <textarea id={goalId} data-testid="nexora-deck-goal" value={draftGoal} onChange={(event) => setDraftGoal(event.target.value)} placeholder="Complete Project 1 deliveries on time." rows={2} style={{ font: "inherit", fontSize: "0.72rem", resize: "vertical" }} />
             <button type="submit" data-testid="nexora-deck-create" disabled={busy} style={{ font: "inherit", fontSize: "0.68rem" }}>

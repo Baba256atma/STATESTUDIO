@@ -10,6 +10,13 @@ import type { NexoraPrincipal } from "@/app/lib/auth/nexoraPrincipal.ts";
 import { isManagerWorkspaceKind } from "@/app/lib/workspace/workspaceRegistryContract.ts";
 
 import { authorizeNexoraWorkspace, type WorkspaceAuthorization } from "./authorizeNexoraWorkspace.ts";
+import {
+  assessHostedDescription,
+  ensureHostedExecutiveDeck,
+  hostedManagementSchemaPresent,
+  withWorkspaceDescription,
+  writeWorkspaceDescription,
+} from "./hostedManagementPersistence.ts";
 import { isCustomerHostedWorkspaceId } from "./hostedWorkspaceId.ts";
 import type { HostedWorkspace, HostedWorkspaceKind } from "./hostedWorkspaceRecord.ts";
 import { HostedWorkspaceUnavailable, insertHostedWorkspace, listHostedWorkspaces } from "./hostedWorkspaceStore.ts";
@@ -19,7 +26,7 @@ const REJECTED_OWNER_FIELDS = ["ownerUserId", "userId", "accountId"] as const;
 
 export type HostedWorkspaceCommandResult<T> =
   | Readonly<{ ok: true; value: T }>
-  | Readonly<{ ok: false; outcome: Exclude<WorkspaceAuthorization["outcome"], "AUTHORIZED"> | "INVALID" }>;
+  | Readonly<{ ok: false; outcome: Exclude<WorkspaceAuthorization["outcome"], "AUTHORIZED"> | "INVALID" | "CONFLICT" | "SCHEMA_UNAVAILABLE" }>;
 
 export function hostedWorkspaceCreationRejected(body: object): boolean {
   return REJECTED_OWNER_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(body, field));
@@ -41,25 +48,47 @@ export async function createHostedWorkspace(input: {
   readonly principal: NexoraPrincipal | null;
   readonly name: unknown;
   readonly kind: unknown;
+  readonly description?: unknown;
 }): Promise<HostedWorkspaceCommandResult<HostedWorkspace>> {
   if (!input.principal?.userId) return Object.freeze({ ok: false, outcome: "NOT_AUTHENTICATED" });
   const name = assessHostedWorkspaceName(input.name);
-  if (!name || !isManagerWorkspaceKind(input.kind)) return Object.freeze({ ok: false, outcome: "INVALID" });
+  const description = assessHostedDescription(input.description);
+  if (!name || !isManagerWorkspaceKind(input.kind) || !description.ok) return Object.freeze({ ok: false, outcome: "INVALID" });
+  if (description.value != null && !(await hostedManagementSchemaPresent())) {
+    return Object.freeze({ ok: false, outcome: "SCHEMA_UNAVAILABLE" });
+  }
   const kind: HostedWorkspaceKind = input.kind;
   try {
     let workspaceId = createHostedWorkspaceId();
     if (!isCustomerHostedWorkspaceId(workspaceId)) workspaceId = createHostedWorkspaceId();
+    const createdAt = new Date().toISOString();
     const workspace = await insertHostedWorkspace({
       workspaceId,
       ownerUserId: input.principal.userId,
       name,
       kind,
-      createdAt: new Date().toISOString(),
+      createdAt,
     });
     if (workspace.ownerUserId !== input.principal.userId) {
       return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
     }
-    return Object.freeze({ ok: true, value: workspace });
+    if (await hostedManagementSchemaPresent()) {
+      if (description.value != null) {
+        const stored = await writeWorkspaceDescription({
+          workspaceId,
+          description: description.value,
+          expectedRevision: 0,
+          updatedAt: createdAt,
+        });
+        if (!stored.ok) return Object.freeze({ ok: false, outcome: stored.outcome === "CONFLICT" ? "CONFLICT" : "UNAVAILABLE" });
+      }
+      await ensureHostedExecutiveDeck({
+        workspaceId,
+        actorUserId: input.principal.userId,
+        createdAt,
+      });
+    }
+    return Object.freeze({ ok: true, value: await withWorkspaceDescription(workspace) });
   } catch (error) {
     if (error instanceof HostedWorkspaceUnavailable) return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
     return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
@@ -71,7 +100,8 @@ export async function listOwnedHostedWorkspaces(
 ): Promise<HostedWorkspaceCommandResult<readonly HostedWorkspace[]>> {
   if (!principal?.userId) return Object.freeze({ ok: false, outcome: "NOT_AUTHENTICATED" });
   try {
-    return Object.freeze({ ok: true, value: await listHostedWorkspaces(principal.userId) });
+    const listed = await listHostedWorkspaces(principal.userId);
+    return Object.freeze({ ok: true, value: await Promise.all(listed.map((workspace) => withWorkspaceDescription(workspace))) });
   } catch {
     return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
   }
@@ -83,5 +113,46 @@ export async function readAuthorizedHostedWorkspace(input: {
 }): Promise<HostedWorkspaceCommandResult<HostedWorkspace>> {
   const authorization = await authorizeNexoraWorkspace(input);
   if (authorization.outcome !== "AUTHORIZED") return Object.freeze({ ok: false, outcome: authorization.outcome });
-  return Object.freeze({ ok: true, value: authorization.workspace });
+  return Object.freeze({ ok: true, value: await withWorkspaceDescription(authorization.workspace) });
+}
+
+export async function updateHostedWorkspaceDescription(input: {
+  readonly principal: NexoraPrincipal | null;
+  readonly workspaceId: string;
+  readonly description: unknown;
+  readonly expectedRevision: unknown;
+}): Promise<HostedWorkspaceCommandResult<HostedWorkspace>> {
+  const authorization = await authorizeNexoraWorkspace({
+    principal: input.principal,
+    workspaceId: input.workspaceId,
+  });
+  if (authorization.outcome !== "AUTHORIZED") return Object.freeze({ ok: false, outcome: authorization.outcome });
+  const description = assessHostedDescription(input.description);
+  if (!description.ok) return Object.freeze({ ok: false, outcome: "INVALID" });
+  if (input.expectedRevision != null && (typeof input.expectedRevision !== "number" || !Number.isInteger(input.expectedRevision) || input.expectedRevision < 0)) {
+    return Object.freeze({ ok: false, outcome: "INVALID" });
+  }
+  try {
+    const stored = await writeWorkspaceDescription({
+      workspaceId: input.workspaceId,
+      description: description.value,
+      expectedRevision: typeof input.expectedRevision === "number" ? input.expectedRevision : null,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!stored.ok) {
+      if (stored.outcome === "CONFLICT") return Object.freeze({ ok: false, outcome: "CONFLICT" });
+      if (stored.outcome === "SCHEMA_UNAVAILABLE") return Object.freeze({ ok: false, outcome: "SCHEMA_UNAVAILABLE" });
+      return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
+    }
+    return Object.freeze({
+      ok: true,
+      value: Object.freeze({
+        ...authorization.workspace,
+        description: stored.value.description,
+        metadataRevision: stored.value.metadataRevision,
+      }),
+    });
+  } catch {
+    return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
+  }
 }

@@ -5,6 +5,7 @@
  * CSV payloads stay in the existing CSV store. This registry does not copy them.
  * Browser localStorage is local durability only.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination } from "../workspace/workspaceAuthorityFence.ts";
 import { acceptDeckId, acceptWorkspaceScopeId } from "./nexoraDeckIdentityContract.ts";
 
@@ -69,7 +70,7 @@ function registryStorage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }
@@ -295,6 +296,34 @@ export function countWorkspaceDatasetReferences(workspaceIdInput: string): numbe
   const workspaceId = acceptWorkspaceScopeId(workspaceIdInput);
   if (!workspaceId) return 0;
   return snapshot.references.filter((reference) => reference.workspaceId === workspaceId).length;
+}
+
+/** Replace one workspace's Deck-to-Dataset pointers with an authoritative hosted collection. Other workspaces stay unchanged. */
+export function installHostedWorkspaceDatasetReferences(input: {
+  readonly workspaceId: string;
+  readonly relationships: readonly { readonly deckId: string; readonly datasetId: string }[];
+}): DeckDatasetReferenceResult<number> {
+  const workspaceId = acceptWorkspaceScopeId(input.workspaceId);
+  if (!workspaceId) return fail("invalid-workspace");
+  if (!evaluateWorkspaceAuthority(workspaceId).ok) return fail("invalid-workspace");
+  const accepted: DeckDatasetReference[] = [];
+  const seen = new Set<string>();
+  for (const relationship of input.relationships) {
+    const deckId = acceptDeckId(relationship.deckId);
+    const datasetId = relationship.datasetId.trim();
+    if (!deckId || datasetId.length === 0) return fail("invalid-dataset");
+    const key = `${deckId}\u0000${datasetId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    accepted.push(Object.freeze({ workspaceId, deckId, datasetId, createdAt: nowIso() }));
+  }
+  const remaining = snapshot.references.filter((reference) => reference.workspaceId !== workspaceId);
+  const committed = commit(Object.freeze({
+    schemaVersion: NEXORA_DECK_DATASET_REFERENCE_SCHEMA_VERSION,
+    references: Object.freeze([...remaining, ...accepted]),
+  }));
+  if (!committed.ok) return committed;
+  return Object.freeze({ ok: true, value: accepted.length, snapshot });
 }
 
 export function forgetWorkspaceDatasetReferences(workspaceIdInput: string): DeckDatasetReferenceResult<null> {

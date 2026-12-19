@@ -18,7 +18,7 @@ export async function GET(): Promise<NextResponse> {
   const listed = await listOwnedHostedWorkspaces(principal);
   logWorkspaceAuthorization({
     route: "workspaces.list",
-    outcome: listed.ok ? "AUTHORIZED" : listed.outcome,
+    outcome: listed.ok ? "AUTHORIZED" : listed.outcome === "CONFLICT" || listed.outcome === "SCHEMA_UNAVAILABLE" ? "UNAVAILABLE" : listed.outcome,
     userId: principal?.userId ?? null,
     workspaceId: null,
   });
@@ -36,15 +36,16 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) return hostedWorkspaceFailure("INVALID");
   if (hostedWorkspaceCreationRejected(body)) return hostedWorkspaceFailure("INVALID");
-  const record = body as { name?: unknown; kind?: unknown };
+  const record = body as { name?: unknown; kind?: unknown; description?: unknown };
   const created = await createHostedWorkspace({
     principal,
     name: record.name,
     kind: record.kind,
+    description: record.description,
   });
   logWorkspaceAuthorization({
     route: "workspaces.create",
-    outcome: created.ok ? "AUTHORIZED" : created.outcome,
+    outcome: created.ok ? "AUTHORIZED" : created.outcome === "CONFLICT" || created.outcome === "SCHEMA_UNAVAILABLE" ? "UNAVAILABLE" : created.outcome,
     userId: principal?.userId ?? null,
     workspaceId: created.ok ? created.value.workspaceId : null,
   });

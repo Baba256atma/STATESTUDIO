@@ -6,11 +6,13 @@
  * partial operation detectable and resumable. It does not own objects or edges.
  */
 
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
+import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination } from "../workspace/workspaceAuthorityFence.ts";
+
 export const canonicalMutationJournalIdentity =
   "NPA-T CANONICAL-DATASET-ENTITY-PIPELINE:1/CanonicalMutationJournal" as const;
 
 export const CANONICAL_MUTATION_JOURNAL_KEY = "nexora.canonical-operation-journal.v1" as const;
-import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination } from "../workspace/workspaceAuthorityFence.ts";
 
 export const CANONICAL_MUTATION_JOURNAL_SCHEMA = 1 as const;
 
@@ -59,7 +61,7 @@ function storage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }

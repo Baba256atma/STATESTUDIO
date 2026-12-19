@@ -4,6 +4,7 @@
  * One registry, keyed by Workspace. This is local durability only.
  * It is not PostgreSQL persistence and it is not the Workspace registry.
  */
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination, retainAuthorizedWorkspaceBuckets } from "../workspace/workspaceAuthorityFence.ts";
 import {
   acceptDeckId,
@@ -81,7 +82,7 @@ function registryStorage(): Storage | null {
   if (storageOverride !== undefined) return storageOverride;
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }
@@ -444,6 +445,74 @@ export function forgetWorkspaceDecks(workspaceIdInput: string): NexoraDeckRegist
   }));
   if (!committed.ok) return committed;
   return Object.freeze({ ok: true, value: null, snapshot: committed.snapshot });
+}
+
+/**
+ * Installs server-authoritative Decks into the account-scoped projection.
+ * Local-only Decks that are absent from the server list are preserved in
+ * nexora.deck.legacy-review.v1 and are not uploaded.
+ * An empty server list does not erase an existing local projection.
+ */
+export function installHostedDeckProjection(input: {
+  readonly workspaceId: string;
+  readonly decks: readonly NexoraDeckRecord[];
+}): NexoraDeckRegistryResult<readonly NexoraDeckRecord[]> {
+  const workspaceId = acceptWorkspaceScopeId(input.workspaceId);
+  if (!workspaceId) return fail("invalid-workspace");
+  const current = bucketOf(workspaceId);
+  if (input.decks.length === 0 && current.decks.length > 0) {
+    return Object.freeze({ ok: true, value: current.decks, snapshot });
+  }
+  const serverIds = new Set(input.decks.map((deck) => deck.deckId));
+  const localOnly = current.decks.filter((deck) => !serverIds.has(deck.deckId));
+  if (localOnly.length > 0) {
+    const storage = registryStorage();
+    if (storage) {
+      try {
+        const previous = storage.getItem("nexora.deck.legacy-review.v1");
+        const parsed = previous ? JSON.parse(previous) as Record<string, NexoraDeckRecord[]> : {};
+        const existing = Array.isArray(parsed[workspaceId]) ? parsed[workspaceId] : [];
+        const merged = [...existing];
+        for (const deck of localOnly) {
+          if (!merged.some((entry) => entry.deckId === deck.deckId)) merged.push(deck);
+        }
+        parsed[workspaceId] = merged;
+        storage.setItem("nexora.deck.legacy-review.v1", JSON.stringify(parsed));
+      } catch {
+        return fail("storage-failed");
+      }
+    }
+  }
+  const accepted: NexoraDeckRecord[] = [];
+  for (const deck of input.decks) {
+    const record = acceptDeckRecord(deck);
+    if (!record || record.workspaceId !== workspaceId) return fail("invalid-deck");
+    accepted.push(record);
+  }
+  if (acceptDeckIdentitySet(accepted) == null) return fail("duplicate-deck");
+  const committed = commit(withBucket(workspaceId, Object.freeze({
+    decks: Object.freeze(accepted),
+    activeDeckId: activeIdFor(accepted, current.activeDeckId),
+  })));
+  if (!committed.ok) return committed;
+  return Object.freeze({ ok: true, value: Object.freeze(accepted), snapshot });
+}
+
+export function upsertDeckProjection(recordInput: NexoraDeckRecord): NexoraDeckRegistryResult<NexoraDeckRecord> {
+  const record = acceptDeckRecord(recordInput);
+  if (!record) return fail("invalid-deck");
+  const current = bucketOf(record.workspaceId);
+  const index = current.decks.findIndex((deck) => deck.deckId === record.deckId);
+  const decks = index < 0
+    ? Object.freeze([...current.decks, record])
+    : Object.freeze(current.decks.map((deck, deckIndex) => (deckIndex === index ? record : deck)));
+  if (acceptDeckIdentitySet(decks) == null) return fail("duplicate-deck");
+  const committed = commit(withBucket(record.workspaceId, Object.freeze({
+    decks,
+    activeDeckId: current.activeDeckId ?? record.deckId,
+  })));
+  if (!committed.ok) return committed;
+  return Object.freeze({ ok: true, value: record, snapshot });
 }
 
 export function setDeckRegistryStorageForTests(storage: Storage | null): void {

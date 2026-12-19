@@ -85,13 +85,13 @@ test("a company workspace does not receive demo bodies or demo CSV", () => {
   assert.equal(listCsvRealDataImports(company.workspaceId).some((entry) => entry.importId.startsWith("demo-profile:")), false);
 });
 
-test("an explicit demo clears a stale hosted company selection", () => {
+test("historical demo profile storage does not block hosted company hydration", () => {
   const company = createManagerWorkspace({ name: "Hosted Company", kind: "BUSINESS" });
   assert.ok(company);
   rememberHostedWorkspaceSelection(company.workspaceId);
   openManufacturingDemo();
   assert.equal(readStoredHostedWorkspaceSelection(), company.workspaceId);
-  assert.equal(hostedWorkspaceSelectionForHydration(readStoredHostedWorkspaceSelection()), null);
+  assert.equal(hostedWorkspaceSelectionForHydration(readStoredHostedWorkspaceSelection()), company.workspaceId);
   assert.equal(getActiveWorkspaceId(), DEMO_WORKSPACE_ID);
   assert.equal(readActiveDemoProfile(), "manufacturing");
   resetDemoProfileForTests();

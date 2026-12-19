@@ -4,6 +4,7 @@
  */
 
 import { devDiagnosticLog } from "../runtime/diagnosticSwitch.ts";
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import type { WorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 
 export const WORKSPACE_OKR_VERSION = "DS-5:1" as const;
@@ -178,7 +179,7 @@ function freezeKeyResult(keyResult: WorkspaceKeyResult): WorkspaceKeyResult {
 function readObjectiveStorage(): WorkspaceObjectiveStore {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(OBJECTIVE_STORAGE_KEY);
+    const raw = readNexoraBusinessStorage()?.getItem(OBJECTIVE_STORAGE_KEY) ?? null;
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
@@ -191,7 +192,7 @@ function readObjectiveStorage(): WorkspaceObjectiveStore {
 function readKeyResultStorage(): WorkspaceKeyResultStore {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(KEY_RESULT_STORAGE_KEY);
+    const raw = readNexoraBusinessStorage()?.getItem(KEY_RESULT_STORAGE_KEY) ?? null;
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
@@ -204,7 +205,7 @@ function readKeyResultStorage(): WorkspaceKeyResultStore {
 function writeObjectiveStorage(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(OBJECTIVE_STORAGE_KEY, JSON.stringify(workspaceObjectiveStore));
+    readNexoraBusinessStorage()?.setItem(OBJECTIVE_STORAGE_KEY, JSON.stringify(workspaceObjectiveStore));
   } catch {
     // Objective records remain available in-memory if storage is unavailable.
   }
@@ -213,7 +214,7 @@ function writeObjectiveStorage(): void {
 function writeKeyResultStorage(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(KEY_RESULT_STORAGE_KEY, JSON.stringify(workspaceKeyResultStore));
+    readNexoraBusinessStorage()?.setItem(KEY_RESULT_STORAGE_KEY, JSON.stringify(workspaceKeyResultStore));
   } catch {
     // Key result records remain available in-memory if storage is unavailable.
   }

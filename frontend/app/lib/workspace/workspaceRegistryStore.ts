@@ -1,4 +1,5 @@
 import { requireWorkspaceMutationCoordination } from "./workspaceAuthorityFence.ts";
+import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { forgetWorkspaceDatasetReferences } from "../deck/nexoraDeckDatasetReferenceRegistry.ts";
 import { forgetWorkspaceDecks } from "../deck/nexoraDeckRegistry.ts";
 import { forgetWorkspaceSavedScenes } from "../scene-org/sceneOrgSavedSceneDurability.ts";
@@ -122,7 +123,7 @@ function emitWorkspaceRegistryChange(): void {
 function registryStorage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return readNexoraBusinessStorage();
   } catch {
     return null;
   }
