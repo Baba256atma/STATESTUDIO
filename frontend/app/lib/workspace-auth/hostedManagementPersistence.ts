@@ -253,6 +253,27 @@ export async function ensureHostedExecutiveDeck(input: {
   return readHostedDeck(input.workspaceId, NEXORA_EXECUTIVE_DECK_ID);
 }
 
+/**
+ * Authorized first-access initialization for an eligible hosted Workspace.
+ * Does not overwrite an existing Executive row. Incompatible identity conflicts.
+ */
+export async function initializeHostedExecutiveDeck(input: {
+  readonly workspaceId: string;
+  readonly actorUserId: string;
+  readonly createdAt: string;
+}): Promise<HostedManagementResult<HostedDeckRecord>> {
+  if (!(await hostedManagementSchemaPresent())) return Object.freeze({ ok: false, outcome: "SCHEMA_UNAVAILABLE" });
+  const existing = await readHostedDeck(input.workspaceId, NEXORA_EXECUTIVE_DECK_ID);
+  if (existing) {
+    if (existing.kind !== "EXECUTIVE") return Object.freeze({ ok: false, outcome: "CONFLICT" });
+    return Object.freeze({ ok: true, value: existing });
+  }
+  const created = await ensureHostedExecutiveDeck(input);
+  if (!created) return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
+  if (created.kind !== "EXECUTIVE") return Object.freeze({ ok: false, outcome: "CONFLICT" });
+  return Object.freeze({ ok: true, value: created });
+}
+
 async function insertHostedDeckOn(db: HostedSql, input: {
   readonly workspaceId: string;
   readonly deckId: string;

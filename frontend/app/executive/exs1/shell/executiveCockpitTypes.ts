@@ -51,7 +51,8 @@ export type ExecutiveContextSnapshot = {
   readonly theme: ExecutiveThemeMode;
   readonly liveStatus: string;
   /** Context Data presentation tone. Must not overstate live connectivity. */
-  readonly liveStatusKind?: "local" | "imported" | "live" | "limited" | "stale";
+  readonly liveStatusKind?: "local" | "imported" | "live" | "limited" | "stale" | "hosted" | "connecting" | "unavailable" | "session-expired" | "checking";
+  readonly liveStatusTitle?: string;
 };
 
 export type ExecutiveFloatingPanelKind =

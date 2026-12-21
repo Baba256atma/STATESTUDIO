@@ -27,7 +27,7 @@ function dataError(error: HostedManagerDataError): NextResponse {
     ? 503
     : error.code === "pending_not_found" || error.code === "source_not_found"
       ? 404
-      : error.code === "stale_revision"
+      : error.code === "stale_revision" || error.code === "source_conflict"
         ? 409
         : 400;
   return NextResponse.json({ error: error.code }, { status });

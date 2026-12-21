@@ -74,11 +74,14 @@ function dataStatusColor(
 ): string {
   switch (kind) {
     case "live":
+    case "hosted":
       return cockpit.success;
     case "imported":
       return cockpit.accent;
     case "limited":
     case "stale":
+    case "unavailable":
+    case "session-expired":
       return cockpit.warning;
     default:
       return cockpit.muted;
@@ -257,7 +260,7 @@ export function ExecutiveContextBar({
         data-testid="executive-live-status"
         data-exs1-compat="exs1-data-status"
         data-data-status-kind={context.liveStatusKind ?? "local"}
-        title={environmentTitle(context.liveStatusKind)}
+        title={context.liveStatusTitle ?? environmentTitle(context.liveStatusKind)}
         style={{
           display: "flex",
           alignItems: "center",
@@ -310,6 +313,10 @@ function environmentTitle(kind: ExecutiveContextSnapshot["liveStatusKind"]): str
   if (kind === "live") return "A live data source is active. This does not confirm that every record is hosted.";
   if (kind === "limited") return "Data is available with unresolved items.";
   if (kind === "stale") return "The active data source needs review.";
+  if (kind === "hosted") return "Hosted workspace. Some features are stored in this browser.";
+  if (kind === "connecting" || kind === "checking") return "Checking where this workspace is stored.";
+  if (kind === "unavailable") return "Hosted workspace. The database connection is unavailable. Some features are stored in this browser.";
+  if (kind === "session-expired") return "Hosted workspace. Sign in again to continue. Some features are stored in this browser.";
   return "Data is stored in this browser.";
 }
 

@@ -13,6 +13,7 @@ import {
   createHostedDeckId,
   hostedManagementSchemaPresent,
   hostedOperationHash,
+  initializeHostedExecutiveDeck,
   insertHostedDeck,
   insertHostedDeckWithReceipt,
   listHostedDeckDatasets,
@@ -51,6 +52,23 @@ export async function listAuthorizedHostedDecks(input: {
   if (!authorized.ok) return authorized;
   try {
     return Object.freeze({ ok: true, value: await listHostedDecks(input.workspaceId) });
+  } catch {
+    return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
+  }
+}
+
+export async function initializeAuthorizedHostedExecutiveDeck(input: {
+  readonly principal: NexoraPrincipal | null;
+  readonly workspaceId: string;
+}): Promise<HostedManagementResult<HostedDeckRecord>> {
+  const authorized = await ready(input);
+  if (!authorized.ok) return authorized;
+  try {
+    return await initializeHostedExecutiveDeck({
+      workspaceId: input.workspaceId,
+      actorUserId: authorized.value.actorUserId,
+      createdAt: new Date().toISOString(),
+    });
   } catch {
     return Object.freeze({ ok: false, outcome: "UNAVAILABLE" });
   }

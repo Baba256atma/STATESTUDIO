@@ -118,10 +118,12 @@ test("hosted manager data is workspace-owned, temporary, and server-authoritativ
     assert.equal(await hostedDatabaseContainsText(RAW), false);
     assert.equal(await hostedDatabaseContainsText("4242"), true);
     assert.equal(await hostedDatabaseContainsText("1000"), true);
-    await assert.rejects(
-      () => acceptHostedPendingCsv({ workspaceId: companyA.workspaceId, pendingId: pending.pendingId }),
-      /pending_not_found/,
-    );
+    const samePendingReplay = await acceptHostedPendingCsv({
+      workspaceId: companyA.workspaceId,
+      pendingId: pending.pendingId,
+    });
+    assert.equal(samePendingReplay.sources.length, 1);
+    assert.equal(samePendingReplay.sources[0]?.sourceContextId, accepted.sources[0]?.sourceContextId);
     const duplicate = await createHostedPendingCsv({
       workspaceId: companyA.workspaceId,
       fileName: "orders.csv",
@@ -132,7 +134,8 @@ test("hosted manager data is workspace-owned, temporary, and server-authoritativ
       pendingId: duplicate.pendingId,
       mapping: updateCsvColumnMapping(duplicate.prepared.mapping, 2, null),
     });
-    assert.equal(replay.sources.length, 1);
+    assert.equal(replay.sources.length, 2);
+    assert.notEqual(replay.sources[0]?.sourceContextId, replay.sources[1]?.sourceContextId);
     assert.equal(await hostedPendingRawPresent(companyA.workspaceId, duplicate.pendingId), false);
     const anonymous = await postPending(companyA.workspaceId, {
       fileName: "orders.csv",
@@ -144,7 +147,7 @@ test("hosted manager data is workspace-owned, temporary, and server-authoritativ
     assert.equal(ownershipShaped({ accountId: "acct" }), true);
     assert.equal(ownershipShaped({ fileName: "orders.csv", csvText: "a\n" }), false);
     const again = await readHostedManagerDataSnapshot(companyA.workspaceId);
-    assert.equal(again.sources.length, 1);
+    assert.equal(again.sources.length, 2);
 
     const projectPending = await createHostedPendingCsv({
       workspaceId: projectA.workspaceId,
@@ -177,7 +180,7 @@ test("hosted manager data is workspace-owned, temporary, and server-authoritativ
       () => removeHostedDataSource(companyB.workspaceId, companyOnly.sources[0]!.sourceContextId),
       /source_not_found/,
     );
-    assert.equal((await readHostedManagerDataSnapshot(companyA.workspaceId)).sources.length, 1);
+    assert.equal((await readHostedManagerDataSnapshot(companyA.workspaceId)).sources.length, 2);
 
     const companyProjection = projectHostedWorkspace(companyA);
     assert.equal(selectAuthorizedHostedWorkspace(companyProjection, [companyProjection]), true);
@@ -212,7 +215,9 @@ test("hosted manager data is workspace-owned, temporary, and server-authoritativ
     assert.equal(llm.includes("csvText"), false);
     assert.equal(listCsvPublishedKpiObservations().some((entry) => entry.workspaceId === companyA.workspaceId), true);
 
-    await removeHostedDataSource(companyA.workspaceId, companyOnly.sources[0]!.sourceContextId);
+    for (const source of companyOnly.sources) {
+      await removeHostedDataSource(companyA.workspaceId, source.sourceContextId);
+    }
     const removed = await readHostedManagerDataSnapshot(companyA.workspaceId);
     assert.equal(removed.sources.length, 0);
     applyHostedManagerSnapshot(companyA.workspaceId, removed.sources, "2026-10-15T00:00:00.000Z");

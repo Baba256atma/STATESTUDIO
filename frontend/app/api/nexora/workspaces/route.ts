@@ -36,12 +36,16 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) return hostedWorkspaceFailure("INVALID");
   if (hostedWorkspaceCreationRejected(body)) return hostedWorkspaceFailure("INVALID");
-  const record = body as { name?: unknown; kind?: unknown; description?: unknown };
+  const record = body as { name?: unknown; kind?: unknown; description?: unknown; operationId?: unknown };
+  if (typeof record.operationId !== "string" || record.operationId.trim().length === 0) {
+    return hostedWorkspaceFailure("INVALID");
+  }
   const created = await createHostedWorkspace({
     principal,
     name: record.name,
     kind: record.kind,
     description: record.description,
+    operationId: record.operationId,
   });
   logWorkspaceAuthorization({
     route: "workspaces.create",

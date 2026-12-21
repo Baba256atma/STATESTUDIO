@@ -133,7 +133,7 @@ function namedFileSource(workspaceId: string, utterance: string):
   | { kind: "missing"; fileName: string }
   | { kind: "ambiguous"; fileName: string } {
   if ((utterance.match(/csv:[^\s,;]+/g) ?? []).length > 0) return { kind: "absent" };
-  const fileName = utterance.match(/([a-z0-9._-]+\.csv)/i)?.[1] ?? null;
+  const fileName = utterance.match(/([^\s\\/]+\.csv)/i)?.[1] ?? null;
   if (!fileName) return { kind: "absent" };
   const matches = listCsvRealDataImports(workspaceId).filter((source) =>
     source.prepared.fileName.toLowerCase() === fileName.toLowerCase());

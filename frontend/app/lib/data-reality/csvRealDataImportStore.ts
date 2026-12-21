@@ -18,7 +18,7 @@ import type {
   CsvPreparedImport,
   CsvVerticalSliceInput,
 } from "./csvRealDataVerticalSlice.ts";
-import { csvCanonicalSourceContextId } from "./csvRealDataVerticalSlice.ts";
+import { csvCanonicalSourceContextId, csvCanonicalSourceContextIdFromImport } from "./csvRealDataVerticalSlice.ts";
 import { MONTHLY_OPERATING_COST_KPI_ID } from "./demo/executiveOperationsKPIDefinitions.ts";
 
 export type CsvReimportMode = "new" | "replace" | "cancel";
@@ -77,7 +77,8 @@ export type SaveCsvImportCandidateResult = Readonly<{
   existing: CsvImportCandidate | null;
 }>;
 
-export function csvImportCandidateId(workspaceId: WorkspaceId, fileName: string): string {
+export function csvImportCandidateId(workspaceId: WorkspaceId, fileName: string, importId?: string): string {
+  if (importId && importId.trim()) return csvCanonicalSourceContextIdFromImport(workspaceId, importId);
   return csvCanonicalSourceContextId(workspaceId, fileName);
 }
 

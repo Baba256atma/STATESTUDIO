@@ -37,7 +37,7 @@ import {
   type NexoraMVPIntelligenceAction,
   type ScopedAdvisorRecord,
 } from "@/app/lib/nex-mvp/nexoraMVPExecutiveIntelligence";
-import { projectNexoraExecutiveDataStatus } from "@/app/lib/nex-mvp/nexoraMVPExecutiveDataStatus";
+import { projectNexoraExecutiveDataStatus, projectNexoraExecutiveStorageStatus } from "@/app/lib/nex-mvp/nexoraMVPExecutiveDataStatus";
 import { nexoraManagerMvpReleaseBaselineIdentity } from "@/app/lib/nex-mvp/nexoraManagerMvpReleaseBaseline";
 import { classifyDeckStageParticipant, type StageInventoryMember } from "@/app/lib/nex-mvp/nexoraMvpComposedPopulation";
 import type { NexoraMVPDataRealityDatasetScenario } from "@/app/lib/nex-mvp/nexoraMVPDataRealityStageBridge";
@@ -2981,6 +2981,25 @@ export function NexoraExecutiveShell({
     ],
   );
 
+  const storageStatus = useMemo(
+    () =>
+      projectNexoraExecutiveStorageStatus({
+        hostedWorkspace: deploymentMode === "hosted" && (
+          hostedWorkspaceStatus === "unavailable"
+          || session.authenticated
+          || isCustomerHostedWorkspaceId(dataWorkspaceId)
+        ),
+        hydrating: deploymentMode === "hosted" && !workspaceAuthorityReady && hostedWorkspaceStatus !== "unavailable",
+        sessionExpired: hostedSessionWatch.state === "expired",
+        connectionUnavailable:
+          hostedWorkspaceStatus === "unavailable"
+          || hostedDeckStatus === "unavailable"
+          || hostedSessionWatch.state === "unavailable",
+        datasetStatus: dataStatus,
+      }),
+    [dataStatus, dataWorkspaceId, deploymentMode, hostedDeckStatus, hostedSessionWatch.state, hostedWorkspaceStatus, session.authenticated, workspaceAuthorityReady],
+  );
+
   const context = useMemo(
     () => ({
       company: DEFAULT_CONTEXT.company,
@@ -2988,10 +3007,11 @@ export function NexoraExecutiveShell({
       pack: workspaceLabel,
       lens: timelineLens,
       theme,
-      liveStatus: dataStatus.label,
-      liveStatusKind: dataStatus.kind,
+      liveStatus: storageStatus.label,
+      liveStatusKind: storageStatus.kind,
+      liveStatusTitle: storageStatus.title,
     }),
-    [dataStatus, theme, timelineLens, workspaceLabel],
+    [storageStatus, theme, timelineLens, workspaceLabel],
   );
 
   const syncExecutiveContextFromRuntime = useCallback(

@@ -14,6 +14,7 @@ import {
   buildCsvMappingReview,
   csvMappingRole,
   csvTextFromStoredParse,
+  csvCanonicalSourceContextIdFromImport,
   parseCsvDeterministically,
   prepareCsvRealDataImport,
   type CsvMappingReview,
@@ -35,6 +36,7 @@ export type HostedManagerDataErrorCode =
   | "field_limit_exceeded"
   | "pending_not_found"
   | "source_not_found"
+  | "source_conflict"
   | "stale_revision"
   | "data_store_unavailable";
 
@@ -226,15 +228,15 @@ export async function createHostedPendingCsv(input: {
     if (invalid) throw new HostedManagerDataError(invalid);
     const now = input.now ?? new Date();
     const pendingId = newId("pnd");
-    const importId = newId("imp");
     const createdAt = now.toISOString();
     const expiresAt = new Date(now.getTime() + HOSTED_PENDING_TTL_MS).toISOString();
     const prepared = prepareOwned({
       workspaceId: input.workspaceId,
       fileName,
       csvText: input.csvText,
-      importId,
+      importId: pendingId,
       importedAt: createdAt,
+      sourceContextId: csvCanonicalSourceContextIdFromImport(input.workspaceId as WorkspaceId, pendingId),
     });
     const db = await hostedWorkspaceDatabase();
     await db.query(
@@ -277,6 +279,7 @@ export async function readHostedPendingCsv(workspaceId: string, pendingId: strin
       csvText: row.csv_text,
       importId: pendingId,
       importedAt: stamp(row.created_at),
+      sourceContextId: csvCanonicalSourceContextIdFromImport(workspaceId as WorkspaceId, pendingId),
     });
     return Object.freeze({
       pendingId: row.pending_id,
@@ -323,30 +326,41 @@ export async function acceptHostedPendingCsv(input: {
         [input.workspaceId, input.pendingId],
       );
       const row = pending.rows[0];
-      if (!row) throw new HostedManagerDataError("pending_not_found");
+      if (!row) {
+        const replay = await tx.query<{ source_id: string }>(
+          `SELECT source_id FROM hosted_data_source WHERE workspace_id = $1 AND import_id = $2`,
+          [input.workspaceId, input.pendingId],
+        );
+        if (replay.rows[0]) return;
+        throw new HostedManagerDataError("pending_not_found");
+      }
       const parsed = parseCsvDeterministically(row.csv_text);
       const mapping = mappingFromClient(input.mapping, parsed.columns.length);
+      const sourceId = csvCanonicalSourceContextIdFromImport(input.workspaceId as WorkspaceId, input.pendingId);
       const prepared = prepareOwned({
         workspaceId: input.workspaceId,
         fileName: row.file_name,
         csvText: row.csv_text,
         importId: input.pendingId,
         importedAt: stamp(row.created_at),
+        sourceContextId: sourceId,
         mapping,
       });
       if (!prepared.ready) throw new HostedManagerDataError("invalid_csv");
       const accepted = acceptedPrepared(prepared);
-      const sourceId = accepted.sourceContextId;
-      const existing = await tx.query<{ source_id: string }>(
-        `SELECT source_id FROM hosted_data_source WHERE workspace_id = $1 AND source_id = $2`,
+      const existing = await tx.query<{ source_id: string; import_id: string }>(
+        `SELECT source_id, import_id FROM hosted_data_source WHERE workspace_id = $1 AND source_id = $2`,
         [input.workspaceId, sourceId],
       );
-      if (existing.rows.length > 0) {
-        await tx.query(
-          `DELETE FROM hosted_pending_csv WHERE workspace_id = $1 AND pending_id = $2`,
-          [input.workspaceId, input.pendingId],
-        );
-        return;
+      if (existing.rows[0]) {
+        if (existing.rows[0].import_id === input.pendingId) {
+          await tx.query(
+            `DELETE FROM hosted_pending_csv WHERE workspace_id = $1 AND pending_id = $2`,
+            [input.workspaceId, input.pendingId],
+          );
+          return;
+        }
+        throw new HostedManagerDataError("source_conflict");
       }
       const acceptedAt = now.toISOString();
       await tx.query(

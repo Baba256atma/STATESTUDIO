@@ -5,7 +5,7 @@
 
 import { installHostedWorkspaceDatasetReferences } from "../deck/nexoraDeckDatasetReferenceRegistry.ts";
 import { installHostedDeckProjection, upsertDeckProjection } from "../deck/nexoraDeckRegistry.ts";
-import type { NexoraDeckRecord } from "../deck/nexoraDeckIdentityContract.ts";
+import { NEXORA_EXECUTIVE_DECK_ID, type NexoraDeckRecord } from "../deck/nexoraDeckIdentityContract.ts";
 import { hostedAccountStorageUserId, nexoraAccountStorageGeneration } from "./hostedAccountStorage.ts";
 import { hostedResponseStillCurrent } from "./hostedStaleResponse.ts";
 import type { HostedDeckDatasetLink, HostedDeckRecord } from "./hostedManagementPersistence.ts";
@@ -78,13 +78,58 @@ export async function hydrateHostedDecks(input: {
   if (!body || !Array.isArray(body.decks)) return "unavailable";
   const relationships = relationshipLinks(body.relationships, input.workspaceId);
   if (relationships === "malformed") return "unavailable";
-  installHostedDeckProjection({ workspaceId: input.workspaceId, decks: (body.decks as HostedDeckRecord[]).map(deckProjection) });
+  const decks = body.decks as HostedDeckRecord[];
+  installHostedDeckProjection({ workspaceId: input.workspaceId, decks: decks.map(deckProjection) });
   if (relationships !== "missing") {
     installHostedWorkspaceDatasetReferences({
       workspaceId: input.workspaceId,
       relationships: relationships.map((link) => ({ deckId: link.deckId, datasetId: link.sourceId })),
     });
   }
+  if (!decks.some((deck) => deck.deckId === NEXORA_EXECUTIVE_DECK_ID)) {
+    const initialized = await initializeHostedExecutiveDeckFromBrowser(input);
+    if (initialized === "stale") return "stale";
+    if (initialized !== "installed") return initialized;
+  }
+  return "installed";
+}
+
+async function initializeHostedExecutiveDeckFromBrowser(input: {
+  readonly workspaceId: string;
+  readonly generation: number;
+  readonly currentWorkspaceId?: () => string;
+}): Promise<"installed" | "stale" | "unavailable" | "schema-unavailable"> {
+  const userId = hostedAccountStorageUserId();
+  const liveWorkspaceId = () => input.currentWorkspaceId?.() ?? input.workspaceId;
+  const response = await fetch(`/api/nexora/workspaces/${encodeURIComponent(input.workspaceId)}/decks/executive`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!hostedResponseStillCurrent({
+    startedGeneration: input.generation,
+    currentGeneration: nexoraAccountStorageGeneration(),
+    startedWorkspaceId: input.workspaceId,
+    currentWorkspaceId: liveWorkspaceId(),
+    startedUserId: userId,
+    currentUserId: hostedAccountStorageUserId(),
+  })) return "stale";
+  if (response.status === 503) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    return body?.error === "management_schema_unavailable" ? "schema-unavailable" : "unavailable";
+  }
+  if (!response.ok) return "unavailable";
+  const body = await response.json().catch(() => null) as { deck?: HostedDeckRecord } | null;
+  if (!hostedResponseStillCurrent({
+    startedGeneration: input.generation,
+    currentGeneration: nexoraAccountStorageGeneration(),
+    startedWorkspaceId: input.workspaceId,
+    currentWorkspaceId: liveWorkspaceId(),
+    startedUserId: userId,
+    currentUserId: hostedAccountStorageUserId(),
+  })) return "stale";
+  if (!body?.deck) return "unavailable";
+  upsertDeckProjection(deckProjection(body.deck));
   return "installed";
 }
 

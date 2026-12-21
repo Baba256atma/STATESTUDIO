@@ -187,7 +187,7 @@ function prepared(utterance: string): string {
 }
 
 function hasCsvOrLibraryTarget(query: string): boolean {
-  const withoutFilenames = query.replace(/[a-z0-9._-]+\.csv\b/g, " ");
+  const withoutFilenames = query.replace(/[^\s\\/]+\.csv\b/gi, " ");
   return /\b(?:data library|csv(?:s|\s+files?|\s+file names?|\s+sources?)?|data sources?|uploaded files?|imported files?|data files?)\b/.test(withoutFilenames);
 }
 
@@ -376,7 +376,7 @@ export function classifyAdvisorDataConversation(utterance: string): AdvisorDataC
   if (/\b(?:values?|range|rows?|average|minimum|maximum|how many rows)\b/.test(query) && !/\bhow many csv\b/.test(query)) {
     return "field-values";
   }
-  if (/[a-z0-9._-]+\.csv/.test(query) && !isDataLibraryInventoryRequest(query)) return "specific-source";
+  if (/[^\s\\/]+\.csv/i.test(query) && !isDataLibraryInventoryRequest(query)) return "specific-source";
   if (isDataLibraryInventoryRequest(query)) return "inventory";
   return null;
 }
@@ -681,7 +681,7 @@ function resolveActiveCsv(
   query: string,
   dialogue: AdvisorDataDialogue,
 ): AdvisorDataSource | null {
-  const named = query.match(/([a-z0-9._-]+\.csv)/i)?.[1];
+  const named = query.match(/([^\s\\/]+\.csv)/i)?.[1];
   if (named) {
     const found = findSourcesByLabel(context, named);
     if (found.length === 1) return found[0] ?? null;
@@ -1620,7 +1620,7 @@ export function answerAdvisorDataInquiry(input: Readonly<{
     }
   }
 
-  const namedFile = query.match(/([a-z0-9._-]+\.csv)/i)?.[1]
+  const namedFile = query.match(/([^\s\\/]+\.csv)/i)?.[1]
     ?? (/\b(?:that file|this (?:csv|file|source)|the file we were discussing|this source)\b/.test(query) ? sourceById(context, dialogue.sourceContextId)?.label ?? activeCsv?.label ?? null : null);
   const fileSources = namedFile ? findSourcesByLabel(context, namedFile.replace(/ file$/, "")) : [];
   const exactNamed = namedFile

@@ -249,6 +249,16 @@ export function csvCanonicalSourceContextId(
   return explicitSourceContextId ?? `csv:${workspaceId}:${normalizeColumnName(fileName).replace(/ /g, "-")}`;
 }
 
+/** New Dataset identity. Independent of display filename and ASCII slug collapse. */
+export function csvCanonicalSourceContextIdFromImport(
+  workspaceId: WorkspaceId,
+  importId: string,
+): string {
+  const token = importId.trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!token) throw new Error("invalid_import_identity");
+  return `csv:${workspaceId}:${token}`;
+}
+
 function parseCell(raw: string): CsvCellValue {
   const value = raw.trim();
   if (value.length === 0) return null;

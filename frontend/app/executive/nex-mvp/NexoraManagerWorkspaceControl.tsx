@@ -771,6 +771,8 @@ export function NexoraManagerWorkspaceControl({
   const [draftName, setDraftName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
+  const createOperationIdRef = useRef<string | null>(null);
+  const createInFlightRef = useRef(false);
   const [deletionWorkspaceId, setDeletionWorkspaceId] = useState<string | null>(null);
   const [deletionOperationId, setDeletionOperationId] = useState<string | null>(null);
   const [deletionAcknowledged, setDeletionAcknowledged] = useState(false);
@@ -846,6 +848,8 @@ export function NexoraManagerWorkspaceControl({
     setDraftName("");
     setDraftDescription("");
     setFailure(null);
+    createOperationIdRef.current = null;
+    createInFlightRef.current = false;
     setConfirmingReset(false);
   };
 
@@ -915,24 +919,55 @@ export function NexoraManagerWorkspaceControl({
       const kind = draftKind;
       const name = draftName;
       const description = draftDescription;
-      void fetch("/api/nexora/workspaces", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, kind, description }),
-      }).then(async (response) => {
-        const body = await response.json().catch(() => null) as { workspace?: HostedWorkspaceProjection; error?: string } | null;
-        if (!response.ok || !body?.workspace) {
-          setFailure(body?.error === "workspace_unavailable" || body?.error === "management_schema_unavailable"
-            ? "Your workspace is temporarily unavailable. Please try again."
-            : "That workspace could not be created.");
-          return;
+      if (createInFlightRef.current) return;
+      createInFlightRef.current = true;
+      if (!createOperationIdRef.current) {
+        createOperationIdRef.current = `wscreate_${crypto.randomUUID().replace(/-/g, "")}`;
+      }
+      const operationId = createOperationIdRef.current;
+      const startedUserId = session.userId;
+      setFailure("Saving...");
+      const submit = async (attempt: number): Promise<void> => {
+        try {
+          const response = await fetch("/api/nexora/workspaces", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name, kind, description, operationId }),
+          });
+          if (session.userId !== startedUserId) {
+            setFailure("Please review the latest version.");
+            return;
+          }
+          const body = await response.json().catch(() => null) as { workspace?: HostedWorkspaceProjection; error?: string } | null;
+          if (response.status === 401) {
+            setFailure("Please sign in again.");
+            return;
+          }
+          if (response.status === 409) {
+            setFailure("This Workspace was updated in another session. Please review the latest version.");
+            return;
+          }
+          if (!response.ok || !body?.workspace) {
+            setFailure(body?.error === "workspace_unavailable" || body?.error === "management_schema_unavailable"
+              ? "Your workspace is temporarily unavailable. Please try again."
+              : "That workspace could not be created.");
+            return;
+          }
+          const created = body.workspace as HostedWorkspaceProjection;
+          setAccountWorkspaces((current) => current.some((entry) => entry.workspaceId === created.workspaceId) ? current : [...current, created]);
+          selectAuthorizedHostedWorkspace(created, [...accountWorkspaces, created]);
+          close();
+        } catch {
+          if (attempt < 1) {
+            setFailure("Connection interrupted. Checking whether your Workspace was created.");
+            await submit(attempt + 1);
+            return;
+          }
+          setFailure("We could not confirm whether your changes were saved. Retry safely.");
         }
-        const created = body.workspace as HostedWorkspaceProjection;
-        setAccountWorkspaces((current) => [...current, created]);
-        selectAuthorizedHostedWorkspace(created, [...accountWorkspaces, created]);
-        close();
-      }).catch(() => {
-        setFailure("Your workspace is temporarily unavailable. Please try again.");
+      };
+      void submit(0).finally(() => {
+        createInFlightRef.current = false;
       });
       return;
     }

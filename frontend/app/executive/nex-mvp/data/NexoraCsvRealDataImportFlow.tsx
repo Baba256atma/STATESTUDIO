@@ -4,6 +4,7 @@ import React from "react";
 
 import {
   CSV_MAPPING_TARGETS,
+  csvCanonicalSourceContextIdFromImport,
   parseCsvDeterministically,
   prepareCsvRealDataImport,
   suggestCsvColumnMappings,
@@ -254,7 +255,9 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
   const persist = React.useCallback((next: FlowModel) => {
     if (props.serverOwned) return;
     if (!next.input || next.status === "idle" || next.status === "completed") return;
-    const candidateId = replacement?.sourceContextId ?? csvImportCandidateId(props.workspaceId, next.input.fileName);
+    const candidateId = replacement?.sourceContextId
+      ?? next.input.sourceContextId
+      ?? csvImportCandidateId(props.workspaceId, next.input.fileName, next.input.importId);
     const result = saveCsvImportCandidate(Object.freeze({
       workspaceId: props.workspaceId,
       candidateId,
@@ -336,22 +339,20 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
       return;
     }
     const activeReplacement = adopted ?? replacement;
-    const candidateId = activeReplacement?.sourceContextId ?? csvImportCandidateId(props.workspaceId, file.name);
+    const importedAt = new Date().toISOString();
+    const observedAt = new Date(file.lastModified || Date.now()).toISOString();
+    const importId = buildImportId(file, props.workspaceId, importedAt);
+    const sourceContextId = activeReplacement?.sourceContextId
+      ?? csvCanonicalSourceContextIdFromImport(props.workspaceId, importId);
+    const candidateId = sourceContextId;
     const occupant = getCsvImportCandidate(props.workspaceId, candidateId);
-    const currentId = flowRef.current.input ? (replacement?.sourceContextId ?? csvImportCandidateId(props.workspaceId, flowRef.current.input.fileName)) : null;
+    const currentId = flowRef.current.input
+      ? (replacement?.sourceContextId ?? flowRef.current.input.sourceContextId ?? csvImportCandidateId(props.workspaceId, flowRef.current.input.fileName, flowRef.current.input.importId))
+      : null;
     if (occupant && currentId !== candidateId) {
       dispatch({ type: "error", message: "A pending source with this filename already exists." });
       return;
     }
-    const committed = getCsvRealDataImport(props.workspaceId, candidateId);
-    if (committed && !activeReplacement) {
-      pendingFileRef.current = file;
-      dispatch({ type: "committed-exists", source: committed });
-      return;
-    }
-    const importedAt = new Date().toISOString();
-    const observedAt = new Date(file.lastModified || Date.now()).toISOString();
-    const importId = buildImportId(file, props.workspaceId, importedAt);
     const csvText = await file.text();
     const input: CsvVerticalSliceInput = Object.freeze({
       workspaceId: props.workspaceId,
@@ -361,7 +362,7 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
       importId,
       importedAt,
       observedAt,
-      ...(props.replacementSource ? { sourceContextId: props.replacementSource.sourceContextId } : activeReplacement ? { sourceContextId: activeReplacement.sourceContextId } : {}),
+      sourceContextId,
     });
     dispatch({ type: "selected", input });
     dispatch({ type: "parsing" });
@@ -457,9 +458,12 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
         props.onCompleted?.(current);
       }).catch((error: unknown) => {
         if (!stillCurrent()) return;
-        dispatch({ type: "error", message: error instanceof Error && error.message.includes("no longer available")
-          ? error.message
-          : "Import was not committed; previous Runtime truth is unchanged." });
+        const code = error instanceof Error ? error.message : "";
+        dispatch({ type: "error", message: code.includes("no longer available")
+          ? code
+          : code === "source_conflict"
+            ? "This import conflicts with an existing Dataset identity. The previous Dataset was not replaced."
+            : "Import was not committed; previous Runtime truth is unchanged." });
       });
       return;
     }
@@ -533,7 +537,8 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
       return;
     }
     const candidateId = replacement?.sourceContextId
-      ?? (flowRef.current.input ? csvImportCandidateId(props.workspaceId, flowRef.current.input.fileName) : null);
+      ?? flowRef.current.input?.sourceContextId
+      ?? (flowRef.current.input ? csvImportCandidateId(props.workspaceId, flowRef.current.input.fileName, flowRef.current.input.importId) : null);
     const pendingId = hostedPendingIdRef.current;
     if (props.serverOwned && pendingId) {
       hostedPendingIdRef.current = null;
