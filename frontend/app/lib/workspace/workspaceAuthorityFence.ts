@@ -195,20 +195,24 @@ async function enterFrame<T>(
   mutation: () => T | Promise<T>,
 ): Promise<T> {
   if (frame && frame.depth > 0) {
-    frame.depth += 1;
+    const owner = frame;
+    owner.depth += 1;
     try {
       return await mutation();
     } finally {
-      if (frame) frame.depth -= 1;
+      // A nested callback can finish after its owner has already released the
+      // frame. That late exit must not decrement a newer mutation's frame.
+      if (frame === owner) owner.depth -= 1;
     }
   }
-  frame = next;
+  const owner = next;
+  frame = owner;
   try {
     await certificationHold();
     consumeCertificationFault();
     return await mutation();
   } finally {
-    frame = null;
+    if (frame === owner) frame = null;
   }
 }
 

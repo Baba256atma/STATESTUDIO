@@ -167,7 +167,7 @@ export function NexoraStageDataObjectInspection({
           <span style={{ display: "block" }}>{dataObject.decisionDomain.provenance} · {dataObject.decisionDomain.lifecycleStatus}</span>
           <span style={{ display: "block" }}>Related: {dataObject.decisionDomain.related.join(", ") || "none"}</span>
           {dataObject.decisionDomain.lifecycleStatus !== "ARCHIVED" && dataObject.decisionDomain.lifecycleStatus !== "DELETED" ? (
-            <button type="button" data-testid="nexora-decision-archive" onClick={() => { void coordinateWorkspaceMutation({ workspaceId: dataObject.workspaceId }, () => { archiveDecisionNode({ workspaceId: dataObject.workspaceId, deckId: dataObject.decisionDomain!.deckId, nodeId: dataObject.id }); }); }}>Archive</button>
+            <button type="button" data-testid="nexora-decision-archive" onClick={() => { void coordinateWorkspaceMutation({ workspaceId: dataObject.workspaceId }, async () => { archiveDecisionNode({ workspaceId: dataObject.workspaceId, deckId: dataObject.decisionDomain!.deckId, nodeId: dataObject.id }); const { persistHostedBusinessIfRequired } = await import("@/app/lib/workspace-auth/hostedBusinessClient"); await persistHostedBusinessIfRequired(dataObject.workspaceId); }); }}>Archive</button>
           ) : null}
           {dataObject.decisionDomain.kind === "DECISION" ? (
             <button type="button" data-testid="nexora-impact-analyze" onClick={() => onAnalyzeImpact?.(dataObject.id)}>Analyze Impact</button>

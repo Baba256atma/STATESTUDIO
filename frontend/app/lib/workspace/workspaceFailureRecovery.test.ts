@@ -8,7 +8,7 @@ import { CANONICAL_MUTATION_JOURNAL_KEY, prepareCanonicalMutation, listCanonical
 import { createDeck, resetDeckRegistryForTests, setDeckRegistryStorageForTests } from "../deck/nexoraDeckRegistry.ts";
 import { createManagerWorkspaceFromEntry } from "./managerWorkspaceEntry.ts";
 import { resetWorkspaceRegistryForTests } from "./workspaceRegistryStore.ts";
-import { coordinateWorkspaceMutation, workspaceMutationCoordinationActive } from "./workspaceAuthorityFence.ts";
+import { coordinateCanonicalStoreMutation, coordinateWorkspaceMutation, workspaceMutationCoordinationActive } from "./workspaceAuthorityFence.ts";
 
 function memory(options?: { failKey?: string }): Storage & { failKey: string | null } {
   const values = new Map<string, string>();
@@ -26,6 +26,39 @@ function memory(options?: { failKey?: string }): Storage & { failKey: string | n
   };
   return store;
 }
+
+test("a late nested mutation exit does not release the next mutation frame", async () => {
+  resetWorkspaceRegistryForTests();
+  const company = createManagerWorkspaceFromEntry({ name: "Late Nested Exit", kind: "BUSINESS" });
+  assert.ok(company);
+  if (!company) return;
+  let releaseNested: (() => void) | undefined;
+  const nestedGate = new Promise<void>((resolve) => {
+    releaseNested = resolve;
+  });
+  let nestedStarted: (() => void) | undefined;
+  const nestedReady = new Promise<void>((resolve) => {
+    nestedStarted = resolve;
+  });
+  const owner = coordinateCanonicalStoreMutation(async () => {
+    void coordinateCanonicalStoreMutation(async () => {
+      nestedStarted?.();
+      await nestedGate;
+    });
+    await nestedReady;
+    return "owner-complete";
+  });
+  assert.equal(await owner, "owner-complete");
+  const next = coordinateWorkspaceMutation({ workspaceId: company.workspaceId }, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    releaseNested?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(workspaceMutationCoordinationActive(), true);
+    return "next-complete";
+  });
+  assert.equal(await next, "next-complete");
+  assert.equal(workspaceMutationCoordinationActive(), false);
+});
 
 test("a callback exception releases coordination and the next mutation can commit", async () => {
   resetWorkspaceRegistryForTests();

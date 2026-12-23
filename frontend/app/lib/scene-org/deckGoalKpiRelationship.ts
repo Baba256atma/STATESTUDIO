@@ -185,6 +185,52 @@ function activeReason(relationship: DeckGoalKpiRelationship): boolean {
   return selection?.kpiIds.includes(relationship.kpiId) === true;
 }
 
+export function listStoredDeckGoalKpiRelationships(workspaceId: string): readonly DeckGoalKpiRelationship[] {
+  return storedRelationships(workspaceId);
+}
+
+export function installHostedDeckGoalKpiRelationships(input: {
+  readonly workspaceId: string;
+  readonly relationships: readonly DeckGoalKpiRelationship[];
+}): { ok: true } | { ok: false; reason: DeckGoalKpiRelationshipFailure } {
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
+  refresh();
+  if (authority === "corrupt" || authority === "unsupported-version") {
+    return { ok: false, reason: authority === "corrupt" ? "corrupt" : "unsupported-version" };
+  }
+  const relationships: DeckGoalKpiRelationship[] = [];
+  for (const entry of input.relationships) {
+    const relationship = parseRelationship(entry, workspaceId);
+    if (!relationship) return { ok: false, reason: "corrupt" };
+    if (relationships.some((current) => sameLink(current, relationship))) return { ok: false, reason: "corrupt" };
+    relationships.push(relationship);
+  }
+  const next = Object.freeze({
+    identity: RELATIONSHIP_IDENTITY,
+    schemaVersion: RELATIONSHIP_SCHEMA_VERSION,
+    workspaces: Object.freeze({
+      ...snapshot.workspaces,
+      [workspaceId]: Object.freeze(relationships),
+    }),
+  });
+  const current = storage();
+  if (!current) return { ok: false, reason: "storage-unavailable" };
+  const encoded = JSON.stringify(next);
+  try {
+    current.setItem(DECK_GOAL_KPI_RELATIONSHIP_STORAGE_KEY, encoded);
+    if (current.getItem(DECK_GOAL_KPI_RELATIONSHIP_STORAGE_KEY) !== encoded) return { ok: false, reason: "storage-failed" };
+  } catch {
+    return { ok: false, reason: "storage-failed" };
+  }
+  snapshot = next;
+  baseRaw = encoded;
+  authority = "ready";
+  hydrated = true;
+  notify();
+  return { ok: true };
+}
+
 /** Links Prompt 3 can treat as current. Stale scope or approval is omitted. */
 export function listActiveDeckGoalKpiRelationships(input: {
   readonly workspaceId: string;

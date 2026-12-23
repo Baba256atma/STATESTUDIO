@@ -24,6 +24,7 @@ import { canonicalObjectRevision, listDeckCanonicalObjects, subscribeCanonicalOb
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
 import { createHostedDeckFromBrowser, updateHostedDeckFromBrowser } from "@/app/lib/workspace-auth/hostedDeckClient";
 import { createDecisionGoal, listDecisionGoals, validDecisionGoalName } from "@/app/lib/scene-org/canonicalDecisionDomain";
+import { hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 
 function activeDeckIdForLoad(workspaceId: string): string | null {
   return listManagerDecks(workspaceId).length > 0 ? (getDeckRegistrySnapshot().workspaces[workspaceId]?.activeDeckId ?? "executive") : null;
@@ -377,6 +378,13 @@ export function NexoraDeckSelector({
                     setPendingDeckId(deckId);
                     setDraftGoal(goal);
                     setFailure("Deck created. The goal was not saved. Submit again to save it on this deck.");
+                    return;
+                  }
+                  const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                  if (!persisted.ok) {
+                    setPendingDeckId(deckId);
+                    setDraftGoal(goal);
+                    setFailure(hostedBusinessSaveMessage(persisted.error));
                     return;
                   }
                   selectManagerDeck(workspaceId, deckId);

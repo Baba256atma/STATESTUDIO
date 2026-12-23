@@ -23,6 +23,7 @@ import {
   getCsvImportCandidate,
   getCsvRealDataImport,
   hydrateCsvRealDataImportState,
+  listCsvRealDataImports,
   saveCsvImportCandidate,
   type CsvCommittedImport,
   type CsvImportCandidate,
@@ -317,6 +318,7 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
             csvText,
             importId: review.prepared.importId,
             importedAt,
+            sourceContextId: review.prepared.sourceContextId,
           }),
         });
         dispatch({ type: "parsed", parse: review.prepared.parse, mapping: review.prepared.mapping });
@@ -421,8 +423,10 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
   const validate = React.useCallback(() => {
     if (!flow.input || !flow.mapping) return;
     dispatch({ type: "validating" });
-    dispatch({ type: "prepared", prepared: prepareCsvRealDataImport(flow.input, flow.mapping) });
-  }, [flow.input, flow.mapping]);
+    const sourceContextId = flow.input.sourceContextId ?? flow.prepared?.sourceContextId;
+    const input = sourceContextId ? Object.freeze({ ...flow.input, sourceContextId }) : flow.input;
+    dispatch({ type: "prepared", prepared: prepareCsvRealDataImport(input, flow.mapping) });
+  }, [flow.input, flow.mapping, flow.prepared]);
 
   const commit = React.useCallback((replace: boolean) => {
     if (!flow.prepared) return;
@@ -449,7 +453,9 @@ export function CsvRealDataImportFlow(props: CsvRealDataImportFlowProps): React.
       });
       void acceptHostedPendingCsv(props.workspaceId, pendingId, flow.mapping, stillCurrent).then(() => {
         if (!stillCurrent()) return;
-        const current = getCsvRealDataImport(props.workspaceId, flow.prepared?.sourceContextId ?? "");
+        const current = getCsvRealDataImport(props.workspaceId, flow.prepared?.sourceContextId ?? "")
+          ?? listCsvRealDataImports(props.workspaceId).find((entry) => entry.importId === flow.prepared?.importId)
+          ?? null;
         if (!current) {
           dispatch({ type: "error", message: "Import was not committed; previous Runtime truth is unchanged." });
           return;

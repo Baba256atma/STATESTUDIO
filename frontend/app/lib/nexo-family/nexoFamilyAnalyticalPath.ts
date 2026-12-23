@@ -348,8 +348,23 @@ function orderedSeries(
   const invalid = rows.filter((row) => row.parsed.status !== "known" && row.parsed.status !== "unknown").length;
   const usable = rows.filter((row) => row.parsed.status === "known" && row.date.length > 0);
   const ordered = dateIndex == null ? usable : [...usable].sort((left, right) => left.date.localeCompare(right.date) || left.index - right.index);
-  const labels = ordered.map((row) => row.date);
-  const values = ordered.map((row) => row.parsed.status === "known" ? row.parsed.value : 0);
+  const labels: string[] = [];
+  const values: number[] = [];
+  if (dateIndex == null) {
+    for (const row of ordered) {
+      labels.push(row.date);
+      values.push(row.parsed.status === "known" ? row.parsed.value : 0);
+    }
+  } else {
+    const totals = new Map<string, number>();
+    for (const row of ordered) {
+      totals.set(row.date, (totals.get(row.date) ?? 0) + (row.parsed.status === "known" ? row.parsed.value : 0));
+    }
+    for (const [date, total] of [...totals.entries()].sort((left, right) => left[0].localeCompare(right[0]))) {
+      labels.push(date);
+      values.push(total);
+    }
+  }
   const period = labels.length === 0 ? null : labels[0] === labels[labels.length - 1] ? labels[0]! : `${labels[0]} through ${labels[labels.length - 1]}`;
   return { labels, values, missing, invalid, period };
 }

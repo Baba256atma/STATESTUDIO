@@ -13,6 +13,7 @@ import {
   listExecutionPlans,
   listManagerDecisions,
   rejectManagerDecision,
+  renameDecisionGoal,
   subscribeDecisionDomain,
 } from "@/app/lib/scene-org/canonicalDecisionDomain";
 import { listDeckCanonicalObjects, subscribeCanonicalObjects, canonicalObjectRevision } from "@/app/lib/scene-org/canonicalObjectRegistry";
@@ -20,6 +21,7 @@ import { assessScenarioEvidenceCurrency } from "@/app/lib/scene-org/causalScenar
 import { subscribeCausalInvestigations, causalInvestigationRevision } from "@/app/lib/scene-org/canonicalCausalInvestigationDomain";
 import { subscribeDeckDatasetReferences, getDeckDatasetReferenceSnapshot } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { coordinateWorkspaceMutation, WORKSPACE_UNAVAILABLE_MESSAGE } from "@/app/lib/workspace/workspaceAuthorityFence";
+import { hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 import { NexoraDecisionGoalMeasurableResultForm } from "./NexoraDecisionGoalMeasurableResultForm";
 
 type Props = Readonly<{
@@ -84,8 +86,17 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
   const report = (result: { ok: boolean; reason?: string }, success: string) => {
     setMessage(result.ok ? success : result.reason ?? "failed");
   };
-  const write = (action: () => void) => {
-    void coordinateWorkspaceMutation({ workspaceId }, action).catch(() => setMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
+  const write = (action: () => void | Promise<void>) => {
+    void coordinateWorkspaceMutation({ workspaceId }, async () => {
+      await action();
+      const persisted = await persistHostedBusinessIfRequired(workspaceId);
+      if (!persisted.ok) setMessage(hostedBusinessSaveMessage(persisted.error));
+    }).catch(() => setMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
+  };
+  const persistAfter = async (ok: boolean, success: string) => {
+    if (!ok) return;
+    const persisted = await persistHostedBusinessIfRequired(workspaceId);
+    setMessage(persisted.ok ? success : hostedBusinessSaveMessage(persisted.error));
   };
   return (
     <section data-testid="nexora-decision-panel" style={{ display: "grid", gap: "0.35rem", maxWidth: "18rem" }}>
@@ -95,7 +106,7 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
       <form onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        write(() => {
+        write(async () => {
           const result = createDecisionGoal({
             workspaceId,
             deckId,
@@ -104,8 +115,12 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
             targetValue: String(data.get("target") ?? ""),
             timeHorizon: String(data.get("horizon") ?? ""),
           });
-          report(result, "Goal recorded");
-          if (result.ok) onInspect(result.value.goalId);
+          if (!result.ok) {
+            report(result, "Goal recorded");
+            return;
+          }
+          await persistAfter(true, "Goal recorded");
+          onInspect(result.value.goalId);
         });
       }}>
         <input name="goal" data-testid="nexora-decision-goal-name" placeholder="Goal name" />
@@ -232,6 +247,34 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
               <p>{decision.description}</p>
               <p>Review does not approve or reject this Decision.</p>
             </article>
+          );
+        }
+        const goal = goals.find((entry) => entry.goalId === displayedId);
+        if (goal) {
+          return (
+            <form
+              data-testid="nexora-decision-goal-edit"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                write(async () => {
+                  const result = renameDecisionGoal({
+                    workspaceId,
+                    deckId,
+                    goalId: goal.goalId,
+                    name: String(data.get("goalName") ?? ""),
+                  });
+                  if (!result.ok) {
+                    report(result, "Goal saved");
+                    return;
+                  }
+                  await persistAfter(true, "Goal saved");
+                });
+              }}
+            >
+              <input name="goalName" data-testid="nexora-decision-goal-edit-name" defaultValue={goal.name} />
+              <button type="submit" data-testid="nexora-decision-goal-save">Save goal</button>
+            </form>
           );
         }
         const scenario = scenarios.find((entry) => entry.scenarioId === displayedId);

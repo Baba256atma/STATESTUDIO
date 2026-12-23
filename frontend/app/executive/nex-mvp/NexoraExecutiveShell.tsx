@@ -383,6 +383,11 @@ import { ExecutiveContextBar } from "../exs1/shell/ExecutiveContextBar";
 import { NexoraDeckSelector } from "./NexoraDeckSelector";
 import { hydrateHostedDecks } from "@/app/lib/workspace-auth/hostedDeckClient";
 import { hydrateHostedCanonicalObjects } from "@/app/lib/workspace-auth/hostedObjectClient";
+import {
+  confirmHostedLegacyBusinessRecords,
+  hostedBusinessSaveMessage,
+  hydrateHostedBusinessManagement,
+} from "@/app/lib/workspace-auth/hostedBusinessClient";
 import { NexoraManagerWorkspaceControl } from "./NexoraManagerWorkspaceControl";
 import { ExecutiveEmptyState } from "../exs1/shell/ExecutiveEmptyState";
 import { ExecutiveExplorerDrawer } from "../exs1/shell/ExecutiveExplorerDrawer";
@@ -674,6 +679,8 @@ export function NexoraExecutiveShell({
     () => ({ state: "confirmed", userId: session.authenticated ? session.userId : null }),
   );
   const [hostedDeckStatus, setHostedDeckStatus] = useState<"ready" | "unavailable">("ready");
+  const [hostedBusinessStatus, setHostedBusinessStatus] = useState<"ready" | "unavailable" | "legacy-pending" | "conflict">("ready");
+  const [hostedBusinessNotice, setHostedBusinessNotice] = useState<string | null>(null);
   useEffect(() => {
     setLegacyOwnershipReview(
       deploymentMode === "hosted" && session.authenticated && legacyBusinessRecordsPresent(),
@@ -832,7 +839,7 @@ export function NexoraExecutiveShell({
     if (!workspaceAuthorityReady || !managerDecksEligible) return;
     if (deploymentMode === "hosted" && isCustomerHostedWorkspaceId(dataWorkspaceId)) {
       const generation = nexoraAccountStorageGeneration();
-      void coordinateWorkspaceMutation({ workspaceId: dataWorkspaceId }, async () => {
+      void (async () => {
         const hydrated = await hydrateHostedDecks({
           workspaceId: dataWorkspaceId,
           generation,
@@ -841,7 +848,9 @@ export function NexoraExecutiveShell({
         if (hydrated === "stale" || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
         setHostedDeckStatus(hydrated === "unavailable" ? "unavailable" : "ready");
         if (hydrated === "installed" || hydrated === "schema-unavailable") {
-          ensureManagerExecutiveDeck(dataWorkspaceId);
+          await coordinateWorkspaceMutation({ workspaceId: dataWorkspaceId }, () => {
+            ensureManagerExecutiveDeck(dataWorkspaceId);
+          });
         }
         const objectsHydrated = await hydrateHostedCanonicalObjects({
           workspaceId: dataWorkspaceId,
@@ -849,7 +858,32 @@ export function NexoraExecutiveShell({
           currentWorkspaceId: () => dataWorkspaceIdRef.current,
         });
         if (objectsHydrated === "stale" || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
-      });
+        const businessHydrated = await hydrateHostedBusinessManagement({
+          workspaceId: dataWorkspaceId,
+          generation,
+          currentWorkspaceId: () => dataWorkspaceIdRef.current,
+        });
+        if (businessHydrated === "stale" || dataWorkspaceIdRef.current !== dataWorkspaceId) return;
+        if (businessHydrated === "unavailable" || businessHydrated === "schema-unavailable") {
+          setHostedBusinessStatus("unavailable");
+          setHostedBusinessNotice(businessHydrated === "schema-unavailable"
+            ? "Hosted business storage is not prepared yet."
+            : "Hosted business records are temporarily unavailable.");
+          return;
+        }
+        if (businessHydrated === "legacy-pending") {
+          setHostedBusinessStatus("legacy-pending");
+          setHostedBusinessNotice("Local KPI, Goal, or Problem records were found for this workspace. Confirm to save the approved records to Hosted storage.");
+          return;
+        }
+        if (businessHydrated === "conflict") {
+          setHostedBusinessStatus("conflict");
+          setHostedBusinessNotice("Hosted records were kept. Local copies were not uploaded because a server record already exists.");
+          return;
+        }
+        setHostedBusinessStatus("ready");
+        setHostedBusinessNotice(null);
+      })();
       return;
     }
     void coordinateWorkspaceMutation({ workspaceId: dataWorkspaceId }, () => {
@@ -6473,6 +6507,30 @@ export function NexoraExecutiveShell({
           Some existing local records require an ownership review before they can be used with this account.
         </p>
       ) : null}
+      {hostedBusinessNotice ? (
+        <div role="status" data-testid="hosted-business-notice" style={{ margin: "0.6rem 0.9rem 0", color: "#fbbf24", fontSize: "0.82rem" }}>
+          <p style={{ margin: 0 }}>{hostedBusinessNotice}</p>
+          {hostedBusinessStatus === "legacy-pending" ? (
+            <button
+              type="button"
+              data-testid="hosted-business-legacy-confirm"
+              onClick={() => {
+                void confirmHostedLegacyBusinessRecords(dataWorkspaceId).then((result) => {
+                  if (result.ok) {
+                    setHostedBusinessStatus("ready");
+                    setHostedBusinessNotice(null);
+                    return;
+                  }
+                  setHostedBusinessNotice(hostedBusinessSaveMessage(result.error));
+                });
+              }}
+              style={{ marginTop: "0.35rem" }}
+            >
+              Confirm and save to Hosted storage
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {deploymentMode === "hosted" && hostedWorkspaceStatus === "unavailable" ? (
         <p role="alert" data-testid="customer-workspace-unavailable" style={{ margin: "0.6rem 0.9rem 0", color: "#fbbf24", fontSize: "0.82rem" }}>
           Your workspace is temporarily unavailable. Please try again.
@@ -6597,6 +6655,8 @@ export function NexoraExecutiveShell({
               } else if (command === "import") {
                 onNavSelect("Data");
                 setFloatingKind("import-csv");
+              } else if (command === "problem") {
+                onWorkspaceChange("problem");
               }
             }}
           />

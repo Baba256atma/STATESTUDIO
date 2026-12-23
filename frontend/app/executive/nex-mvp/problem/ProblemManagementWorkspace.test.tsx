@@ -108,7 +108,10 @@ test("A01-A10 workflow bar uses the existing workspace authority and does not ad
   assert.match(shell, /onSelect=\{onWorkspaceChange\}/);
   assert.match(shell, /application\.workspace !== "problem"/);
   assert.doesNotMatch(leftNav, /Problem/);
-  assert.doesNotMatch(workspace, /confirmProblem|dismissProblem|closeProblem|reopenProblem|restoreProblemRelationship|assessCanonicalObjectKpi|localStorage/);
+  assert.match(workspace, /createProblemProposal/);
+  assert.match(workspace, /confirmProblem/);
+  assert.doesNotMatch(workspace, /restoreProblemRelationship|assessCanonicalObjectKpi|localStorage/);
+  assert.doesNotMatch(leftNav, /New Problem/);
   isolate();
   const workspaceId = company("Workflow Company").workspaceId;
   const finance = deck(workspaceId, "Finance");
@@ -133,13 +136,14 @@ test("A01-A10 workflow bar uses the existing workspace authority and does not ad
   assert.doesNotMatch(zero, /nexora-workflow-problem-badge/);
 });
 
-test("B01-B13 C01-C04 empty, filters, search, selection, and statement stay read-only", () => {
+test("B01-B13 C01-C04 empty, filters, search, selection, and statement stay manager-controlled", () => {
   const store = isolate();
   const workspaceId = company("Nexora UI Test Company").workspaceId;
   const finance = deck(workspaceId, "Finance");
   const empty = renderProblems(workspaceId, finance);
   assert.match(empty, /No problems yet/);
   assert.match(empty, /Reported management concerns will appear here/);
+  assert.match(empty, /Create problem/);
   assert.doesNotMatch(empty, /New Problem/);
   const before = store.getItem(PROBLEM_STORAGE_KEY);
   const proposed = proposal(workspaceId, finance, "A supplier asked for a payment review.", "pending");

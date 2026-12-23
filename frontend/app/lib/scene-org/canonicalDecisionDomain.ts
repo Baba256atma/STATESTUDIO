@@ -608,6 +608,38 @@ export function countWorkspaceDecisionRecords(workspaceId: string): number {
   return current.goals.length + current.scenarios.length + current.decisions.length + current.plans.length + current.relationships.length;
 }
 
+export type DecisionDomainWorkspaceBucket = Bucket;
+
+export function exportDecisionDomainWorkspace(workspaceId: string): DecisionDomainWorkspaceBucket {
+  return bucket(workspaceId);
+}
+
+export function installHostedDecisionDomainWorkspace(input: {
+  readonly workspaceId: string;
+  readonly bucket: unknown;
+}): DecisionDomainResult<DecisionDomainWorkspaceBucket> {
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
+  hydrate();
+  if (authority.status === "corrupt" || authority.status === "unsupported-version") {
+    return { ok: false, reason: authority.status };
+  }
+  const parsed = parseBucket(input.bucket, workspaceId);
+  if (!parsed) return { ok: false, reason: "corrupt" };
+  const current = snapshot();
+  const next = Object.freeze({
+    ...current,
+    workspaces: Object.freeze({ ...current.workspaces, [workspaceId]: parsed }),
+  });
+  const failure = persist(next);
+  if (failure) return { ok: false, reason: failure };
+  authority = { status: "ready", snapshot: next };
+  baseRaw = JSON.stringify(next);
+  hydrated = true;
+  emit();
+  return { ok: true, value: parsed };
+}
+
 export function listDecisionGoals(workspaceId: string, deckId: string): readonly DecisionGoal[] {
   return bucket(workspaceId).goals.filter((goal) => goal.deckId === deckId);
 }

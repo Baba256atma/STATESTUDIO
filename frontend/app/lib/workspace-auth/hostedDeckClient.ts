@@ -6,6 +6,7 @@
 import { installHostedWorkspaceDatasetReferences } from "../deck/nexoraDeckDatasetReferenceRegistry.ts";
 import { installHostedDeckProjection, upsertDeckProjection } from "../deck/nexoraDeckRegistry.ts";
 import { NEXORA_EXECUTIVE_DECK_ID, type NexoraDeckRecord } from "../deck/nexoraDeckIdentityContract.ts";
+import { coordinateWorkspaceMutation } from "../workspace/workspaceAuthorityFence.ts";
 import { hostedAccountStorageUserId, nexoraAccountStorageGeneration } from "./hostedAccountStorage.ts";
 import { hostedResponseStillCurrent } from "./hostedStaleResponse.ts";
 import type { HostedDeckDatasetLink, HostedDeckRecord } from "./hostedManagementPersistence.ts";
@@ -79,13 +80,16 @@ export async function hydrateHostedDecks(input: {
   const relationships = relationshipLinks(body.relationships, input.workspaceId);
   if (relationships === "malformed") return "unavailable";
   const decks = body.decks as HostedDeckRecord[];
-  installHostedDeckProjection({ workspaceId: input.workspaceId, decks: decks.map(deckProjection) });
-  if (relationships !== "missing") {
-    installHostedWorkspaceDatasetReferences({
+  const installed = await coordinateWorkspaceMutation({ workspaceId: input.workspaceId }, () => {
+    const projectionInstalled = installHostedDeckProjection({ workspaceId: input.workspaceId, decks: decks.map(deckProjection) });
+    if (!projectionInstalled.ok) return false;
+    if (relationships === "missing") return true;
+    return installHostedWorkspaceDatasetReferences({
       workspaceId: input.workspaceId,
       relationships: relationships.map((link) => ({ deckId: link.deckId, datasetId: link.sourceId })),
-    });
-  }
+    }).ok;
+  }).catch(() => false);
+  if (!installed) return "unavailable";
   if (!decks.some((deck) => deck.deckId === NEXORA_EXECUTIVE_DECK_ID)) {
     const initialized = await initializeHostedExecutiveDeckFromBrowser(input);
     if (initialized === "stale") return "stale";
@@ -129,8 +133,8 @@ async function initializeHostedExecutiveDeckFromBrowser(input: {
     currentUserId: hostedAccountStorageUserId(),
   })) return "stale";
   if (!body?.deck) return "unavailable";
-  upsertDeckProjection(deckProjection(body.deck));
-  return "installed";
+  const upserted = await coordinateWorkspaceMutation({ workspaceId: input.workspaceId }, () => upsertDeckProjection(deckProjection(body.deck!)));
+  return upserted.ok ? "installed" : "unavailable";
 }
 
 export async function createHostedDeckFromBrowser(input: {
@@ -161,7 +165,8 @@ export async function createHostedDeckFromBrowser(input: {
     currentUserId: hostedAccountStorageUserId(),
   })) return { ok: false, error: "stale" };
   if (!response.ok || !body?.deck) return { ok: false, error: body?.error ?? "deck_unavailable" };
-  upsertDeckProjection(deckProjection(body.deck));
+  const upserted = await coordinateWorkspaceMutation({ workspaceId: input.workspaceId }, () => upsertDeckProjection(deckProjection(body.deck!)));
+  if (!upserted.ok) return { ok: false, error: "deck_unavailable" };
   return { ok: true, deck: body.deck };
 }
 
@@ -193,6 +198,7 @@ export async function updateHostedDeckFromBrowser(input: {
     currentUserId: hostedAccountStorageUserId(),
   })) return { ok: false, error: "stale" };
   if (!response.ok || !body?.deck) return { ok: false, error: body?.error ?? "deck_unavailable" };
-  upsertDeckProjection(deckProjection(body.deck));
+  const upserted = await coordinateWorkspaceMutation({ workspaceId: input.workspaceId }, () => upsertDeckProjection(deckProjection(body.deck!)));
+  if (!upserted.ok) return { ok: false, error: "deck_unavailable" };
   return { ok: true, deck: body.deck };
 }

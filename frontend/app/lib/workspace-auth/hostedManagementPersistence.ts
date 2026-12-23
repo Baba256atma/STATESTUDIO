@@ -10,7 +10,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NEXORA_EXECUTIVE_DECK_ID, type NexoraDeckKind, type NexoraDeckStatus } from "../deck/nexoraDeckIdentityContract.ts";
 import { NEXORA_EXECUTIVE_DECK_NAME } from "../deck/nexoraDeckRegistry.ts";
 import { authorizeNexoraWorkspace } from "./authorizeNexoraWorkspace.ts";
-import { HOSTED_MANAGEMENT_SCHEMA_SQL, HOSTED_OBJECT_SCHEMA_SQL } from "./hostedManagementSchema.ts";
+import { HOSTED_BUSINESS_SCHEMA_SQL, HOSTED_MANAGEMENT_SCHEMA_SQL, HOSTED_OBJECT_SCHEMA_SQL } from "./hostedManagementSchema.ts";
 import type { HostedWorkspace } from "./hostedWorkspaceRecord.ts";
 import { HostedWorkspaceUnavailable, hostedWorkspaceDatabase, type HostedSql } from "./hostedWorkspaceStore.ts";
 import type { NexoraPrincipal } from "../auth/nexoraPrincipal.ts";
@@ -110,6 +110,7 @@ export async function applyHostedManagementSchema(db?: HostedSql): Promise<void>
   const sql = db ?? await hostedWorkspaceDatabase();
   await applySql(sql, HOSTED_MANAGEMENT_SCHEMA_SQL);
   await applySql(sql, HOSTED_OBJECT_SCHEMA_SQL);
+  await applySql(sql, HOSTED_BUSINESS_SCHEMA_SQL);
   schemaReady = true;
 }
 

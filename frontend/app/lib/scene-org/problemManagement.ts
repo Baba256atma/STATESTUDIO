@@ -1002,6 +1002,47 @@ export function getCanonicalProblem(workspaceId: string, deckId: string, problem
   return Object.freeze({ ok: true, value: cloneProblem(found) });
 }
 
+export type ProblemWorkspaceBucket = Bucket;
+
+export function exportProblemWorkspace(workspaceId: string): ProblemWorkspaceBucket {
+  hydrate();
+  return snapshot.workspaces[workspaceId] ?? emptyBucket();
+}
+
+export function installHostedProblemWorkspace(input: {
+  readonly workspaceId: string;
+  readonly bucket: unknown;
+}): ProblemResult<ProblemWorkspaceBucket> {
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return Object.freeze({ ok: false, reason: "invalid-workspace" });
+  const failure = hydrate();
+  if (failure && failure !== "storage-unavailable") return Object.freeze({ ok: false, reason: failure });
+  if (input.bucket == null || typeof input.bucket !== "object") return Object.freeze({ ok: false, reason: "corrupt" });
+  const rawBucket = input.bucket as Bucket;
+  if (!Array.isArray(rawBucket.problems) || typeof rawBucket.next !== "number") return Object.freeze({ ok: false, reason: "corrupt" });
+  const operations = parseOperations(rawBucket.operations);
+  const problems = rawBucket.problems.map(parseProblem);
+  if (operations == null || problems.some((problem) => problem == null || problem.workspaceId !== workspaceId)) {
+    return Object.freeze({ ok: false, reason: "corrupt" });
+  }
+  const nextBucket = Object.freeze({
+    next: rawBucket.next,
+    nextLink: typeof rawBucket.nextLink === "number" ? rawBucket.nextLink : 1,
+    problems: Object.freeze(problems as CanonicalProblem[]),
+    operations,
+  });
+  const current = storage();
+  if (!current) return Object.freeze({ ok: false, reason: "storage-unavailable" });
+  const next = Object.freeze({
+    identity: PROBLEM_IDENTITY,
+    schemaVersion: PROBLEM_SCHEMA_VERSION,
+    workspaces: Object.freeze({ ...snapshot.workspaces, [workspaceId]: nextBucket }),
+  });
+  const write = persistSnapshot(next, current);
+  if (write) return Object.freeze({ ok: false, reason: write });
+  return Object.freeze({ ok: true, value: nextBucket });
+}
+
 export function listCanonicalProblems(workspaceId: string, deckId: string): ProblemResult<readonly CanonicalProblem[]> {
   const bounded = scope(workspaceId, deckId);
   if (bounded) return Object.freeze({ ok: false, reason: bounded });

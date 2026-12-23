@@ -227,6 +227,69 @@ export function getKpiApprovalContinuity(workspaceId: string, canonicalObjectId:
   });
 }
 
+export type CanonicalObjectKpiSelectionRecord = Readonly<{
+  workspaceId: string;
+  canonicalObjectId: string;
+  kpiIds: readonly string[];
+  continuity: Readonly<Record<string, KpiContinuity>>;
+}>;
+
+export function listCanonicalObjectKpiSelectionRecords(workspaceId: string): readonly CanonicalObjectKpiSelectionRecord[] {
+  hydrate();
+  if (authority === "corrupt" || authority === "unsupported-version") return Object.freeze([]);
+  const objects = snapshot.workspaces[workspaceId] ?? {};
+  return Object.freeze(Object.entries(objects).map(([canonicalObjectId, entry]) => Object.freeze({
+    workspaceId,
+    canonicalObjectId,
+    kpiIds: entry.kpiIds,
+    continuity: entry.continuity,
+  })));
+}
+
+export function installHostedCanonicalObjectKpiSelections(input: {
+  readonly workspaceId: string;
+  readonly selections: readonly CanonicalObjectKpiSelectionRecord[];
+}): { ok: true } | { ok: false; reason: CanonicalObjectKpiSelectionFailure } {
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
+  refresh();
+  if (authority === "corrupt" || authority === "unsupported-version") {
+    return { ok: false, reason: authority === "corrupt" ? "corrupt" : "unsupported-version" };
+  }
+  const objects: Record<string, StoredSelection> = {};
+  for (const selection of input.selections) {
+    if (selection.workspaceId !== workspaceId) return { ok: false, reason: "invalid-workspace" };
+    const kpiIds = normalizeKpiIds(selection.kpiIds);
+    if (!kpiIds) return { ok: false, reason: "invalid-attribute" };
+    const continuity = parseContinuity(selection.continuity);
+    if (continuity == null) return { ok: false, reason: "corrupt" };
+    objects[selection.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity });
+  }
+  const next = Object.freeze({
+    identity: SELECTION_IDENTITY,
+    schemaVersion: SELECTION_SCHEMA_VERSION,
+    workspaces: Object.freeze({
+      ...snapshot.workspaces,
+      [workspaceId]: Object.freeze(objects),
+    }),
+  });
+  const current = storage();
+  if (!current) return { ok: false, reason: "storage-unavailable" };
+  const encoded = JSON.stringify(next);
+  try {
+    current.setItem(CANONICAL_OBJECT_KPI_SELECTION_STORAGE_KEY, encoded);
+    if (current.getItem(CANONICAL_OBJECT_KPI_SELECTION_STORAGE_KEY) !== encoded) return { ok: false, reason: "storage-failed" };
+  } catch {
+    return { ok: false, reason: "storage-failed" };
+  }
+  snapshot = next;
+  baseRaw = encoded;
+  authority = "ready";
+  hydrated = true;
+  notify();
+  return { ok: true };
+}
+
 export function getCanonicalObjectKpiSelection(workspaceId: string, canonicalObjectId: string): CanonicalObjectKpiSelection | null {
   hydrate();
   if (authority === "corrupt" || authority === "unsupported-version") return null;

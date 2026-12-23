@@ -16,6 +16,7 @@ import type {
   HostedDeckObjectLink,
   HostedObjectDatasetLink,
 } from "./hostedObjectPersistence.ts";
+import { coordinateWorkspaceMutation } from "../workspace/workspaceAuthorityFence.ts";
 
 function projection(record: HostedCanonicalObjectRecord): CanonicalOrganizationalObject {
   return Object.freeze({
@@ -97,7 +98,9 @@ export async function hydrateHostedCanonicalObjects(input: {
   const objects = objectList(body.objects, input.workspaceId);
   if (objects === "malformed") return "unavailable";
   if (!Array.isArray(body.deckRelationships) || !Array.isArray(body.datasetRelationships)) return "unavailable";
-  const installed = installHostedCanonicalObjects({ workspaceId: input.workspaceId, objects });
+  const installed = await coordinateWorkspaceMutation({ workspaceId: input.workspaceId }, () =>
+    installHostedCanonicalObjects({ workspaceId: input.workspaceId, objects }),
+  ).catch(() => ({ ok: false as const, reason: "invalid-workspace" as const }));
   return installed.ok ? "installed" : "unavailable";
 }
 
@@ -125,7 +128,10 @@ async function mutateObject(input: {
   if (!stillCurrent({ generation, workspaceId: input.workspaceId, userId })) return { ok: false, error: "stale" };
   if (response.status === 409) return { ok: false, error: "revision_conflict" };
   if (!response.ok || !body?.object) return { ok: false, error: body?.error ?? "object_unavailable" };
-  upsertHostedCanonicalObject(projection(body.object));
+  const upserted = await coordinateWorkspaceMutation({ workspaceId: input.workspaceId }, () =>
+    upsertHostedCanonicalObject(projection(body.object!)),
+  ).catch(() => ({ ok: false as const, reason: "invalid-workspace" as const }));
+  if (!upserted.ok) return { ok: false, error: "object_unavailable" };
   return { ok: true, object: body.object };
 }
 

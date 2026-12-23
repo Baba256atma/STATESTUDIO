@@ -7,6 +7,7 @@
 
 export const HOSTED_MANAGEMENT_SCHEMA_VERSION = "NEM-HOST-03.1" as const;
 export const HOSTED_OBJECT_SCHEMA_VERSION = "NEM-HOST-04.1" as const;
+export const HOSTED_BUSINESS_SCHEMA_VERSION = "NEM-HOST-06.1" as const;
 
 export const HOSTED_MANAGEMENT_SCHEMA_SQL = `
 ALTER TABLE hosted_workspace ADD COLUMN IF NOT EXISTS description text;
@@ -113,4 +114,69 @@ CREATE TABLE IF NOT EXISTS hosted_object_dataset (
 );
 CREATE INDEX IF NOT EXISTS hosted_object_dataset_source_idx
   ON hosted_object_dataset (workspace_id, source_id, canonical_object_id);
+`;
+
+/**
+ * NEM-HOST-06.1 — additive Hosted authority for approved KPI selections,
+ * Decision Goals, Goal relationships, and Canonical Problems.
+ * Ordinary application startup does not apply this SQL.
+ */
+export const HOSTED_BUSINESS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS hosted_business_management (
+  workspace_id text PRIMARY KEY REFERENCES hosted_workspace (workspace_id) ON DELETE CASCADE,
+  revision integer NOT NULL,
+  payload_json text NOT NULL,
+  payload_hash text NOT NULL,
+  updated_by text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hosted_business_management_updated_idx
+  ON hosted_business_management (updated_at);
+CREATE TABLE IF NOT EXISTS hosted_kpi_selection (
+  workspace_id text NOT NULL REFERENCES hosted_workspace (workspace_id) ON DELETE CASCADE,
+  canonical_object_id text NOT NULL,
+  record_json text NOT NULL,
+  revision integer NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (workspace_id, canonical_object_id)
+);
+CREATE TABLE IF NOT EXISTS hosted_decision_goal (
+  workspace_id text NOT NULL REFERENCES hosted_workspace (workspace_id) ON DELETE CASCADE,
+  goal_id text NOT NULL,
+  deck_id text NOT NULL,
+  record_json text NOT NULL,
+  revision integer NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (workspace_id, goal_id)
+);
+CREATE INDEX IF NOT EXISTS hosted_decision_goal_deck_idx
+  ON hosted_decision_goal (workspace_id, deck_id, goal_id);
+CREATE TABLE IF NOT EXISTS hosted_goal_kpi_relationship (
+  workspace_id text NOT NULL REFERENCES hosted_workspace (workspace_id) ON DELETE CASCADE,
+  relationship_id text NOT NULL,
+  deck_id text NOT NULL,
+  goal_id text NOT NULL,
+  canonical_object_id text NOT NULL,
+  kpi_id text NOT NULL,
+  record_json text NOT NULL,
+  revision integer NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (workspace_id, relationship_id),
+  UNIQUE (workspace_id, deck_id, goal_id, canonical_object_id, kpi_id)
+);
+CREATE INDEX IF NOT EXISTS hosted_goal_kpi_relationship_deck_idx
+  ON hosted_goal_kpi_relationship (workspace_id, deck_id, goal_id);
+CREATE TABLE IF NOT EXISTS hosted_problem (
+  workspace_id text NOT NULL REFERENCES hosted_workspace (workspace_id) ON DELETE CASCADE,
+  problem_id text NOT NULL,
+  deck_id text NOT NULL,
+  status text NOT NULL,
+  record_json text NOT NULL,
+  revision integer NOT NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (workspace_id, problem_id)
+);
+CREATE INDEX IF NOT EXISTS hosted_problem_deck_idx
+  ON hosted_problem (workspace_id, deck_id, status);
 `;

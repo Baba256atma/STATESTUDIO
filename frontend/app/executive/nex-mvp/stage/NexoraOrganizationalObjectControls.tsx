@@ -34,6 +34,7 @@ import {
   updateHostedCanonicalObjectFromBrowser,
 } from "@/app/lib/workspace-auth/hostedObjectClient";
 import { nexoraAccountStorageGeneration } from "@/app/lib/workspace-auth/hostedAccountStorage";
+import { hostedBusinessPersistenceRequired, hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 import {
   adviseCanonicalObjectResponsibility,
   preselectResponsibilityKpis,
@@ -1030,7 +1031,7 @@ function ObjectResponsibilityGuidance({
           type="button"
           data-testid="nexora-org-kpi-save"
           onClick={() => {
-            void runFencedWorkspaceMutation(workspaceId, () => {
+            void runFencedWorkspaceMutation(workspaceId, async () => {
               const saved = saveCanonicalObjectKpiSelection({
                 workspaceId,
                 canonicalObjectId: object.canonicalObjectId,
@@ -1038,12 +1039,20 @@ function ObjectResponsibilityGuidance({
               });
               const unavailable = saved.ok ? null : workspaceAuthorityFailureMessage(saved.reason);
               if (unavailable) window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: unavailable }));
-              if (saved.ok) {
-                setKpiDraft(null);
-                setSelectionMessage("Saved KPI selection");
-              } else {
+              if (!saved.ok) {
                 setSelectionMessage(unavailable ?? "KPI selection was not saved. Your choices are still here. Try saving again.");
+                return;
               }
+              if (hostedBusinessPersistenceRequired(workspaceId)) {
+                setSelectionMessage("Saving KPI selection");
+                const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                if (!persisted.ok) {
+                  setSelectionMessage(hostedBusinessSaveMessage(persisted.error));
+                  return;
+                }
+              }
+              setKpiDraft(null);
+              setSelectionMessage("Saved KPI selection");
             }).catch(() => {
               window.dispatchEvent(new CustomEvent("nexora-workspace-unavailable", { detail: WORKSPACE_UNAVAILABLE_MESSAGE }));
               setSelectionMessage(WORKSPACE_UNAVAILABLE_MESSAGE);
@@ -1064,7 +1073,7 @@ function ObjectResponsibilityGuidance({
               disabled={!savedOnObject || activeLink || selectedGoal == null}
               onClick={() => {
                 if (!selectedGoal) return;
-                void runFencedWorkspaceMutation(workspaceId, () => {
+                void runFencedWorkspaceMutation(workspaceId, async () => {
                   const saved = approveDeckGoalKpiRelationship({
                     workspaceId,
                     deckId,
@@ -1073,11 +1082,18 @@ function ObjectResponsibilityGuidance({
                     kpiId: relation.kpiId,
                     reason: relation.reason,
                   });
-                  if (saved.ok) {
-                    setSelectionMessage("Approved goal relationship");
-                  } else {
+                  if (!saved.ok) {
                     setSelectionMessage(goalRelationshipMessage(saved.reason));
+                    return;
                   }
+                  if (hostedBusinessPersistenceRequired(workspaceId)) {
+                    const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                    if (!persisted.ok) {
+                      setSelectionMessage(hostedBusinessSaveMessage(persisted.error));
+                      return;
+                    }
+                  }
+                  setSelectionMessage("Approved goal relationship");
                 }).catch(() => setSelectionMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
               }}
               style={buttonStyle}

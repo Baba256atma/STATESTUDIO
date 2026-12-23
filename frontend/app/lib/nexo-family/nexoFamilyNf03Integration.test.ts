@@ -258,6 +258,30 @@ test("NF03 short history refuses control chart and scenario stays deferred", () 
   assert.doesNotMatch(scenario?.text ?? "", /can be answered from confirmed measures/);
 });
 
+test("NF03 same-date product rows are not treated as a historical trend or forecast", () => {
+  const setup = productionWorkspace("NF03 same-date", MANUFACTURING_REPLACEMENT_CSV);
+  const trend = executeNexoFamilyAnalyticalPath({
+    workspaceId: setup.workspace.workspaceId,
+    utterance: "Show the production trend.",
+    deckId: setup.deck.deckId,
+    canonicalObjectId: setup.object.canonicalObjectId,
+    dataObjectId: null,
+  });
+  assert.equal(trend?.status, "INSUFFICIENT_DATA");
+  assert.match(trend?.interpretation ?? "", /not enough historical evidence/);
+  assert.doesNotMatch(trend?.interpretation ?? "", /moved from/);
+  const forecast = executeNexoFamilyAnalyticalPath({
+    workspaceId: setup.workspace.workspaceId,
+    utterance: "Forecast actual production.",
+    deckId: setup.deck.deckId,
+    canonicalObjectId: setup.object.canonicalObjectId,
+    dataObjectId: null,
+  });
+  assert.equal(forecast?.status, "INSUFFICIENT_DATA");
+  assert.match(forecast?.interpretation ?? "", /not enough historical evidence/);
+  assert.doesNotMatch(forecast?.interpretation ?? "", /labeled forecast/);
+});
+
 test("NF03 planned versus actual chart uses the same calculated totals", () => {
   const setup = productionWorkspace("NF03 chart");
   const spoken = ask(setup.workspace.workspaceId, "Compare actual production with planned production.", setup.object.canonicalObjectId);

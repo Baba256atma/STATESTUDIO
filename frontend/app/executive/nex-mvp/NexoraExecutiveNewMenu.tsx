@@ -21,7 +21,7 @@ type Item = {
 
 const COMMANDS: readonly Item[] = Object.freeze([
   { id: "goal", label: "New Goal", available: true },
-  { id: "problem", label: "New Problem", available: false, reason: "Problem creation is not available yet." },
+  { id: "problem", label: "New Problem", available: true },
   { id: "scenario", label: "New Scenario", available: true },
   { id: "decision", label: "New Decision", available: true },
   { id: "object", label: "New Object", available: true },

@@ -2,17 +2,28 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cockpit } from "@/app/executive/exs1/shell/executiveCockpitTheme";
-import { getCanonicalObject } from "@/app/lib/scene-org/canonicalObjectRegistry";
+import { getCanonicalObject, listDeckCanonicalObjects } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { listDecisionGoals } from "@/app/lib/scene-org/canonicalDecisionDomain";
+import { getCanonicalObjectKpiSelection } from "@/app/lib/scene-org/canonicalObjectKpiSelection";
 import { getExecutiveOperationsKpiDefinitions } from "@/app/lib/data-reality/demo/executiveOperationsKPIDefinitions";
 import { getCsvRealDataImport } from "@/app/lib/data-reality/csvRealDataImportStore";
 import { getWorkspaceKeyResult } from "@/app/lib/okr/workspaceOkrContract";
+import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
+import { hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 import {
+  closeProblem,
+  confirmProblem,
+  createProblemProposal,
+  dismissProblem,
+  getAvailableProblemActions,
   getProblemLifecycleHistory,
   getProblemRecordVersion,
   getProblemRelationshipHistory,
   getProblemRelationshipRestorationEligibility,
+  linkProblemKpiContext,
+  linkProblemObject,
   listProblemsByLifecycle,
+  reopenProblem,
   resolveProblemContext,
   subscribeProblemRecords,
   type CanonicalProblem,
@@ -151,6 +162,14 @@ export function ProblemManagementWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [pane, setPane] = useState<"list" | "detail">("list");
   const [statementExpanded, setStatementExpanded] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createTitle, setCreateTitle] = useState("");
+  const [createStatement, setCreateStatement] = useState("");
+  const [createDescription, setCreateDescription] = useState("");
+  const [createObjectId, setCreateObjectId] = useState("");
+  const [createKpiId, setCreateKpiId] = useState("");
+  const [createMessage, setCreateMessage] = useState<string | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
   void version;
 
   const loaded = useMemo(() => {
@@ -256,6 +275,74 @@ export function ProblemManagementWorkspace({
         >
           <div style={{ padding: "0.85rem 0.9rem 0.45rem" }}>
             <h2 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 600 }}>Problems</h2>
+            <button type="button" data-testid="nexora-problem-create-open" onClick={() => setCreateOpen((value) => !value)} style={{ ...quietButton, marginTop: "0.45rem" }}>
+              Create problem
+            </button>
+            {createOpen && deckId ? (
+              <form
+                data-testid="nexora-problem-create-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (createBusy) return;
+                  setCreateBusy(true);
+                  setCreateMessage("Saving");
+                  void coordinateWorkspaceMutation({ workspaceId }, async () => {
+                    const created = createProblemProposal({
+                      workspaceId,
+                      deckId,
+                      title: createTitle,
+                      statement: createStatement,
+                      description: createDescription,
+                      operationId: `problem-${Date.now().toString(36)}`,
+                    });
+                    if (!created.ok) {
+                      setCreateMessage("The problem was not saved. Your input is still here.");
+                      return;
+                    }
+                    if (createObjectId) {
+                      linkProblemObject({ workspaceId, deckId, problemId: created.value.problemId, canonicalObjectId: createObjectId });
+                    }
+                    if (createObjectId && createKpiId) {
+                      linkProblemKpiContext({ workspaceId, deckId, problemId: created.value.problemId, canonicalObjectId: createObjectId, kpiId: createKpiId });
+                    }
+                    const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                    if (!persisted.ok) {
+                      setCreateMessage(hostedBusinessSaveMessage(persisted.error));
+                      return;
+                    }
+                    setSelectedId(created.value.problemId);
+                    setChosenFilter("PENDING");
+                    setCreateOpen(false);
+                    setCreateTitle("");
+                    setCreateStatement("");
+                    setCreateDescription("");
+                    setCreateObjectId("");
+                    setCreateKpiId("");
+                    setCreateMessage("Problem saved");
+                    setPane("detail");
+                  }).catch(() => setCreateMessage("The problem was not saved. Your input is still here.")).finally(() => setCreateBusy(false));
+                }}
+                style={{ display: "grid", gap: "0.35rem", marginTop: "0.45rem" }}
+              >
+                <input data-testid="nexora-problem-create-title" value={createTitle} onChange={(event) => setCreateTitle(event.target.value)} placeholder="Problem title" style={fieldStyle} />
+                <textarea data-testid="nexora-problem-create-statement" value={createStatement} onChange={(event) => setCreateStatement(event.target.value)} placeholder="Management description" style={{ ...fieldStyle, minHeight: "4.5rem" }} />
+                <textarea data-testid="nexora-problem-create-description" value={createDescription} onChange={(event) => setCreateDescription(event.target.value)} placeholder="Additional description" style={{ ...fieldStyle, minHeight: "3.2rem" }} />
+                <select data-testid="nexora-problem-create-object" value={createObjectId} onChange={(event) => setCreateObjectId(event.target.value)} style={fieldStyle}>
+                  <option value="">No object selected</option>
+                  {listDeckCanonicalObjects(workspaceId, deckId).map((object) => (
+                    <option key={object.canonicalObjectId} value={object.canonicalObjectId}>{object.displayName}</option>
+                  ))}
+                </select>
+                <select data-testid="nexora-problem-create-kpi" value={createKpiId} onChange={(event) => setCreateKpiId(event.target.value)} style={fieldStyle}>
+                  <option value="">No approved KPI selected</option>
+                  {(createObjectId ? getCanonicalObjectKpiSelection(workspaceId, createObjectId)?.kpiIds ?? [] : []).map((kpiId) => (
+                    <option key={kpiId} value={kpiId}>{kpiName(kpiId)}</option>
+                  ))}
+                </select>
+                <button type="submit" data-testid="nexora-problem-create-save" disabled={createBusy} style={quietButton}>Save problem</button>
+                {createMessage ? <p data-testid="nexora-problem-create-message" style={{ margin: 0, color: cockpit.muted }}>{createMessage}</p> : null}
+              </form>
+            ) : null}
             <label htmlFor="nexora-problem-search" style={cockpit.visuallyHidden}>Search problems</label>
             <input
               id="nexora-problem-search"
@@ -466,6 +553,7 @@ function ProblemDetails({
         {STATUS_LABEL[problem.status]}
       </p>
       <h2 data-testid="nexora-problem-title" style={{ margin: 0, fontSize: "1.15rem", overflowWrap: "anywhere" }}>{problemDisplayLabel(problem)}</h2>
+      <ProblemLifecycleActions problem={problem} workspaceId={workspaceId} deckId={deckId} />
       {onAskNexora && (problem.status === "CONFIRMED" || problem.status === "REOPENED") ? (
         <button type="button" data-testid="nexora-problem-analyze" onClick={() => onAskNexora("Analyze this Problem.")} style={quietButton}>
           Analyze this Problem
@@ -593,6 +681,59 @@ function ProblemDetails({
         )) : null}
       </section>
     </article>
+  );
+}
+
+function ProblemLifecycleActions({
+  problem,
+  workspaceId,
+  deckId,
+}: {
+  readonly problem: CanonicalProblem;
+  readonly workspaceId: string;
+  readonly deckId: string;
+}) {
+  const actions = getAvailableProblemActions(workspaceId, deckId, problem.problemId);
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  if (!actions.ok) return null;
+  const run = (action: "confirm" | "dismiss" | "close" | "reopen") => {
+    void coordinateWorkspaceMutation({ workspaceId }, async () => {
+      const input = {
+        workspaceId,
+        deckId,
+        problemId: problem.problemId,
+        operationId: `${action}-${problem.problemId}-${problem.revision}`,
+        expectedRevision: problem.revision,
+        intent: action.toUpperCase(),
+        reason: action === "confirm" ? null : reason,
+      };
+      const result = action === "confirm" ? confirmProblem(input)
+        : action === "dismiss" ? dismissProblem(input)
+          : action === "close" ? closeProblem(input)
+            : reopenProblem(input);
+      if (!result.ok) {
+        setMessage("The problem change was not saved.");
+        return;
+      }
+      const persisted = await persistHostedBusinessIfRequired(workspaceId);
+      setMessage(persisted.ok ? "Problem updated" : hostedBusinessSaveMessage(persisted.error));
+    }).catch(() => setMessage("The problem change was not saved."));
+  };
+  return (
+    <section data-testid="nexora-problem-lifecycle-actions" style={{ display: "grid", gap: "0.35rem" }}>
+      {actions.value.some((entry) => entry.available && entry.action !== "confirm") ? (
+        <input data-testid="nexora-problem-lifecycle-reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason" style={fieldStyle} />
+      ) : null}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+        {actions.value.filter((entry) => entry.available).map((entry) => (
+          <button key={entry.action} type="button" data-testid={`nexora-problem-${entry.action}`} onClick={() => run(entry.action)} style={quietButton}>
+            {entry.action === "confirm" ? "Confirm problem" : entry.action === "dismiss" ? "Dismiss problem" : entry.action === "close" ? "Close problem" : "Reopen problem"}
+          </button>
+        ))}
+      </div>
+      {message ? <p data-testid="nexora-problem-lifecycle-message" style={{ margin: 0, color: cockpit.muted }}>{message}</p> : null}
+    </section>
   );
 }
 
