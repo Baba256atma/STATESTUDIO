@@ -28,6 +28,12 @@ import {
 import { asksHighestDailyTotal, resolveNexoFamilyEvidence, type NexoFamilyEvidenceReadiness } from "./nexoFamilyEvidenceReadiness.ts";
 import { calculateNexoPareto, formatAnalyticalPercent, NEXO_PARETO_ENGINE_IMPLEMENTED, type NexoParetoResult } from "./nexoParetoEngine.ts";
 import { presentNexoPareto, type NexoParetoPresentation } from "./nexoParetoPresentation.ts";
+import {
+  executeNexoFamilyAnalyticalPath,
+  presentNexoFamilyAnalyticalResult,
+  recognizesNexoFamilyManagementQuestion,
+} from "./nexoFamilyAnalyticalPath.ts";
+import { presentNexoFamilyChart, type NexoFamilyChartPresentation } from "./nexoFamilyChartPresentation.ts";
 
 export type NexoFamilyAdvisorRoutingContext = Readonly<{
   deckId: string | null;
@@ -52,6 +58,7 @@ export type NexoFamilyAdvisorRouteRecord = Readonly<{
   evidence: NexoFamilyEvidenceReadiness | null;
   paretoResult: NexoParetoResult | null;
   paretoPresentation: NexoParetoPresentation | null;
+  analyticalChartPresentation: NexoFamilyChartPresentation | null;
 }>;
 
 export type NexoFamilyAdvisorRouteAnswer = Readonly<{
@@ -65,7 +72,7 @@ export type NexoFamilyAdvisorRouteAnswer = Readonly<{
 
 const EXPLICIT: readonly { capabilityId: NexoFamilyCapabilityId; pattern: RegExp }[] = [
   { capabilityId: "NexoSync", pattern: /\bnexosync\b|\b(?:synchroniz\w*|sync)\b[\s\S]{0,40}\b(?:external|google drive|data source|dataset)\b|\b(?:external|google drive)\b[\s\S]{0,40}\b(?:synchroniz\w*|sync)\b/ },
-  { capabilityId: "NexoPareto", pattern: /\bnexopareto\b|\bpareto (?:analysis|chart)\b|\bcontribut\w*(?:\s+most)?\b[\s\S]{0,80}\b(?:defect|operating costs?)|\blargest contributors?\b[\s\S]{0,40}\bdefect|\bmain contributors?\b|\bcumulative contribution\b[\s\S]{0,40}\bdefect|\baccount for\b[\s\S]{0,60}\b(?:defect|percent|%)|\bexamine first\b[\s\S]{0,50}\bdefect|\bcompare\b[\s\S]{0,70}\b(?:operating costs?|defective units?)\b|\b(?:highest|maximum)\b[\s\S]{0,80}\boperating costs?\b[\s\S]{0,80}\b(?:day|daily|date)\b|\bhighest daily operating costs?\b|\btotal\b[\s\S]{0,48}\boperating costs?\b|\boperating costs?\b[\s\S]{0,48}\btotal\b/ },
+  { capabilityId: "NexoPareto", pattern: /\bnexopareto\b|\bpareto (?:analysis|chart)\b|\bcontribut\w*(?:\s+most)?\b[\s\S]{0,80}\b(?:defect|operating costs?)|\b(?:which|what) products?\b[\s\S]{0,50}\b(?:cause|causes|causing|responsible)\b[\s\S]{0,40}\bdefect|\blargest contributors?\b[\s\S]{0,40}\bdefect|\bmain contributors?\b|\bcumulative contribution\b[\s\S]{0,40}\bdefect|\baccount for\b[\s\S]{0,60}\b(?:defect|percent|%)|\bexamine first\b[\s\S]{0,50}\bdefect|\bcompare\b[\s\S]{0,70}\b(?:operating costs?|defective units?)\b|\b(?:highest|maximum)\b[\s\S]{0,80}\boperating costs?\b[\s\S]{0,80}\b(?:day|daily|date)\b|\bhighest daily operating costs?\b|\btotal\b[\s\S]{0,48}\boperating costs?\b|\boperating costs?\b[\s\S]{0,48}\btotal\b/ },
   { capabilityId: "NexoLoop", pattern: /\bnexoloop\b|\brecurring\b[\s\S]{0,40}\bpatterns?\b/ },
   { capabilityId: "NexoTime", pattern: /\bnexotime\b|\bperformance trend\b|\b(?:last|past) six months\b/ },
   { capabilityId: "NexoImpact", pattern: /\bnexoimpact\b|\bconsequences of\b[\s\S]{0,40}\b(?:proposed|change)\b/ },
@@ -89,6 +96,8 @@ function existingAuthoritativeRoute(query: string): boolean {
   if (/\b(?:why|cause|caused)\b/.test(query) && /\b(?:evidence|fell below|shortfall)\b/.test(query)) return true;
   if (/\bshow\b/.test(query) && /\b(?:nexocause|investigation)\b/.test(query)) return true;
   if (/\bexplain\b/.test(query) && /\b(?:data source|this source|csv|file)\b/.test(query)) return true;
+  if (/\bscenario analysis\b|\brun a scenario\b/.test(query)) return false;
+  if (/\bwhat if\b|\bscenario\b|\bchoose scenario\b|\bdemand surge\b/.test(query)) return true;
   return false;
 }
 
@@ -175,13 +184,19 @@ function speak(
   const labels = evidence?.confirmedInputs.filter((entry) => entry.role !== "kpi").map((entry) => entry.label) ?? [];
   const ready = evidence?.evidenceStatus === "sufficient";
   const paretoAvailable = capability === "NexoPareto" && NEXO_PARETO_ENGINE_IMPLEMENTED;
+  const missingMeasure = evidence?.limitations.includes("missing-confirmed-measure") === true;
+  const missingDimension = evidence?.limitations.includes("missing-confirmed-dimension") === true;
   const lines = [
     paretoAvailable
-      ? `NexoPareto can calculate and present a contribution ranking when confirmed evidence is admitted. I did not run this request.`
+      ? missingMeasure
+        ? "The selected dataset does not contain confirmed defective-unit evidence."
+        : missingDimension
+          ? "Product categories are required to group defective units."
+          : "Select a confirmed measure to identify the largest contributors."
       : ready
-      ? `${capability} has the confirmed meanings ${labels.join(" and ")} on dataset ${evidence?.datasetId} revision ${evidence?.importId}. The required evidence is available, but ${capability} is not yet implemented.`
-      : `You asked for ${capability}. ${capability} is not an executable Nexo Family engine, so I did not run it.`,
-    "I did not invent findings, rankings, percentages, or a historical series.",
+      ? `The confirmed meanings ${labels.join(" and ")} are available on the authorized Dataset. That analysis is not operational in this workflow.`
+      : "That analysis is not operational in this workflow.",
+    "No ranking or percentage was calculated from missing evidence.",
     evidence?.requestedTimeScope === "relative-unresolved"
       ? "The requested time scope is not a confirmed date range, and dated source rows are not a historical KPI series."
       : "",
@@ -189,14 +204,14 @@ function speak(
       ? `The source dates run from ${evidence.availableDateRange.from} to ${evidence.availableDateRange.to}.`
       : "",
     droppedFocus ? "The previous Object is not in this Workspace, so I did not reuse it." : "",
-    dataObjectId ? `The selected data source ${dataObjectId} stays a data source. It was not treated as a canonical Object.` : "",
+    dataObjectId ? "The selected Dataset stays a Dataset. It was not treated as an Object." : "",
     ...[...new Set([...result.limitations, ...(evidence?.limitations ?? [])])].map((limitation) => {
       if (limitation === "missing-evidence") return ready ? "" : "The required evidence is not available.";
-      if (limitation === "missing-confirmed-dimension") return "The grouping meaning has not been confirmed.";
+      if (limitation === "missing-confirmed-dimension") return "Product categories are required to group defective units.";
       if (limitation === "ambiguous-grouping") return "More than one grouping dimension is confirmed, so I did not choose one.";
       if (limitation === "ambiguous-measure") return "More than one measure could apply, so I did not choose one.";
       if (limitation === "missing-dimension-value") return "A grouping value is missing, so I did not invent one.";
-      if (limitation === "missing-confirmed-measure") return "The required measure has not been confirmed.";
+      if (limitation === "missing-confirmed-measure") return "The selected dataset does not contain confirmed defective-unit evidence.";
       if (limitation === "nonadditive-measure") return "A ratio or non-sum measure cannot satisfy an additive requirement.";
       if (limitation === "incompatible-units") return "The confirmed measures do not share a unit.";
       if (limitation === "missing-values") return "At least one required value is missing.";
@@ -225,7 +240,7 @@ function speak(
 
 export function recognizesNexoFamilyAdvisorInquiry(utterance: string): boolean {
   const query = prepared(utterance);
-  return query.length > 0 && !existingAuthoritativeRoute(query) && matchedCapabilities(query).length === 1;
+  return query.length > 0 && !existingAuthoritativeRoute(query) && (matchedCapabilities(query).length === 1 || recognizesNexoFamilyManagementQuestion(utterance));
 }
 
 export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
@@ -233,12 +248,13 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
   utterance: string;
   dialogue: AdvisorDialogue;
   routingContext?: NexoFamilyAdvisorRoutingContext | null;
+  bypassAuthoritativeRoute?: boolean;
 }>): NexoFamilyAdvisorRouteAnswer | null {
   const query = prepared(input.utterance);
-  if (!query || existingAuthoritativeRoute(query)) return null;
+  if (!query || (!input.bypassAuthoritativeRoute && existingAuthoritativeRoute(query))) return null;
   if (/\b(?:can|could|does)\b/.test(query) && /\bpareto\b/.test(query) && !/\bcontribute most\b/.test(query)) {
     return Object.freeze({
-      text: "NexoPareto can calculate a contribution ranking and the existing Director can present it. A request still needs confirmed evidence and admission. It does not run for every question, and it does not approve a decision.",
+      text: "A contribution ranking can be calculated when confirmed evidence is available. It does not run for every question, and it does not approve a decision.",
       dialogue: input.dialogue,
       clarification: null,
       mutatesStage: false as const,
@@ -258,11 +274,57 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
         evidence: null,
         paretoResult: null,
         paretoPresentation: null,
+        analyticalChartPresentation: null,
       }),
     });
   }
   const matches = matchedCapabilities(query);
-  if (matches.length === 0) return null;
+  if (matches.length === 0) {
+    if (!recognizesNexoFamilyManagementQuestion(input.utterance)) return null;
+    const routing = input.routingContext ?? buildNexoFamilyAdvisorContext({ workspaceId: input.workspaceId });
+    const analytical = executeNexoFamilyAnalyticalPath({
+      workspaceId: input.workspaceId,
+      utterance: input.utterance,
+      deckId: routing.deckId,
+      canonicalObjectId: routing.canonicalObjectId,
+      dataObjectId: routing.dataObjectId,
+    });
+    if (!analytical) return null;
+    const paretoResult = analytical.paretoResult;
+    const executionSucceeded = analytical.status === "SUCCESS";
+    return Object.freeze({
+      text: presentNexoFamilyAnalyticalResult(analytical),
+      dialogue: input.dialogue,
+      clarification: null,
+      mutatesStage: false as const,
+      mutatesDataReality: false as const,
+      nexoFamilyRoute: Object.freeze({
+        requestId: analytical.analysisId,
+        capabilityId: (analytical.capabilityId === "NexoPareto" || analytical.capabilityId === "NexoTime" || analytical.capabilityId === "NexoBubble" || analytical.capabilityId === "NexoBars")
+          ? analytical.capabilityId
+          : "NexoBars",
+        workspaceId: input.workspaceId,
+        deckId: routing.deckId,
+        canonicalObjectId: routing.canonicalObjectId,
+        dataObjectId: analytical.datasetId,
+        admissionCalled: true,
+        executionStatus: executionSucceeded ? "admitted" as const : "limited" as const,
+        executionEligible: executionSucceeded,
+        limitations: analytical.limitations,
+        executionSucceeded,
+        evidence: null,
+        paretoResult,
+        analyticalChartPresentation: analytical.visualization === "pareto" ? null : presentNexoFamilyChart(analytical),
+        paretoPresentation: analytical.visualization === "pareto" && paretoResult ? presentNexoPareto(paretoResult, {
+          workspaceId: input.workspaceId,
+          deckId: routing.deckId,
+          datasetId: analytical.datasetId,
+          importId: analytical.importId,
+          canonicalObjectId: routing.canonicalObjectId,
+        }) : null,
+      }),
+    });
+  }
   const routing = input.routingContext ?? buildNexoFamilyAdvisorContext({ workspaceId: input.workspaceId });
   if (matches.length > 1) {
     return Object.freeze({
@@ -286,6 +348,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
         evidence: null,
         paretoResult: null,
         paretoPresentation: null,
+        analyticalChartPresentation: null,
       }),
     });
   }
@@ -313,6 +376,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
         evidence: null,
         paretoResult: null,
         paretoPresentation: null,
+        analyticalChartPresentation: null,
       }),
     });
   }
@@ -342,6 +406,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
         evidence: null,
         paretoResult: null,
         paretoPresentation: null,
+        analyticalChartPresentation: null,
       }),
     });
   }
@@ -437,6 +502,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
       executionSucceeded,
       evidence,
       paretoResult,
+      analyticalChartPresentation: null,
       paretoPresentation: paretoResult ? presentNexoPareto(paretoResult, {
         workspaceId: input.workspaceId,
         deckId: routing.deckId,
@@ -471,8 +537,9 @@ function explainHighestDay(result: NexoParetoResult, evidence: NexoFamilyEvidenc
 function explainPareto(result: NexoParetoResult, evidence: NexoFamilyEvidenceReadiness): string {
   const scope = `dataset ${evidence.datasetId} revision ${evidence.importId}`;
   if (result.status === "no-contribution") {
-    return `NexoPareto found no positive contribution in ${scope}. No contribution percentage was calculated.`;
+    return `No positive contribution was found in ${scope}. No contribution percentage was calculated.`;
   }
+  const top = result.groups[0];
   const groups = result.groups.map((group) =>
     `${group.displayValue} contributes ${group.contribution} (${formatAnalyticalPercent(group.contributionPercent ?? 0)}), and the cumulative contribution is ${formatAnalyticalPercent(group.cumulativePercent ?? 0)}.`);
   const threshold = result.groups.filter((group) => group.reachesThreshold).map((group) => group.displayValue);
@@ -481,12 +548,18 @@ function explainPareto(result: NexoParetoResult, evidence: NexoFamilyEvidenceRea
     result.limitations.includes("tied-contribution") ? "Equal contributions are ordered by name. That order is not a judgment of importance." : "",
   ].filter((line) => line.length > 0);
   return [
-    `Across ${evidence.recordIds.length} records in ${scope}, the analytical total is ${result.total} ${result.measureLabel}.`,
+    top ? `Finding: ${top.displayValue} accounts for ${formatAnalyticalPercent(top.contributionPercent ?? 0)} of recorded ${result.measureLabel}.` : "",
+    "A contribution ranking is appropriate because the question asks where the largest share sits.",
+    "Method: grouped contribution ranking.",
+    `Evidence: authorized Dataset revision ${evidence.importId}.`,
+    `Across ${evidence.recordIds.length} records, the analytical total is ${result.total} ${result.measureLabel}.`,
     ...groups,
     `The ${result.thresholdPercent}% reference threshold is reached by ${threshold.join(" and ")}.`,
     ...notes,
-    "This is descriptive contribution evidence.",
-  ].join(" ");
+    "This is descriptive contribution evidence, not a confirmed cause.",
+    top ? `Recommended next step: Review ${top.displayValue} first.` : "",
+    "This is a recommendation for review. It does not approve a KPI or a decision.",
+  ].filter((line) => line.length > 0).join(" ");
 }
 
 export function nexoFamilyExecutionRemainsClosed(): boolean {
@@ -503,7 +576,7 @@ function unavailableAnalyticalRequest(utterance: string): boolean {
 
 export function answerUnsupportedAnalyticalRequest(utterance: string): string | null {
   const query = prepared(utterance);
-  if (/\b(forecast|predict)\b/.test(query)) {
+  if (/\b(forecast|predict)\b/.test(query) && !recognizesNexoFamilyManagementQuestion(utterance)) {
     return "I don't have a validated forecasting model for an exact prediction.";
   }
   if (/\b(probability|likelihood)\b/.test(query)) {

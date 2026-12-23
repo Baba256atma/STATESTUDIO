@@ -2403,7 +2403,9 @@ export function executeNexoraConversationalExperience(
       "show-problems", "show-goals", "show-scenarios", "show-decisions", "show-execution", "show-related",
       "execution-status", "decision-status",
     ]).has(intentResult.intent.kind);
-    const executionHandoff = resolveNexoraExecutionFollowUpRequest(utterance);
+    const executionHandoff = recognizesNexoFamilyAdvisorInquiry(utterance)
+      ? null
+      : resolveNexoraExecutionFollowUpRequest(utterance);
     const clarificationOwnedByExecutionHandoff =
       executionHandoff?.action === "start";
     const clarificationOwnedByMultiEntitySemantics =
@@ -2710,6 +2712,7 @@ export function executeNexoraConversationalExperience(
     if (
       actionInvocation.matchedUtterance &&
       actionInvocation.status !== "resolved" &&
+      !(dataLibraryAnswer && "nexoFamilyRoute" in dataLibraryAnswer && dataLibraryAnswer.nexoFamilyRoute) &&
       !isDeicticSubjectFollowUpUtterance(intent.normalizedUtterance) &&
       !contextualManagerMeaning.objectReference?.subjectId &&
       !input.previousManagerObjectSession?.ncaConversationState?.activeSubject?.id &&
@@ -4013,7 +4016,9 @@ function finalize(args: {
       ),
   );
   const comparativeFollowUp = /^\s*what about\b/i.test(args.utterance);
-  const preProjectionExecutionRequest = resolveNexoraExecutionFollowUpRequest(
+  const preProjectionExecutionRequest = recognizesNexoFamilyAdvisorInquiry(args.utterance)
+    ? null
+    : resolveNexoraExecutionFollowUpRequest(
     args.utterance,
   );
   const contextSafeExecutionDecision = preProjectionExecutionRequest?.action === "start"
@@ -6086,7 +6091,9 @@ function finalize(args: {
     /^(?:show(?: me)?(?: all)? executions|how many executions(?: do we have)?)\??$/i.test(
       args.utterance.trim(),
     );
-  const executionRequest = resolveNexoraExecutionFollowUpRequest(args.utterance);
+  const executionRequest = recognizesNexoFamilyAdvisorInquiry(args.utterance)
+    ? null
+    : resolveNexoraExecutionFollowUpRequest(args.utterance);
   const approvedDecision =
     (args.decisionRuntime?.listDecisions() ?? []).find((item) => item.status === "Approved") ?? null;
   if (
@@ -7273,7 +7280,9 @@ function finalize(args: {
       explicitManagerIntentOwnsFinalAnswer ||
       nexoCauseOwnsFinalAnswer ||
       ecaWorkingContext.interactionMode === "PROPOSE_MUTATION" ||
-      Boolean(args.canonicalSubjectOwnsResponse && args.dataLibraryResponse),
+      Boolean(args.lockPresentedResponse) ||
+      Boolean(args.canonicalSubjectOwnsResponse && args.dataLibraryResponse) ||
+      Boolean(dataLibraryTurn && "nexoFamilyRoute" in dataLibraryTurn && dataLibraryTurn.nexoFamilyRoute),
   });
   presentedResponse = nmiAdvisorOverlay.source;
   const nmiAdvisorComposition = nmiAdvisorOverlay.composition.apply ? nmiAdvisorOverlay.composition : null;
@@ -7539,6 +7548,9 @@ function finalize(args: {
         ? dataLibraryTurn.nexoFamilyRoute?.paretoPresentation ?? null
         : null,
     ),
+    analyticalChartPresentation: dataLibraryTurn && "nexoFamilyRoute" in dataLibraryTurn
+      ? dataLibraryTurn.nexoFamilyRoute?.analyticalChartPresentation ?? null
+      : null,
     naturalLanguageUnderstanding,
     contextualManagerMeaning,
     clarificationTurn,

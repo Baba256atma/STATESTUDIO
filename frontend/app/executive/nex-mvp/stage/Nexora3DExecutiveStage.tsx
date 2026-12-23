@@ -63,7 +63,9 @@ import {
 } from "@/app/lib/stage-prod/stageProdOverlayPlacement.ts";
 import type { NexoraVisualView } from "@/app/lib/director/nexoraVisualIntelligence.ts";
 import type { NexoParetoDirectorPresentation } from "@/app/lib/director/nexoParetoDirectorPresentation.ts";
+import type { NexoFamilyChartPresentation } from "@/app/lib/nexo-family/nexoFamilyChartPresentation.ts";
 import { NexoraParetoDirectorSurface } from "./NexoraParetoVisualView";
+import { NexoraAnalyticalDirectorSurface } from "./NexoraAnalyticalVisualView";
 import { NexoraStageContextualVisual } from "./NexoraStageContextualVisual";
 import { NexoraStagePerformanceProbe } from "./NexoraStagePerformanceProbe";
 import { useExecutiveStageSafeViewportInsets } from "./useExecutiveStageSafeViewportInsets";
@@ -242,6 +244,7 @@ export type Nexora3DExecutiveStageProps = {
   readonly dthExpSpatial?: DthExpSpatialLayoutProjection | null;
   readonly requestedVisual?: NexoraVisualView | null;
   readonly paretoPresentation?: NexoParetoDirectorPresentation | null;
+  readonly analyticalChartPresentation?: NexoFamilyChartPresentation | null;
   readonly paretoWorkspaceId?: string | null;
   readonly paretoDeckId?: string | null;
   readonly overlayPlacement?: StageProdOverlayPlacement | null;
@@ -433,6 +436,7 @@ export function Nexora3DExecutiveStage({
   dthExpSpatial = null,
   requestedVisual = null,
   paretoPresentation = null,
+  analyticalChartPresentation = null,
   paretoWorkspaceId = null,
   paretoDeckId = null,
   overlayPlacement = null,
@@ -2131,6 +2135,13 @@ export function Nexora3DExecutiveStage({
       {paretoPresentation && paretoWorkspaceId ? (
         <NexoraParetoDirectorSurface
           presentation={paretoPresentation}
+          workspaceId={paretoWorkspaceId}
+          deckId={paretoDeckId}
+          onDismiss={onDismissVisual}
+        />
+      ) : analyticalChartPresentation && paretoWorkspaceId ? (
+        <NexoraAnalyticalDirectorSurface
+          presentation={analyticalChartPresentation}
           workspaceId={paretoWorkspaceId}
           deckId={paretoDeckId}
           onDismiss={onDismissVisual}

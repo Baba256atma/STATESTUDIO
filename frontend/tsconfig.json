@@ -37,9 +37,12 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts",
     ".next-lifecycle-cert/types/**/*.ts",
-    ".next-lifecycle-cert/dev/types/**/*.ts"
+    ".next-lifecycle-cert/dev/types/**/*.ts",
+    ".next-nf01/types/**/*.ts",
+    ".next-nf01/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "artifacts"
   ]
 }

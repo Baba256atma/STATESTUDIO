@@ -514,6 +514,8 @@ export type NexoraConversationalExperienceResult = {
   readonly visualizationRoute?: import("@/app/lib/stage-prod/stageProdExecutiveVisualizationRoute.ts").StageProdExecutiveVisualizationRoute | null;
   /** NF-04R read-only Pareto chart instruction. Null when this turn has no current chart. */
   readonly paretoDirectorPresentation?: import("@/app/lib/director/nexoParetoDirectorPresentation.ts").NexoParetoDirectorPresentation | null;
+  /** NF-03 read-only analytical chart instruction. Null when this turn has no current non-Pareto chart. */
+  readonly analyticalChartPresentation?: import("@/app/lib/nexo-family/nexoFamilyChartPresentation.ts").NexoFamilyChartPresentation | null;
 };
 
 export const CONVERSATIONAL_EXPERIENCE_REASON = Object.freeze({

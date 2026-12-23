@@ -9,7 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
-    // Alternate Next distDirs used by hosted certification runs.
+    // Alternate Next distDirs used by isolated local and hosted certification runs.
+    ".next-*/**",
     ".next-hosted-*/**",
     // Bounded Render build output, including preserved nested measurements.
     "**/.next-render-build/**",

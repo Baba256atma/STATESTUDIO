@@ -119,13 +119,15 @@ test("NF02-T01 T02 T11 an Advisor Pareto request reaches admission without findi
   assert.equal(direct?.nexoFamilyRoute?.executionSucceeded, false);
   assert.equal(direct?.nexoFamilyRoute?.executionStatus, "unsupported");
   assert.ok(direct?.nexoFamilyRoute?.limitations.includes("missing-evidence"));
-  assert.match(direct?.text ?? "", /NexoPareto/);
-  assert.match(direct?.text ?? "", /did not invent findings/);
+  assert.match(direct?.text ?? "", /Select a confirmed measure|confirmed defective-unit|Product categories/);
+  assert.match(direct?.text ?? "", /No ranking or percentage was calculated/);
   assert.doesNotMatch(direct?.text ?? "", /\d+%/);
+  assert.doesNotMatch(direct?.text ?? "", /NexoPareto|admission|did not invent findings/);
   const spoken = ask(workspace.workspaceId, "Which products contribute most to our defective units?");
-  assert.match(spoken, /NexoPareto/);
-  assert.match(spoken, /did not invent findings/);
+  assert.match(spoken, /Select a confirmed measure|confirmed defective-unit|Product categories/);
+  assert.match(spoken, /No ranking or percentage was calculated/);
   assert.doesNotMatch(spoken, /\d+%/);
+  assert.doesNotMatch(spoken, /NexoPareto|admission|did not invent findings/);
 });
 
 test("NF02-T03 T04 ordinary and KPI inquiries stay on their existing routes", () => {
@@ -165,7 +167,8 @@ test("NF02-T05 T06 T07 T18 selected identity, data source, and foreign workspace
   }));
   assert.equal(data?.nexoFamilyRoute?.canonicalObjectId, null);
   assert.equal(data?.nexoFamilyRoute?.dataObjectId, "csv:left:orders");
-  assert.match(data?.text ?? "", /csv:left:orders/);
+  assert.match(data?.text ?? "", /stays a Dataset/);
+  assert.doesNotMatch(data?.text ?? "", /csv:left:orders|canonical Object/);
   const crossed = inquire(left.workspaceId, "Which products contribute most to defects for Foreign Press?");
   assert.ok(crossed?.nexoFamilyRoute?.limitations.includes("cross-workspace-object"));
   assert.equal(crossed?.nexoFamilyRoute?.executionSucceeded, false);

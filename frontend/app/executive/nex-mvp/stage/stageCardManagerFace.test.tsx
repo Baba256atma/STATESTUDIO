@@ -12,6 +12,7 @@ import { interpretCsvSemantics } from "@/app/lib/data-reality/csvSemanticUnderst
 import { parseCsvDeterministically, prepareCsvRealDataImport, suggestCsvColumnMappings } from "@/app/lib/data-reality/csvRealDataVerticalSlice.ts";
 import {
   createCanonicalObject,
+  linkCanonicalObjectDataset,
   presentCanonicalObjectForStage,
   resetCanonicalObjectsForTests,
 } from "@/app/lib/scene-org/canonicalObjectRegistry.ts";
@@ -116,7 +117,8 @@ test("an organizational card shows the manager facts once and keeps topology in 
   const summary = face.slice(face.indexOf('data-testid="nexora-stage-card-summary"'));
   assert.match(summary, /Responsibility · Makes the finished product/);
   assert.match(summary, /Approved KPIs · Production Plan Attainment/);
-  assert.match(summary, /No confirmed data link/);
+  assert.match(summary, /No Dataset linked/);
+  assert.doesNotMatch(summary, /No confirmed data link/);
   assert.doesNotMatch(summary, /unique Star/);
   assert.doesNotMatch(summary, /org:/);
   assert.match(html, /Two nodes do not establish a unique Star/);
@@ -180,4 +182,78 @@ test("a CSV card shows row and field counts without an organizational summary", 
   assert.doesNotMatch(html, /View KPIs/);
   assert.match(html, /data-testid="nexora-stage-data-object-ask"/);
   resetCsvRealDataImportStoreForTests();
+});
+
+test("a hosted-style Object Dataset link is shown even when sourceLinks are empty", () => {
+  const storage = new MemoryStorage();
+  resetWorkspaceRegistryForTests();
+  resetCanonicalObjectsForTests(storage);
+  resetCanonicalObjectKpiSelectionsForTests(storage);
+  resetCsvRealDataImportStoreForTests();
+  const workspace = createManagerWorkspaceFromEntry({ name: "Hosted Link", kind: "BUSINESS" });
+  assert.ok(workspace);
+  setActiveWorkspace(workspace.workspaceId);
+  const csvText = "Date,Product,Planned_Production,Actual_Production\n2026-11-01,Product A,120,100\n";
+  const input = Object.freeze({
+    workspaceId: workspace.workspaceId,
+    fileName: "production.csv",
+    fileSize: csvText.length,
+    csvText,
+    importId: "production.csv",
+    importedAt: "2026-11-16T00:00:00.000Z",
+  });
+  const parse = parseCsvDeterministically(csvText);
+  const prepared = prepareCsvRealDataImport(input, interpretCsvSemantics({
+    input,
+    parse,
+    structural: suggestCsvColumnMappings(parse.columns, "production.csv"),
+  }));
+  assert.equal(prepared.ready, true, prepared.errors.join("\n"));
+  const committed = commitPreparedCsvRealDataImport({
+    prepared,
+    expectedWorkspaceId: workspace.workspaceId,
+    mode: "new",
+    committedAt: "2026-11-16T00:00:00.000Z",
+  });
+  assert.equal(committed.committed, true);
+  if (!committed.committed || committed.current == null) return;
+  const created = createCanonicalObject({
+    workspaceId: workspace.workspaceId,
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "Pilot Production Line",
+    responsibility: "Produce planned output",
+    now: "2026-11-16T00:00:00.000Z",
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const linked = linkCanonicalObjectDataset({
+    workspaceId: workspace.workspaceId,
+    canonicalObjectId: created.value.canonicalObjectId,
+    datasetId: committed.current.sourceContextId,
+  });
+  assert.equal(linked.ok, true);
+  if (!linked.ok) return;
+  assert.equal(linked.value.sourceLinks.length, 0);
+  const html = card(
+    <NexoraStageDataObjectInspection
+      dataObject={presentCanonicalObjectForStage(linked.value)}
+      onRemoveFromStage={() => undefined}
+      onOpenDataRail={() => undefined}
+      onAskNexora={() => undefined}
+    />,
+    "Pilot Production Line",
+    280,
+  );
+  const summary = html.slice(html.indexOf('data-testid="nexora-stage-card-summary"'), html.indexOf('data-testid="nexora-stage-card-details"'));
+  assert.match(summary, /Dataset linked · production\.csv/);
+  assert.match(summary, /Confirmed Dataset meanings available. No explicit row-level relationship for this Object/);
+  assert.doesNotMatch(summary, /Semantic meaning not confirmed for this Object/);
+  assert.doesNotMatch(summary, /No confirmed data link/);
+  assert.doesNotMatch(summary, /No Dataset linked/);
+  assert.match(html, /nexora-stage-data-object-analyze/);
+  assert.match(html, />Analyze</);
+  resetCanonicalObjectsForTests(null);
+  resetCanonicalObjectKpiSelectionsForTests(null);
+  resetCsvRealDataImportStoreForTests();
+  resetWorkspaceRegistryForTests();
 });

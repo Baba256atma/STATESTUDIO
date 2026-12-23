@@ -19,6 +19,7 @@ import type { DecisionImpactAnalysis } from "@/app/lib/scene-org/decisionImpactP
 import { stageAskNexoraRequest } from "@/app/lib/manager-object/nexoraSubjectReference";
 import type { NexoraRuntimeSubjectReference } from "@/app/lib/manager-object/nexoraSubjectReference";
 import { getExecutiveOperationsKpiDefinitions } from "@/app/lib/data-reality/demo/executiveOperationsKPIDefinitions";
+import { getCsvRealDataImport } from "@/app/lib/data-reality/csvRealDataImportStore";
 import { getCanonicalObject, subscribeCanonicalObjects } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { getCanonicalObjectKpiSelection, subscribeCanonicalObjectKpiSelections } from "@/app/lib/scene-org/canonicalObjectKpiSelection";
 import { useEffect, useState, type ReactNode } from "react";
@@ -354,9 +355,36 @@ export function NexoraStageDataObjectInspection({
           >
             View KPIs
           </button>
+        ) : null}
+        {dataObject.sourceType === "organizational-object" ? (
+          <button
+            type="button"
+            data-testid="nexora-stage-object-analyze-kpi"
+            style={actionStyle}
+            onClick={() => onAskNexora("Analyze the selected KPI.", stageAskNexoraRequest(dataObject).reference)}
+          >
+            Analyze KPI
+          </button>
         ) : (
+
           <button type="button" data-testid="nexora-stage-data-object-open-data" style={actionStyle} onClick={() => onOpenDataRail(dataObject.sourceId)}>Open Data</button>
         )}
+        {dataObject.sourceType === "organizational-object" || dataObject.sourceType === "csv" ? (
+          <button
+            type="button"
+            data-testid="nexora-stage-data-object-analyze"
+            style={actionStyle}
+            onClick={() => {
+              const request = stageAskNexoraRequest(dataObject);
+              onAskNexora(
+                dataObject.sourceType === "csv"
+                  ? `Analyze performance for ${dataObject.label}.`
+                  : "Analyze the selected object.",
+                request.reference,
+              );
+            }}
+          >Analyze</button>
+        ) : null}
         <button
           type="button"
           data-testid="nexora-stage-data-object-ask"
@@ -403,10 +431,27 @@ function organizationalCardSummary(
   }
   if (dataObject.sourceType === "organizational-object") {
     const responsibility = canonical?.responsibility?.trim();
-    const links = canonical?.sourceLinks ?? [];
-    const linkStatus = links.length === 0
-      ? "No confirmed data link"
-      : `Confirmed data link · ${links.map((link) => link.sourceKey).join(", ")}`;
+    const datasetIds = canonical?.datasetIds ?? [];
+    const sourceLinks = canonical?.sourceLinks ?? [];
+    const workspaceId = canonical?.workspaceId ?? dataObject.workspaceId;
+    const datasetLabels = datasetIds.map((datasetId) =>
+      getCsvRealDataImport(workspaceId, datasetId)?.prepared.fileName ?? datasetId);
+    const datasetStatus = datasetIds.length === 0 && sourceLinks.length === 0
+      ? "No Dataset linked"
+      : datasetLabels.length > 0
+        ? `Dataset linked · ${datasetLabels.join(", ")}`
+        : `Dataset linked · ${[...new Set(sourceLinks.map((link) => link.datasetId))].join(", ")}`;
+    const confirmedMeanings = datasetIds.flatMap((datasetId) => {
+      const imported = getCsvRealDataImport(workspaceId, datasetId);
+      return imported?.prepared.mapping.mappings.filter((entry) => entry.confirmed && !entry.ignored && entry.targetLabel).map((entry) => entry.targetLabel!) ?? [];
+    });
+    const meaningStatus = sourceLinks.length > 0
+      ? `Confirmed row link · ${sourceLinks.map((link) => link.sourceKey).join(", ")}`
+      : datasetIds.length === 0
+        ? "No confirmed row link"
+        : confirmedMeanings.length > 0
+          ? "Confirmed Dataset meanings available. No explicit row-level relationship for this Object"
+          : "Dataset meanings not confirmed. No explicit row-level relationship for this Object";
     const kpiStatus = kpiNames == null
       ? "KPI selection not reviewed"
       : kpiNames.length === 0
@@ -419,7 +464,8 @@ function organizationalCardSummary(
           {responsibility ? `Responsibility · ${responsibility}` : "Responsibility · Not recorded"}
         </span>
         <span data-testid="nexora-stage-card-kpis" style={{ color: cockpit.textSoft, fontSize: "0.66rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{kpiStatus}</span>
-        <span data-testid="nexora-stage-card-data-link" style={{ color: cockpit.textSoft, fontSize: "0.66rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{linkStatus}</span>
+        <span data-testid="nexora-stage-card-data-link" style={{ color: cockpit.textSoft, fontSize: "0.66rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{datasetStatus}</span>
+        <span data-testid="nexora-stage-card-meaning" style={{ color: cockpit.textSoft, fontSize: "0.66rem", overflowWrap: "anywhere", lineHeight: 1.35 }}>{meaningStatus}</span>
       </p>
     );
   }

@@ -269,8 +269,8 @@ test("NF04-T12 T16 T17 T18 T19 T20 T33 T35 T36 T37 Pareto math is deterministic"
     utterance: "Can Nexora perform Pareto analysis?",
     dialogue: emptyAdvisorDataDialogue,
   });
-  assert.match(capability?.text ?? "", /can calculate a contribution ranking/);
-  assert.match(capability?.text ?? "", /Director can present/);
+  assert.match(capability?.text ?? "", /contribution ranking can be calculated/);
+  assert.match(capability?.text ?? "", /does not approve a decision/);
   assert.equal(capability?.nexoFamilyRoute.executionSucceeded, false);
   assert.equal(capability?.nexoFamilyRoute.paretoResult, null);
   assert.doesNotMatch(capability?.text ?? "", /not an executable/);

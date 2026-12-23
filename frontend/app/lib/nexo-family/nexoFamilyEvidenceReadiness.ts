@@ -138,7 +138,7 @@ export function resolveNexoFamilyEvidence(input: Readonly<{
   }
 
   const linked = object && object.lifecycleStatus === "ACTIVE"
-    ? unique(object.sourceLinks.map((link) => link.datasetId))
+    ? unique([...(object.datasetIds ?? []), ...object.sourceLinks.map((link) => link.datasetId)])
     : [];
   const selected = input.dataObjectId?.startsWith("csv:") ? [input.dataObjectId] : [];
   let datasetIds: readonly string[] = [];

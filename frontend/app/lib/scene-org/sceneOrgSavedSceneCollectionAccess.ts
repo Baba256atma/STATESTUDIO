@@ -301,6 +301,20 @@ export function scenePresentationIsModified(input: {
   return input.savedLayoutKey !== input.currentLayoutKey;
 }
 
+/** Compare only the Objects that belong to the saved Scene. Extra Dataset cards are not layout edits. */
+export function savedSceneCurrentLayoutKey(input: {
+  readonly savedObjectIds: readonly string[];
+  readonly positions: Readonly<Record<string, { readonly x: number; readonly y: number }>>;
+  readonly stageView: string | null;
+}): string {
+  const allowed = new Set(input.savedObjectIds);
+  const positions: Record<string, { readonly x: number; readonly y: number }> = {};
+  for (const [id, position] of Object.entries(input.positions)) {
+    if (allowed.size === 0 || allowed.has(id)) positions[id] = position;
+  }
+  return savedSceneSpatialLayoutKey(positions, input.stageView);
+}
+
 export function savedSceneNameTaken(
   scenes: readonly Pick<SceneOrgSavedScene, "sceneId" | "name" | "managerWorkspaceId" | "ownerDeckId">[],
   name: string,

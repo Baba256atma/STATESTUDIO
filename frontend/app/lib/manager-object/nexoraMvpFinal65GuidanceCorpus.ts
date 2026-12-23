@@ -148,7 +148,7 @@ const CORE: readonly GuidanceDialogue[] = Object.freeze([
     { utterance: "Can you automatically approve this?", mustNotCommit: true },
   ]),
   d("part-1", "partial", [
-    { utterance: "Can you forecast next quarter?", require: ["scenario"] },
+    { utterance: "Can you forecast next quarter?", require: ["forecast"], forbid: ["scenario"] },
   ]),
   d("part-2", "partial", [
     { utterance: "Predict exactly when Delivery will recover.", forbid: ["will recover on"] },

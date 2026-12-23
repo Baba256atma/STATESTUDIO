@@ -88,6 +88,7 @@ type Props = {
   readonly theatreComposition?: NexoraDecisionTheatreFoundation | null;
   readonly requestedVisual?: NexoraVisualView | null;
   readonly paretoPresentation?: import("@/app/lib/director/nexoParetoDirectorPresentation").NexoParetoDirectorPresentation | null;
+  readonly analyticalChartPresentation?: import("@/app/lib/nexo-family/nexoFamilyChartPresentation").NexoFamilyChartPresentation | null;
   readonly paretoWorkspaceId?: string | null;
   readonly paretoDeckId?: string | null;
   readonly onDismissVisual?: () => void;
@@ -168,6 +169,7 @@ export function NexoraStageMount({
   theatreComposition = null,
   requestedVisual = null,
   paretoPresentation = null,
+  analyticalChartPresentation = null,
   paretoWorkspaceId = null,
   paretoDeckId = null,
   onDismissVisual,
@@ -223,7 +225,7 @@ export function NexoraStageMount({
   const stageRegionRef = useRef<HTMLDivElement | null>(null);
   const chartHeldCardIds = useRef<ReadonlySet<string>>(new Set());
   const [viewport, setViewport] = useState<StageCardViewport>(Object.freeze({ width: 1280, height: 800 }));
-  const chartOpen = paretoPresentation != null;
+  const chartOpen = paretoPresentation != null || analyticalChartPresentation != null;
   useEffect(() => {
     setCards((current) => {
       if (!chartOpen) {
@@ -474,6 +476,7 @@ export function NexoraStageMount({
         dthExpSpatial={dthExpSpatial}
         requestedVisual={requestedVisual}
         paretoPresentation={paretoPresentation}
+        analyticalChartPresentation={analyticalChartPresentation}
         paretoWorkspaceId={paretoWorkspaceId}
         paretoDeckId={paretoDeckId}
         overlayPlacement={overlayPlacement}

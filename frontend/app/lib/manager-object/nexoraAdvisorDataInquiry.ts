@@ -293,7 +293,8 @@ export function classifyAdvisorDataConversation(utterance: string): AdvisorDataC
     /\b(?:share|portion) of (?:its|their|the) (?:production )?plan\b/.test(query) ||
     /\bproduction plan\b.*\b(?:achieve|achieved|attainment)\b/.test(query) ||
     /\b(?:achieve|achieved)\b.*\bproduction plan\b/.test(query) ||
-    /\bplan attainment\b/.test(query)
+    /\bplan attainment\b/.test(query) ||
+    /\b(?:are we|is production) meeting (?:our |the |its )?(?:production )?plan\b/.test(query)
   ) {
     return "production-performance";
   }
@@ -1481,14 +1482,30 @@ export function answerAdvisorDataInquiry(input: Readonly<{
           focusedObjectLabel: input.focusedObjectLabel ?? null,
         })
       : null;
-    return answer(
-      objectAttainment ?? productionInquiryAnswer({
+    const productionText = objectAttainment ?? productionInquiryAnswer({
+      workspaceId: input.workspaceId,
+      utterance: query,
+      kind,
+      authorizedSourceIds: input.authorizedSourceIds,
+      focusedSourceContextId: dialogue.sourceContextId,
+    });
+    const productionFactsUnavailable = kind === "production-performance" && (
+      productionText.includes("no confirmed production dataset") ||
+      productionText.includes("do not have a confirmed production dataset") ||
+      productionText.includes("Whether production met the plan is unavailable")
+    );
+    if (productionFactsUnavailable) {
+      const nexoFamily = routeNexoFamilyAdvisorInquiry({
         workspaceId: input.workspaceId,
-        utterance: query,
-        kind,
-        authorizedSourceIds: input.authorizedSourceIds,
-        focusedSourceContextId: dialogue.sourceContextId,
-      }),
+        utterance: input.utterance,
+        dialogue,
+        routingContext: input.nexoRoutingContext ?? null,
+        bypassAuthoritativeRoute: true,
+      });
+      if (nexoFamily) return nexoFamily;
+    }
+    return answer(
+      productionText,
       dialogue,
       kind,
       context,

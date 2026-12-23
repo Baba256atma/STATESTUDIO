@@ -133,6 +133,7 @@ type Props = {
     readonly history: number;
     readonly selected: { readonly id: string; readonly title: string; readonly status: string } | null;
   } | null) => void;
+  readonly onAskNexora?: (question: string) => void;
 };
 
 export function ProblemManagementWorkspace({
@@ -142,6 +143,7 @@ export function ProblemManagementWorkspace({
   initialFilter = null,
   initialSelectedId = null,
   onAdvisorContext,
+  onAskNexora,
 }: Props) {
   const version = useSyncExternalStore(subscribeProblemRecords, getProblemRecordVersion, getProblemRecordVersion);
   const [query, setQuery] = useState(initialQuery);
@@ -360,6 +362,7 @@ export function ProblemManagementWorkspace({
               deckId={deckId ?? ""}
               statementExpanded={statementExpanded}
               onToggleStatement={() => setStatementExpanded((value) => !value)}
+              onAskNexora={onAskNexora}
             />
           )}
         </div>
@@ -424,6 +427,7 @@ function ProblemDetails({
   deckId,
   statementExpanded,
   onToggleStatement,
+  onAskNexora,
 }: {
   readonly problem: CanonicalProblem;
   readonly context: ProblemContext;
@@ -431,6 +435,7 @@ function ProblemDetails({
   readonly deckId: string;
   readonly statementExpanded: boolean;
   readonly onToggleStatement: () => void;
+  readonly onAskNexora?: (question: string) => void;
 }) {
   const history = getProblemLifecycleHistory(workspaceId, deckId, problem.problemId);
   const relationships = getProblemRelationshipHistory(workspaceId, deckId, problem.problemId);
@@ -461,6 +466,11 @@ function ProblemDetails({
         {STATUS_LABEL[problem.status]}
       </p>
       <h2 data-testid="nexora-problem-title" style={{ margin: 0, fontSize: "1.15rem", overflowWrap: "anywhere" }}>{problemDisplayLabel(problem)}</h2>
+      {onAskNexora && (problem.status === "CONFIRMED" || problem.status === "REOPENED") ? (
+        <button type="button" data-testid="nexora-problem-analyze" onClick={() => onAskNexora("Analyze this Problem.")} style={quietButton}>
+          Analyze this Problem
+        </button>
+      ) : null}
       <section>
         <h3 style={sectionTitle}>Manager statement</h3>
         <p data-testid="nexora-problem-statement" dir="auto" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>{statement}</p>

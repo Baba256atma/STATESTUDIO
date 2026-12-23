@@ -180,13 +180,13 @@ test("NF03-T26 T27 T28 T35 Pareto readiness is specific and does not calculate",
   assert.equal(ready?.nexoFamilyRoute?.admissionCalled, true);
   assert.equal(ready?.nexoFamilyRoute?.limitations.includes("missing-evidence"), true);
   assert.equal(ready?.nexoFamilyRoute?.limitations.includes("engine-not-implemented"), true);
-  assert.match(ready?.text ?? "", /grouping meaning has not been confirmed/);
+  assert.match(ready?.text ?? "", /Product categories are required to group defective units/);
   assert.doesNotMatch(ready?.text ?? "", /\d+%|80\/20/);
   assert.doesNotMatch(ready?.text ?? "", /Alpha|Beta/);
   const spoken = ask(workspace.workspaceId, `${PARETO} ${imported.sourceContextId}`);
-  assert.match(spoken, /grouping meaning has not been confirmed/);
+  assert.match(spoken, /Product categories are required to group defective units/);
   assert.doesNotMatch(spoken, /Alpha|Beta|\d+%/);
-  assert.match(spoken, /did not invent findings/);
+  assert.match(spoken, /No ranking or percentage was calculated/);
   const multiple = "Date,Product,Planned_Production,Actual_Production,Defective_Units\n2026-11-01,Alpha,10,8,2\n2026-11-08,Beta,10,9,3\n";
   const multipleInput = Object.freeze({
     workspaceId: workspace.workspaceId,
@@ -213,7 +213,7 @@ test("NF03-T26 T27 T28 T35 Pareto readiness is specific and does not calculate",
   const incomplete = inquire(workspace.workspaceId, PARETO, missing.sourceContextId);
   assert.equal(incomplete?.nexoFamilyRoute?.evidence?.evidenceStatus, "incomplete");
   assert.ok(incomplete?.nexoFamilyRoute?.evidence?.limitations.includes("missing-confirmed-measure"));
-  assert.match(incomplete?.text ?? "", /has not been confirmed/);
+  assert.match(incomplete?.text ?? "", /does not contain confirmed defective-unit evidence/);
   assert.doesNotMatch(incomplete?.text ?? "", /Alpha/);
 });
 
@@ -262,7 +262,8 @@ test("NF03-T02 T03 T04 T05 T06 T10 T11 object, KPI, and data-source resolution s
   const data = inquire(workspace.workspaceId, PARETO, imported.sourceContextId);
   assert.equal(data?.nexoFamilyRoute?.evidence?.dataObjectId, imported.sourceContextId);
   assert.equal(data?.nexoFamilyRoute?.evidence?.canonicalObjectId, null);
-  assert.match(data?.text ?? "", /stays a data source/);
+  assert.match(data?.text ?? "", /stays a Dataset/);
+  assert.doesNotMatch(data?.text ?? "", /canonical Object|csv:/);
 });
 
 test("NF03-T07 T08 T12 T13 T14 T15 T16 T17 unauthorized, quality, and time limits stay truthful", () => {

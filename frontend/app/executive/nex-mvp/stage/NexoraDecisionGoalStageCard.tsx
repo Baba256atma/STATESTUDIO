@@ -51,10 +51,11 @@ type Props = Readonly<{
   deckId: string;
   onOpenObject: (canonicalObjectId: string) => void;
   onOpenEvidence: (datasetId: string) => void;
+  onAskNexora?: (question: string) => void;
 }>;
 
 /** Compact read-only Decision Goal summary for the current Deck. */
-export function NexoraDecisionGoalStageCard({ workspaceId, deckId, onOpenObject, onOpenEvidence }: Props) {
+export function NexoraDecisionGoalStageCard({ workspaceId, deckId, onOpenObject, onOpenEvidence, onAskNexora }: Props) {
   useSyncExternalStore(subscribeDecisionDomain, decisionDomainRevision, () => 0);
   useSyncExternalStore(subscribeDeckGoalKpiRelationships, deckGoalKpiRelationshipRevision, () => 0);
   useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
@@ -146,6 +147,11 @@ export function NexoraDecisionGoalStageCard({ workspaceId, deckId, onOpenObject,
         <span data-testid="nexora-decision-goal-card-title" style={{ fontSize: "0.72rem", lineHeight: 1.3 }}>{model.goalName}</span>
         <span data-testid="nexora-decision-goal-card-summary-line" style={{ fontSize: "0.62rem", color: cockpit.muted, lineHeight: 1.3 }}>{summaryLine}</span>
       </button>
+      {onAskNexora ? (
+        <button type="button" data-testid="nexora-decision-goal-card-analyze" onClick={() => onAskNexora("Analyze this Goal.")} style={{ marginTop: "0.25rem", font: "inherit", fontSize: "0.62rem" }}>
+          Analyze Goal
+        </button>
+      ) : null}
       {open ? (
         <div data-testid="nexora-decision-goal-card-details" style={{ display: "grid", gap: "0.35rem", marginTop: "0.3rem" }}>
           {model.rows.length === 0 ? (

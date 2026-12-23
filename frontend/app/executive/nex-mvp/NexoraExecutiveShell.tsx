@@ -491,6 +491,7 @@ import {
   assessSceneOrgSavedSceneOpen,
   listSceneOrgSavedScenesForDeck,
   savedSceneNameTaken,
+  savedSceneCurrentLayoutKey,
   savedSceneRecordLayoutKey,
   savedSceneSpatialLayoutKey,
   scenePresentationIsModified,
@@ -2051,8 +2052,17 @@ export function NexoraExecutiveShell({
   const [paretoPresentation, setParetoPresentation] = useState<
     import("@/app/lib/director/nexoParetoDirectorPresentation").NexoParetoDirectorPresentation | null
   >(null);
+  const [analyticalChartPresentation, setAnalyticalChartPresentation] = useState<
+    import("@/app/lib/nexo-family/nexoFamilyChartPresentation").NexoFamilyChartPresentation | null
+  >(null);
   useEffect(() => {
     setParetoPresentation((current) => {
+      if (!current) return current;
+      if (current.workspaceId !== dataWorkspaceId) return null;
+      if (current.deckId && current.deckId !== activeDeckId) return null;
+      return current;
+    });
+    setAnalyticalChartPresentation((current) => {
       if (!current) return current;
       if (current.workspaceId !== dataWorkspaceId) return null;
       if (current.deckId && current.deckId !== activeDeckId) return null;
@@ -4343,6 +4353,7 @@ export function NexoraExecutiveShell({
         setVisualizationRoute(result.visualizationRoute ?? null);
         if (result.paretoDirectorPresentation) retainedParetoRef.current = result.paretoDirectorPresentation;
         setParetoPresentation(result.paretoDirectorPresentation ?? null);
+        setAnalyticalChartPresentation(result.paretoDirectorPresentation ? null : result.analyticalChartPresentation ?? null);
         const acceptedVisualPresentation = nexoraMVPAcceptedVisualPresentationChanged(
           previousVisualView,
           result.visualView,
@@ -5241,16 +5252,28 @@ export function NexoraExecutiveShell({
     .map((record) => record.executionId)
     .join(",");
   const activeSavedScene = managerSavedScenes.find((scene) => scene.sceneId === activeSavedSceneId) ?? null;
-  const currentSceneLayoutKey = savedSceneSpatialLayoutKey(
-    Object.fromEntries(dataObjectStage.participants.map((participant) => [
-      participant.dataObject.id,
-      {
-        x: participant.presentation.targetPosition[0],
-        y: participant.presentation.targetPosition[1],
-      },
-    ])),
-    stageView,
-  );
+  const currentSceneLayoutKey = activeSavedScene
+    ? savedSceneCurrentLayoutKey({
+      savedObjectIds: (activeSavedScene.spatialState?.objects ?? []).map((object) => object.canonicalObjectId),
+      positions: Object.fromEntries(dataObjectStage.participants.map((participant) => [
+        participant.dataObject.id,
+        {
+          x: participant.presentation.targetPosition[0],
+          y: participant.presentation.targetPosition[1],
+        },
+      ])),
+      stageView,
+    })
+    : savedSceneSpatialLayoutKey(
+      Object.fromEntries(dataObjectStage.participants.map((participant) => [
+        participant.dataObject.id,
+        {
+          x: participant.presentation.targetPosition[0],
+          y: participant.presentation.targetPosition[1],
+        },
+      ])),
+      stageView,
+    );
   const spatialContextMatches =
     sceneSpatialSession.workspaceId === dataWorkspaceId
     && sceneSpatialSession.deckId === spatialContextDeckId
@@ -6697,6 +6720,7 @@ export function NexoraExecutiveShell({
                     workspaceId={dataWorkspaceId}
                     deckId={activeDeckId}
                     onAdvisorContext={setProblemAdvisorContext}
+                    onAskNexora={onSubmitConversationalUtterance}
                   />
                 ) : null
               }
@@ -6868,6 +6892,7 @@ export function NexoraExecutiveShell({
                         setDataRailSelectedSourceId(datasetId);
                         setActiveNav("Data");
                       }}
+                      onAskNexora={onSubmitConversationalUtterance}
                     />
                     </div>
                   ) : null}
@@ -7014,12 +7039,14 @@ export function NexoraExecutiveShell({
               theatreComposition={theatreProjection}
               requestedVisual={visualView.view}
               paretoPresentation={paretoPresentation}
+              analyticalChartPresentation={analyticalChartPresentation}
               paretoWorkspaceId={dataWorkspaceId}
               paretoDeckId={activeDeckId}
               onDismissVisual={() => {
                 setVisualView(emptyNexoraVisualViewRuntime());
                 setVisualizationRoute(null);
                 setParetoPresentation(null);
+                setAnalyticalChartPresentation(null);
               }}
               objectInvestigation={theatreProjection.objectInvestigation}
               investigationVisible={

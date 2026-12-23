@@ -202,6 +202,14 @@ test("NMI context enters the existing Advisor path and preserves the selected ca
   const located = locateSubjectInManagementMap(plant(), "ctx-problem-capacity");
   assert.equal(located.kind, "PROBLEM");
   assert.equal(detectNmiAdvisorIntent("What is related to it?"), "RELATED");
+  const locked = applyNmiAdvisorToPresentedResponse({
+    source: "Product A contributes 61.90% of Defective Units.",
+    utterance: "Which products cause most of our defects?",
+    resolvedCanonicalId: null,
+    bundle: bundle(),
+    locked: true,
+  });
+  assert.equal(locked.source, "Product A contributes 61.90% of Defective Units.");
 });
 
 test("Map, relationship, causal, Attention, roadmap, and gap questions use NMI:2–5 semantics", () => {
