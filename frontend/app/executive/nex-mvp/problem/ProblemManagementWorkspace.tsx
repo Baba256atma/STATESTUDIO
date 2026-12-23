@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cockpit } from "@/app/executive/exs1/shell/executiveCockpitTheme";
 import { getCanonicalObject, listDeckCanonicalObjects } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { listDecisionGoals } from "@/app/lib/scene-org/canonicalDecisionDomain";
@@ -9,7 +9,11 @@ import { getExecutiveOperationsKpiDefinitions } from "@/app/lib/data-reality/dem
 import { getCsvRealDataImport } from "@/app/lib/data-reality/csvRealDataImportStore";
 import { getWorkspaceKeyResult } from "@/app/lib/okr/workspaceOkrContract";
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
-import { hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
+import {
+  ensureHostedBusinessHydrated,
+  hostedBusinessSaveMessage,
+  persistHostedBusinessIfRequired,
+} from "@/app/lib/workspace-auth/hostedBusinessClient";
 import {
   closeProblem,
   confirmProblem,
@@ -95,6 +99,35 @@ function loadError(reason: ProblemFailure): string {
   return "Problem information could not be loaded.";
 }
 
+function problemCreateFailureMessage(reason: ProblemFailure): string {
+  if (reason === "missing-statement") return "Enter a management description before saving.";
+  if (reason === "invalid-attribute") return "Check the Problem title and description before saving.";
+  if (reason === "invalid-deck") return "Select a deck before saving this Problem.";
+  if (reason === "invalid-workspace" || reason === "protected-workspace") return "Workspace access is unavailable. Refresh and try again.";
+  if (reason === "deletion-in-progress") return "This Workspace is being deleted. The Problem was not saved.";
+  if (reason === "revision-conflict") return "Your business information has changed. Refresh the Problem before saving again.";
+  if (reason === "storage-failed" || reason === "storage-unavailable" || reason === "corrupt" || reason === "unsupported-version") {
+    return "The server could not save this Problem. Your input has been preserved. Please retry.";
+  }
+  return "The Problem was not saved. Your input is still here. Please retry.";
+}
+
+function problemRelationshipFailureMessage(reason: ProblemFailure): string {
+  if (reason === "missing-target" || reason === "inactive-target" || reason === "out-of-scope" || reason === "cross-workspace") {
+    return "The selected Object or KPI is no longer available.";
+  }
+  return "The Problem was saved, but the selected relationship was not stored. Review the Object and KPI, then retry.";
+}
+
+async function hostedProblemWriteReady(workspaceId: string): Promise<string | null> {
+  const hydrated = await ensureHostedBusinessHydrated(workspaceId);
+  if (hydrated === "local" || hydrated === "installed" || hydrated === "conflict") return null;
+  if (hydrated === "legacy-pending") return hostedBusinessSaveMessage("legacy-pending");
+  if (hydrated === "schema-unavailable") return hostedBusinessSaveMessage("management_schema_unavailable");
+  if (hydrated === "stale") return hostedBusinessSaveMessage("stale");
+  return hostedBusinessSaveMessage("unavailable");
+}
+
 function kpiName(kpiId: string): string {
   return getExecutiveOperationsKpiDefinitions().find((entry) => entry.id === kpiId)?.name ?? "KPI";
 }
@@ -170,6 +203,7 @@ export function ProblemManagementWorkspace({
   const [createKpiId, setCreateKpiId] = useState("");
   const [createMessage, setCreateMessage] = useState<string | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
+  const pendingCreateId = useRef<string | null>(null);
   void version;
 
   const loaded = useMemo(() => {
@@ -287,30 +321,55 @@ export function ProblemManagementWorkspace({
                   setCreateBusy(true);
                   setCreateMessage("Saving");
                   void coordinateWorkspaceMutation({ workspaceId }, async () => {
-                    const created = createProblemProposal({
-                      workspaceId,
-                      deckId,
-                      title: createTitle,
-                      statement: createStatement,
-                      description: createDescription,
-                      operationId: `problem-${Date.now().toString(36)}`,
-                    });
-                    if (!created.ok) {
-                      setCreateMessage("The problem was not saved. Your input is still here.");
+                    if (!createStatement.trim()) {
+                      setCreateMessage("Enter a management description before saving.");
                       return;
                     }
+                    const hostedReady = await hostedProblemWriteReady(workspaceId);
+                    if (hostedReady) {
+                      setCreateMessage(hostedReady);
+                      return;
+                    }
+                    let problemId = pendingCreateId.current;
+                    if (!problemId) {
+                      const created = createProblemProposal({
+                        workspaceId,
+                        deckId,
+                        title: createTitle,
+                        statement: createStatement,
+                        description: createDescription,
+                        operationId: `problem-${Date.now().toString(36)}`,
+                      });
+                      if (!created.ok) {
+                        setCreateMessage(problemCreateFailureMessage(created.reason));
+                        return;
+                      }
+                      problemId = created.value.problemId;
+                      pendingCreateId.current = problemId;
+                    }
                     if (createObjectId) {
-                      linkProblemObject({ workspaceId, deckId, problemId: created.value.problemId, canonicalObjectId: createObjectId });
+                      const linkedObject = linkProblemObject({ workspaceId, deckId, problemId, canonicalObjectId: createObjectId });
+                      if (!linkedObject.ok && linkedObject.reason !== "duplicate-relationship") {
+                        const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                        setCreateMessage(persisted.ok ? problemRelationshipFailureMessage(linkedObject.reason) : hostedBusinessSaveMessage(persisted.error));
+                        return;
+                      }
                     }
                     if (createObjectId && createKpiId) {
-                      linkProblemKpiContext({ workspaceId, deckId, problemId: created.value.problemId, canonicalObjectId: createObjectId, kpiId: createKpiId });
+                      const linkedKpi = linkProblemKpiContext({ workspaceId, deckId, problemId, canonicalObjectId: createObjectId, kpiId: createKpiId });
+                      if (!linkedKpi.ok && linkedKpi.reason !== "duplicate-relationship") {
+                        const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                        setCreateMessage(persisted.ok ? problemRelationshipFailureMessage(linkedKpi.reason) : hostedBusinessSaveMessage(persisted.error));
+                        return;
+                      }
                     }
                     const persisted = await persistHostedBusinessIfRequired(workspaceId);
                     if (!persisted.ok) {
                       setCreateMessage(hostedBusinessSaveMessage(persisted.error));
                       return;
                     }
-                    setSelectedId(created.value.problemId);
+                    pendingCreateId.current = null;
+                    setSelectedId(problemId);
                     setChosenFilter("PENDING");
                     setCreateOpen(false);
                     setCreateTitle("");
@@ -320,7 +379,7 @@ export function ProblemManagementWorkspace({
                     setCreateKpiId("");
                     setCreateMessage("Problem saved");
                     setPane("detail");
-                  }).catch(() => setCreateMessage("The problem was not saved. Your input is still here.")).finally(() => setCreateBusy(false));
+                  }).catch(() => setCreateMessage("The Problem was not saved. Your input is still here. Please retry.")).finally(() => setCreateBusy(false));
                 }}
                 style={{ display: "grid", gap: "0.35rem", marginTop: "0.45rem" }}
               >
@@ -699,6 +758,11 @@ function ProblemLifecycleActions({
   if (!actions.ok) return null;
   const run = (action: "confirm" | "dismiss" | "close" | "reopen") => {
     void coordinateWorkspaceMutation({ workspaceId }, async () => {
+      const hostedReady = await hostedProblemWriteReady(workspaceId);
+      if (hostedReady) {
+        setMessage(hostedReady);
+        return;
+      }
       const input = {
         workspaceId,
         deckId,

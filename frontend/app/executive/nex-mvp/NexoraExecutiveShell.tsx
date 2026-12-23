@@ -816,6 +816,11 @@ export function NexoraExecutiveShell({
   const activeDeckId = managerDecksEligible
     ? deckRegistry.workspaces[dataWorkspaceId]?.activeDeckId ?? NEXORA_EXECUTIVE_DECK_ID
     : deckIdentityForDemoProfile(dataWorkspaceId, storedDemoProfile)?.deckId ?? null;
+  const registeredActiveDeckId = managerDecksEligible
+    ? (deckRegistry.workspaces[dataWorkspaceId]?.decks.some((deck) => deck.deckId === activeDeckId && deck.status === "ACTIVE")
+      ? activeDeckId
+      : null)
+    : activeDeckId;
   const deckStageUnassigned =
     managerDecksEligible && activeDeckId !== NEXORA_EXECUTIVE_DECK_ID;
   const permitProductFixtures =
@@ -6776,9 +6781,9 @@ export function NexoraExecutiveShell({
               overlay={
                 application.workspace === "problem" ? (
                   <ProblemManagementWorkspace
-                    key={`${dataWorkspaceId}:${activeDeckId ?? ""}`}
+                    key={`${dataWorkspaceId}:${registeredActiveDeckId ?? ""}`}
                     workspaceId={dataWorkspaceId}
-                    deckId={activeDeckId}
+                    deckId={registeredActiveDeckId}
                     onAdvisorContext={setProblemAdvisorContext}
                     onAskNexora={onSubmitConversationalUtterance}
                   />

@@ -34,7 +34,7 @@ import {
   updateHostedCanonicalObjectFromBrowser,
 } from "@/app/lib/workspace-auth/hostedObjectClient";
 import { nexoraAccountStorageGeneration } from "@/app/lib/workspace-auth/hostedAccountStorage";
-import { hostedBusinessPersistenceRequired, hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
+import { ensureHostedBusinessHydrated, hostedBusinessPersistenceRequired, hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 import {
   adviseCanonicalObjectResponsibility,
   preselectResponsibilityKpis,
@@ -1032,6 +1032,11 @@ function ObjectResponsibilityGuidance({
           data-testid="nexora-org-kpi-save"
           onClick={() => {
             void runFencedWorkspaceMutation(workspaceId, async () => {
+              const hydrated = await ensureHostedBusinessHydrated(workspaceId);
+              if (hydrated !== "local" && hydrated !== "installed" && hydrated !== "conflict") {
+                setSelectionMessage(hostedBusinessSaveMessage(hydrated === "legacy-pending" ? "legacy-pending" : hydrated === "schema-unavailable" ? "management_schema_unavailable" : hydrated === "stale" ? "stale" : "unavailable"));
+                return;
+              }
               const saved = saveCanonicalObjectKpiSelection({
                 workspaceId,
                 canonicalObjectId: object.canonicalObjectId,
@@ -1074,6 +1079,11 @@ function ObjectResponsibilityGuidance({
               onClick={() => {
                 if (!selectedGoal) return;
                 void runFencedWorkspaceMutation(workspaceId, async () => {
+                  const hydrated = await ensureHostedBusinessHydrated(workspaceId);
+                  if (hydrated !== "local" && hydrated !== "installed" && hydrated !== "conflict") {
+                    setSelectionMessage(hostedBusinessSaveMessage(hydrated === "legacy-pending" ? "legacy-pending" : hydrated === "schema-unavailable" ? "management_schema_unavailable" : hydrated === "stale" ? "stale" : "unavailable"));
+                    return;
+                  }
                   const saved = approveDeckGoalKpiRelationship({
                     workspaceId,
                     deckId,

@@ -270,3 +270,17 @@ test("F01-F10 shell keeps the stage canvas mounted and hides it while Problem ma
   assert.match(advisor, /Advisor/);
   assert.doesNotMatch(shell, /executive-nav-problems/);
 });
+
+test("HOST-07 manager Problem save hydrates Hosted authority and reports the actual failure", () => {
+  const workspace = readFileSync(new URL("./ProblemManagementWorkspace.tsx", import.meta.url), "utf8");
+  const shell = readFileSync(new URL("../NexoraExecutiveShell.tsx", import.meta.url), "utf8");
+  assert.match(workspace, /ensureHostedBusinessHydrated/);
+  assert.match(workspace, /Enter a management description before saving/);
+  assert.match(workspace, /problemCreateFailureMessage\(created\.reason\)/);
+  assert.match(workspace, /linkProblemObject/);
+  assert.match(workspace, /linkedObject\.ok/);
+  assert.match(workspace, /linkedKpi\.ok/);
+  assert.match(workspace, /pendingCreateId/);
+  assert.match(shell, /registeredActiveDeckId/);
+  assert.match(shell, /deckId=\{registeredActiveDeckId\}/);
+});

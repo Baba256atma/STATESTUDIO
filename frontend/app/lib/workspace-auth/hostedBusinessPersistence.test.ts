@@ -58,7 +58,9 @@ import { bindNexoraAccountStorage, nexoraAccountStorageGeneration, resetNexoraAc
 import {
   confirmHostedLegacyBusinessRecords,
   hostedBusinessLegacyPending,
+  hostedBusinessRevisionKnown,
   hydrateHostedBusinessManagement,
+  persistHostedBusinessIfRequired,
 } from "./hostedBusinessClient.ts";
 import {
   emptyHostedBusinessSnapshot,
@@ -672,6 +674,49 @@ test("T28 T29 legacy browser records stay local until confirmation and lose to s
     const conflict = await hydrateHostedBusinessManagement({ workspaceId, generation: nexoraAccountStorageGeneration() });
     assert.equal(conflict, "conflict");
     assert.deepEqual(getCanonicalObjectKpiSelection(workspaceId, object.value.canonicalObjectId)?.kpiIds, [VARIANCE]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetNexoraAccountStorageForTests();
+  }
+});
+
+test("HOST-07 Problem persist waits for Hosted revision hydration", async () => {
+  isolateDomain();
+  resetNexoraAccountStorageForTests();
+  bindNexoraAccountStorage({ deploymentMode: "hosted", userId: "dev:host06_a" });
+  const workspaceId = "ws_bbbbbbbbbbbbbbbbbbbbbb";
+  const originalFetch = globalThis.fetch;
+  let putCount = 0;
+  let putRevision: number | null = null;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "PUT") {
+      putCount += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { expectedRevision?: number };
+      putRevision = body.expectedRevision ?? null;
+      return new Response(JSON.stringify({
+        ...emptyHostedBusinessSnapshot(workspaceId),
+        revision: (body.expectedRevision ?? 0) + 1,
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      ...emptyHostedBusinessSnapshot(workspaceId),
+      revision: 3,
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    assert.equal(hostedBusinessRevisionKnown(workspaceId), false);
+    const blocked = await persistHostedBusinessIfRequired(workspaceId);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.equal(blocked.error, "hydration_pending");
+    assert.equal(putCount, 0);
+
+    const hydrated = await hydrateHostedBusinessManagement({ workspaceId, generation: nexoraAccountStorageGeneration() });
+    assert.equal(hydrated, "installed");
+    assert.equal(hostedBusinessRevisionKnown(workspaceId), true);
+    const saved = await persistHostedBusinessIfRequired(workspaceId);
+    assert.equal(saved.ok, true);
+    assert.equal(putCount, 1);
+    assert.equal(putRevision, 3);
   } finally {
     globalThis.fetch = originalFetch;
     resetNexoraAccountStorageForTests();

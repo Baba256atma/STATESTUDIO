@@ -66,6 +66,10 @@ export function hostedBusinessRevision(workspaceId: string): number {
   return revisions.get(workspaceId) ?? 0;
 }
 
+export function hostedBusinessRevisionKnown(workspaceId: string): boolean {
+  return revisions.has(workspaceId);
+}
+
 export function hostedBusinessLegacyPending(workspaceId: string): boolean {
   return legacyPending.get(workspaceId) === true;
 }
@@ -202,8 +206,18 @@ export async function commitHostedBusinessManagement(workspaceId: string): Promi
   return { ok: true, snapshot: body };
 }
 
+export async function ensureHostedBusinessHydrated(workspaceId: string): Promise<HostedBusinessHydration | "local"> {
+  if (!hostedBusinessPersistenceRequired(workspaceId)) return "local";
+  if (revisions.has(workspaceId) && legacyPending.get(workspaceId) !== true) return "installed";
+  return hydrateHostedBusinessManagement({
+    workspaceId,
+    generation: nexoraAccountStorageGeneration(),
+  });
+}
+
 export async function persistHostedBusinessIfRequired(workspaceId: string): Promise<HostedBusinessCommitResult | { ok: true }> {
   if (!hostedBusinessPersistenceRequired(workspaceId)) return { ok: true };
+  if (!revisions.has(workspaceId)) return { ok: false, error: "hydration_pending" };
   return commitHostedBusinessManagement(workspaceId);
 }
 
@@ -216,9 +230,12 @@ export async function confirmHostedLegacyBusinessRecords(workspaceId: string): P
 }
 
 export function hostedBusinessSaveMessage(error: string): string {
-  if (error === "stale_revision") return "This record changed in another session. Refresh and review the latest saved version.";
+  if (error === "stale_revision") return "Your business information has changed. Refresh before saving again.";
   if (error === "authentication_required") return "Sign in again to save this business record.";
   if (error === "management_schema_unavailable") return "Hosted business storage is not prepared yet. The change was not saved.";
   if (error === "stale") return "The save response belonged to a previous account or Workspace and was ignored.";
+  if (error === "hydration_pending") return "Hosted business records are still loading. Your input has been preserved. Please retry.";
+  if (error === "legacy-pending") return "Confirm the local business records before saving this change.";
+  if (error === "unavailable" || error === "data_store_unavailable") return "The persistence service is unavailable. Your input has been preserved. Please retry.";
   return "The Hosted save failed. Your input is still here. Retry to save it on the server.";
 }

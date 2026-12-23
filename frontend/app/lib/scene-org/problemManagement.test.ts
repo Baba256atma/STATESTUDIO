@@ -107,6 +107,19 @@ test("A01-A11 a manager statement becomes one proposed problem without evidence"
   assert.equal(english.value.createdAt, NOW);
   assert.equal(english.value.updatedAt, NOW);
   assert.equal(english.value.statement, "Customer deliveries have been delayed for three weeks.");
+  const untitled = createProblemProposal(proposal({
+    workspaceId: workspace.workspaceId,
+    deckId: project,
+    title: "",
+    statement: "Optional title and description may be omitted.",
+    description: "",
+    operationId: "optional-empty-1",
+  }));
+  assert.equal(untitled.ok, true);
+  if (untitled.ok) {
+    assert.equal(untitled.value.title, null);
+    assert.equal(untitled.value.description, null);
+  }
 
   const persian = "هزینه تولید در سه ماه گذشته افزایش پیدا کرده است\nو هنوز علت آن را نمی‌دانم.";
   const stored = createProblemProposal(proposal({

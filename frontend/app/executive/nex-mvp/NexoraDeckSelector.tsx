@@ -24,7 +24,7 @@ import { canonicalObjectRevision, listDeckCanonicalObjects, subscribeCanonicalOb
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
 import { createHostedDeckFromBrowser, updateHostedDeckFromBrowser } from "@/app/lib/workspace-auth/hostedDeckClient";
 import { createDecisionGoal, listDecisionGoals, validDecisionGoalName } from "@/app/lib/scene-org/canonicalDecisionDomain";
-import { hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
+import { ensureHostedBusinessHydrated, hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 
 function activeDeckIdForLoad(workspaceId: string): string | null {
   return listManagerDecks(workspaceId).length > 0 ? (getDeckRegistrySnapshot().workspaces[workspaceId]?.activeDeckId ?? "executive") : null;
@@ -371,6 +371,13 @@ export function NexoraDeckSelector({
                     setDraftGoal("");
                     setPendingDeckId(null);
                     operationId.current = null;
+                    return;
+                  }
+                  const hydrated = await ensureHostedBusinessHydrated(workspaceId);
+                  if (hydrated !== "local" && hydrated !== "installed" && hydrated !== "conflict") {
+                    setPendingDeckId(deckId);
+                    setDraftGoal(goal);
+                    setFailure(hostedBusinessSaveMessage(hydrated === "legacy-pending" ? "legacy-pending" : hydrated === "schema-unavailable" ? "management_schema_unavailable" : hydrated === "stale" ? "stale" : "unavailable"));
                     return;
                   }
                   const recorded = createDecisionGoal({ workspaceId, deckId, name: goal });

@@ -397,7 +397,8 @@ function textField(value: unknown, limit: number): string | null | "invalid" {
   if (value == null) return null;
   if (typeof value !== "string") return "invalid";
   const trimmed = endsTrimmed(value);
-  if (trimmed.length === 0 || trimmed.length > limit) return "invalid";
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > limit) return "invalid";
   return trimmed;
 }
 

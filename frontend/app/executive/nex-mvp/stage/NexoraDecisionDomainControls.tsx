@@ -21,7 +21,7 @@ import { assessScenarioEvidenceCurrency } from "@/app/lib/scene-org/causalScenar
 import { subscribeCausalInvestigations, causalInvestigationRevision } from "@/app/lib/scene-org/canonicalCausalInvestigationDomain";
 import { subscribeDeckDatasetReferences, getDeckDatasetReferenceSnapshot } from "@/app/lib/deck/nexoraDeckDatasetReferenceRegistry";
 import { coordinateWorkspaceMutation, WORKSPACE_UNAVAILABLE_MESSAGE } from "@/app/lib/workspace/workspaceAuthorityFence";
-import { hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
+import { ensureHostedBusinessHydrated, hostedBusinessSaveMessage, persistHostedBusinessIfRequired } from "@/app/lib/workspace-auth/hostedBusinessClient";
 import { NexoraDecisionGoalMeasurableResultForm } from "./NexoraDecisionGoalMeasurableResultForm";
 
 type Props = Readonly<{
@@ -88,6 +88,11 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
   };
   const write = (action: () => void | Promise<void>) => {
     void coordinateWorkspaceMutation({ workspaceId }, async () => {
+      const hydrated = await ensureHostedBusinessHydrated(workspaceId);
+      if (hydrated !== "local" && hydrated !== "installed" && hydrated !== "conflict") {
+        setMessage(hostedBusinessSaveMessage(hydrated === "legacy-pending" ? "legacy-pending" : hydrated === "schema-unavailable" ? "management_schema_unavailable" : hydrated === "stale" ? "stale" : "unavailable"));
+        return;
+      }
       await action();
       const persisted = await persistHostedBusinessIfRequired(workspaceId);
       if (!persisted.ok) setMessage(hostedBusinessSaveMessage(persisted.error));
