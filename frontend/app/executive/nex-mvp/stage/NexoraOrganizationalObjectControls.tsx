@@ -24,6 +24,7 @@ import {
   type CanonicalObjectType,
 } from "@/app/lib/scene-org/canonicalObjectRegistry";
 import { listWorkspaceDecks } from "@/app/lib/deck/nexoraDeckRegistry";
+import { managerFacingObjectTypeLabel } from "@/app/lib/spatial-presentation/executiveStageObjectExperience";
 import {
   assignHostedObjectDeckFromBrowser,
   createHostedCanonicalObjectFromBrowser,
@@ -64,7 +65,16 @@ import {
   deckGoalKpiRelationshipRevision,
   listActiveDeckGoalKpiRelationships,
   subscribeDeckGoalKpiRelationships,
+  updateDeckGoalKpiAssignment,
 } from "@/app/lib/scene-org/deckGoalKpiRelationship";
+import {
+  getCanonicalObjectIndicatorAssignment,
+  saveCanonicalObjectIndicatorAssignment,
+} from "@/app/lib/scene-org/canonicalObjectKpiSelection";
+import { EMPTY_INDICATOR_ASSIGNMENT, classificationLabel, type IndicatorManagementAssignment } from "@/app/lib/scene-org/indicatorAssignmentContract";
+import { assessResolvedIndicatorPerformance } from "@/app/lib/scene-org/indicatorAssignmentResolution";
+import { suggestIndicatorClassification } from "@/app/lib/data-reality/indicatorClassificationGuidance";
+import { NexoraIndicatorAssignmentEditor } from "./NexoraIndicatorAssignmentEditor";
 import { getWorkspaceById } from "@/app/lib/workspace/workspaceRegistryStore";
 import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
 import {
@@ -255,7 +265,7 @@ export function NexoraOrganizationalObjectControls({ workspaceId, deckId, deckNa
                 >
                   <span style={{ display: "block" }}>{object.displayName}</span>
                   <span style={{ display: "block", color: cockpit.muted, fontSize: "0.62rem" }}>
-                    {object.objectType} · {onDeck ? `On ${deckLabel}` : "Not on this Deck"}
+                    {managerFacingObjectTypeLabel(object.objectType)} · {onDeck ? `On ${deckLabel}` : "Not on this Deck"}
                   </span>
                 </button>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
@@ -881,6 +891,8 @@ function ObjectResponsibilityGuidance({
   const [manualIds, setManualIds] = useState<readonly string[]>([]);
   const [catalogKpiId, setCatalogKpiId] = useState("");
   const [selectionMessage, setSelectionMessage] = useState<string | null>(null);
+  const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, IndicatorManagementAssignment>>({});
+  const [goalAssignmentDrafts, setGoalAssignmentDrafts] = useState<Record<string, IndicatorManagementAssignment>>({});
   const suggestionIdList = guidance.suggestions.map((entry) => entry.kpiId);
   const proposed = preselectResponsibilityKpis({
     reviewed: approved != null,
@@ -931,11 +943,85 @@ function ObjectResponsibilityGuidance({
           </p>
         ) : (
           <ul data-testid="nexora-org-kpi-approved" style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "0.2rem" }}>
-            {approvedNames.map((entry) => (
+            {approvedNames.map((entry) => {
+              const approvedAssignment = getCanonicalObjectIndicatorAssignment(workspaceId, object.canonicalObjectId, entry.kpiId) ?? EMPTY_INDICATOR_ASSIGNMENT;
+              const draft = assignmentDrafts[entry.kpiId] ?? approvedAssignment;
+              const suggestion = suggestIndicatorClassification({
+                kpiId: entry.kpiId,
+                kpiName: entry.name,
+                objectResponsibility: object.responsibility,
+                goalName: selectedGoal?.name,
+                goalRelated: Boolean(selectedGoal && goalRelations.some((relation) => relation.kpiId === entry.kpiId)),
+              });
+              const performance = assessResolvedIndicatorPerformance({
+                workspaceId,
+                canonicalObjectId: object.canonicalObjectId,
+                kpiId: entry.kpiId,
+                evidence: readWorkspaceProductionMetricEvidence(workspaceId),
+              });
+              return (
               <li key={entry.kpiId} data-testid={`nexora-org-kpi-approved-${entry.kpiId}`} style={{ color: cockpit.text, fontSize: "0.68rem", lineHeight: 1.4 }}>
                 {entry.name} · {entry.evidence}
+                <span data-testid={`nexora-org-kpi-classification-${entry.kpiId}`} data-classification={approvedAssignment.classification ?? "UNCLASSIFIED"} title="Approved classification. Unclassified means the manager has not approved a classification.">
+                  {" "}· Approved {classificationLabel(approvedAssignment.classification)}
+                </span>
+                <span data-testid={`nexora-org-kpi-performance-${entry.kpiId}`}> · {performance.evaluation.status.replaceAll("_", " ").toLowerCase()}</span>
+                <NexoraIndicatorAssignmentEditor
+                  kpiId={entry.kpiId}
+                  assignment={draft}
+                  suggestedClassification={suggestion.suggestedClassification}
+                  suggestedRationale={suggestion.rationale}
+                  onChange={(next) => setAssignmentDrafts((current) => ({ ...current, [entry.kpiId]: next }))}
+                />
+                <button
+                  type="button"
+                  data-testid={`nexora-org-kpi-assignment-save-${entry.kpiId}`}
+                  onClick={() => {
+                    void runFencedWorkspaceMutation(workspaceId, async () => {
+                      const saved = saveCanonicalObjectIndicatorAssignment({
+                        workspaceId,
+                        canonicalObjectId: object.canonicalObjectId,
+                        kpiId: entry.kpiId,
+                        assignment: draft,
+                      });
+                      if (!saved.ok) {
+                        setSelectionMessage("Indicator assignment was not saved.");
+                        return;
+                      }
+                      if (hostedBusinessPersistenceRequired(workspaceId)) {
+                        const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                        if (!persisted.ok) {
+                          setSelectionMessage(hostedBusinessSaveMessage(persisted.error));
+                          return;
+                        }
+                      }
+                      setAssignmentDrafts((current) => {
+                        const next = { ...current };
+                        delete next[entry.kpiId];
+                        return next;
+                      });
+                      setSelectionMessage("Saved indicator assignment");
+                    }).catch(() => setSelectionMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
+                  }}
+                  style={buttonStyle}
+                >
+                  Save assignment
+                </button>
+                <button
+                  type="button"
+                  data-testid={`nexora-org-kpi-assignment-cancel-${entry.kpiId}`}
+                  onClick={() => setAssignmentDrafts((current) => {
+                    const next = { ...current };
+                    delete next[entry.kpiId];
+                    return next;
+                  })}
+                  style={buttonStyle}
+                >
+                  Cancel assignment edit
+                </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </section>
@@ -981,6 +1067,84 @@ function ObjectResponsibilityGuidance({
                   <p data-testid={`nexora-goal-kpi-state-${relation.kpiId}`} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
                     {activeLink ? "Approved for this goal." : savedOnObject ? "Relevant. Not approved for this goal." : "Relevant. Approve the KPI on this Object before linking it to the goal."}
                   </p>
+                  {(() => {
+                    const suggestion = suggestIndicatorClassification({
+                      kpiId: relation.kpiId,
+                      kpiName: relation.kpiName,
+                      objectResponsibility: object.responsibility,
+                      goalName: selectedGoal?.name,
+                      goalRelated: true,
+                    });
+                    const approvedAssignment = activeLink?.assignment ?? EMPTY_INDICATOR_ASSIGNMENT;
+                    const draft = goalAssignmentDrafts[`${selectedGoal?.goalId}:${relation.kpiId}`] ?? approvedAssignment;
+                    return (
+                      <>
+                        <p data-testid={`nexora-goal-kpi-classification-${relation.kpiId}`} data-classification={activeLink ? (approvedAssignment.classification ?? "UNCLASSIFIED") : (suggestion.suggestedClassification ?? "UNCLASSIFIED")} data-approval={activeLink ? "approved" : "suggested"} style={{ margin: 0, color: cockpit.muted, fontSize: "0.64rem" }}>
+                          {activeLink ? `Approved classification ${classificationLabel(approvedAssignment.classification)}` : `Suggested classification ${suggestion.suggestedClassification ?? "Unclassified"}`}
+                        </p>
+                        <NexoraIndicatorAssignmentEditor
+                          kpiId={`goal-${relation.kpiId}`}
+                          assignment={draft}
+                          suggestedClassification={suggestion.suggestedClassification}
+                          suggestedRationale={suggestion.rationale}
+                          onChange={(next) => setGoalAssignmentDrafts((current) => ({ ...current, [`${selectedGoal?.goalId}:${relation.kpiId}`]: next }))}
+                        />
+                        {activeLink ? (
+                          <button
+                            type="button"
+                            data-testid={`nexora-goal-kpi-assignment-save-${relation.kpiId}`}
+                            onClick={() => {
+                              if (!selectedGoal) return;
+                              void runFencedWorkspaceMutation(workspaceId, async () => {
+                                const saved = updateDeckGoalKpiAssignment({
+                                  workspaceId,
+                                  deckId,
+                                  goalId: selectedGoal.goalId,
+                                  canonicalObjectId: object.canonicalObjectId,
+                                  kpiId: relation.kpiId,
+                                  assignment: draft,
+                                });
+                                if (!saved.ok) {
+                                  setSelectionMessage("Goal indicator assignment was not saved.");
+                                  return;
+                                }
+                                if (hostedBusinessPersistenceRequired(workspaceId)) {
+                                  const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                                  if (!persisted.ok) {
+                                    setSelectionMessage(hostedBusinessSaveMessage(persisted.error));
+                                    return;
+                                  }
+                                }
+                                setGoalAssignmentDrafts((current) => {
+                                  const next = { ...current };
+                                  delete next[`${selectedGoal.goalId}:${relation.kpiId}`];
+                                  return next;
+                                });
+                                setSelectionMessage("Saved goal indicator assignment");
+                              }).catch(() => setSelectionMessage(WORKSPACE_UNAVAILABLE_MESSAGE));
+                            }}
+                            style={buttonStyle}
+                          >
+                            Save goal assignment
+                          </button>
+                        ) : null}
+                        {activeLink ? (
+                          <button
+                            type="button"
+                            data-testid={`nexora-goal-kpi-assignment-cancel-${relation.kpiId}`}
+                            onClick={() => setGoalAssignmentDrafts((current) => {
+                              const next = { ...current };
+                              delete next[`${selectedGoal?.goalId}:${relation.kpiId}`];
+                              return next;
+                            })}
+                            style={buttonStyle}
+                          >
+                            Cancel goal assignment edit
+                          </button>
+                        ) : null}
+                      </>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -1091,6 +1255,7 @@ function ObjectResponsibilityGuidance({
                     canonicalObjectId: object.canonicalObjectId,
                     kpiId: relation.kpiId,
                     reason: relation.reason,
+                    assignment: goalAssignmentDrafts[`${selectedGoal.goalId}:${relation.kpiId}`] ?? EMPTY_INDICATOR_ASSIGNMENT,
                   });
                   if (!saved.ok) {
                     setSelectionMessage(goalRelationshipMessage(saved.reason));

@@ -85,19 +85,7 @@ export function NexoraConversationalInput({
           placeholder={placeholder}
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={onKeyDown}
-          style={{
-            flex: 1,
-            resize: "none",
-            border: `1px solid ${cockpit.border}`,
-            background: "var(--nx-bg-control)",
-            color: cockpit.text,
-            fontFamily: "inherit",
-            fontSize: "0.78rem",
-            lineHeight: 1.35,
-            padding: "0.4rem 0.5rem",
-            borderRadius: 2,
-            outline: "none",
-          }}
+          className="nexora-ask-field"
         />
         <button
           type="button"
@@ -105,18 +93,7 @@ export function NexoraConversationalInput({
           aria-label="Submit to Nexora"
           disabled={disabled || value.trim().length === 0}
           onClick={submit}
-          style={{
-            border: `1px solid ${cockpit.border}`,
-            background: "transparent",
-            color: cockpit.muted,
-            fontSize: "0.58rem",
-            letterSpacing: "0.1em",
-            textTransform: "uppercase",
-            padding: "0.45rem 0.55rem",
-            cursor: disabled ? "default" : "pointer",
-            fontFamily: "inherit",
-            opacity: disabled || value.trim().length === 0 ? 0.5 : 1,
-          }}
+          className="nexora-ask-send"
         >
           Send
         </button>

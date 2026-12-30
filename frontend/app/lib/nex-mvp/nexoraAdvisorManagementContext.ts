@@ -1,10 +1,23 @@
 import { adviseCanonicalObjectResponsibility, assessCanonicalObjectKpi, readWorkspaceProductionMetricEvidence } from "../data-reality/canonicalObjectKpiGuidance.ts";
-import { listDecisionGoals } from "../scene-org/canonicalDecisionDomain.ts";
+import { getManagerDecision, listDecisionGoals } from "../scene-org/canonicalDecisionDomain.ts";
 import { getCanonicalObject } from "../scene-org/canonicalObjectRegistry.ts";
 import { getCanonicalObjectKpiSelection } from "../scene-org/canonicalObjectKpiSelection.ts";
 import { listDecisionGoalKeyResults, presentDecisionGoalKeyResult } from "../scene-org/decisionGoalKeyResult.ts";
 import { listActiveDeckGoalKpiRelationships } from "../scene-org/deckGoalKpiRelationship.ts";
+import { resolveIndicatorAssignment, evaluateIndicatorPerformance } from "../scene-org/indicatorAssignmentResolution.ts";
+import { classificationLabel } from "../scene-org/indicatorAssignmentContract.ts";
+import { suggestIndicatorClassification } from "../data-reality/indicatorClassificationGuidance.ts";
 import { getCanonicalProblem, getProblemRelationships, listProblemsForObject } from "../scene-org/problemManagement.ts";
+import { resolveManagementContext } from "../scene-org/managementContextResolution.ts";
+import { resolveManagementEntity, type ManagementEntityType } from "../scene-org/managementEntityReference.ts";
+import { listContextualIndicatorCards, resolveExecutiveManagementSubject } from "../scene-org/executiveManagementSubject.ts";
+import { evaluateActionSchedule, executionProgress, listManagementActions } from "../scene-org/canonicalManagementAction.ts";
+import { compareResultOutcome, listManagementResults } from "../scene-org/canonicalManagementResult.ts";
+import { explainDecisionMemory, projectDecisionMemory } from "../scene-org/decisionMemoryProjection.ts";
+import { evaluateNexoLoop } from "../scene-org/nexoLoopProjection.ts";
+import { presentDecisionApprover } from "../scene-org/managementApprovalActor.ts";
+import { presentDecisionTimeEvidence } from "../scene-org/decisionApprovalEvidence.ts";
+import { getManagementAnalysis, listManagementAnalyses } from "../scene-org/canonicalManagementAnalysis.ts";
 
 export type AdvisorNavigationSurface =
   | "home"
@@ -120,11 +133,46 @@ function evidencePhrase(indicator: AdvisorIndicatorFact): string {
   return "No observation is available for this indicator.";
 }
 
+function classificationPhrase(indicator: AdvisorIndicatorFact): string {
+  const approved = indicator.approvedClassification
+    ? `Approved classification ${classificationLabel(indicator.approvedClassification)}.`
+    : indicator.approved
+      ? "Approved classification Unclassified."
+      : "Classification is not approved.";
+  const suggested = indicator.suggestedClassification
+    ? ` Suggested classification ${classificationLabel(indicator.suggestedClassification)}.`
+    : "";
+  const rationale = indicator.classificationRationale ? ` ${indicator.classificationRationale}` : "";
+  const performance = indicator.performanceStatus
+    ? ` Performance status ${indicator.performanceStatus.replaceAll("_", " ").toLowerCase()}.`
+    : "";
+  return `${approved}${suggested}${rationale}${performance}`.trim();
+}
+
 function indicatorSentence(indicators: readonly AdvisorIndicatorFact[]): string {
   if (indicators.length === 0) return "No KPI has been approved yet.";
   return indicators.map((indicator) =>
-    `${indicator.name}: ${formatAdvisorObservation(indicator.value, indicator.unit)}. ${evidencePhrase(indicator)}`,
+    `${indicator.name}: ${formatAdvisorObservation(indicator.value, indicator.unit)}. ${evidencePhrase(indicator)} ${classificationPhrase(indicator)}`,
   ).join(" ");
+}
+
+export function explainAdvisorIndicatorClassification(input: {
+  readonly indicator: AdvisorIndicatorFact;
+  readonly goalName?: string | null;
+}): string {
+  const goal = input.goalName?.trim();
+  const identity = `${input.indicator.name} (${input.indicator.kpiId})`;
+  const context = goal ? ` for Goal “${goal}”` : "";
+  const approved = input.indicator.approvedClassification
+    ? `The approved classification${context} is ${classificationLabel(input.indicator.approvedClassification)}.`
+    : `No classification is approved${context}.`;
+  const suggestion = input.indicator.suggestedClassification
+    ? ` Nexora suggested ${classificationLabel(input.indicator.suggestedClassification)}.`
+    : "";
+  const rationale = input.indicator.classificationRationale ? ` ${input.indicator.classificationRationale}` : "";
+  const evidence = evidencePhrase(input.indicator);
+  const performance = input.indicator.performanceExplanation ? ` ${input.indicator.performanceExplanation}` : "";
+  return `${identity}${context} measures the approved indicator definition. ${approved}${suggestion}${rationale} ${evidence}${performance} This does not establish a cause.`.replace(/\s+/g, " ").trim();
 }
 
 function actionsFor(kind: string, recordId: string | null): readonly AdvisorManagementAction[] {
@@ -182,6 +230,15 @@ export type AdvisorIndicatorFact = {
   readonly missing: readonly string[];
   readonly objectId?: string;
   readonly objectName?: string;
+  readonly approvedClassification?: "KRI" | "RI" | "PI" | "KPI" | null;
+  readonly suggestedClassification?: "KRI" | "RI" | "PI" | "KPI" | null;
+  readonly classificationRationale?: string | null;
+  readonly criticality?: string | null;
+  readonly target?: number | null;
+  readonly threshold?: number | null;
+  readonly evaluationFrequency?: string | null;
+  readonly performanceStatus?: string | null;
+  readonly performanceExplanation?: string | null;
 };
 
 export type AdvisorNamedLink = {
@@ -231,8 +288,8 @@ export type AdvisorSourceProfile = {
 };
 
 const OBJECT_TYPE_LABEL: Readonly<Record<string, string>> = {
-  ORGANIZATION_UNIT: "Organizational unit",
-  MACHINE: "Machine",
+  ORGANIZATION_UNIT: "Organizational Unit",
+  MACHINE: "Business Object",
   PERSON_ROLE: "Role",
   ACTIVITY: "Activity",
   RESOURCE: "Resource",
@@ -459,12 +516,22 @@ export function projectAdvisorManagementSubject(
   if (surface.kind === "decision") {
     const decision = recordOnDeck(surface.decision, surface.deckId);
     if (decision) {
+      const management = surface.workspaceId && surface.deckId
+        ? explainAdvisorManagementContext({
+          workspaceId: surface.workspaceId,
+          deckId: surface.deckId,
+          entityType: "DECISION",
+          canonicalId: decision.id,
+        })
+        : null;
       return {
         subjectId: `decision:${decision.id}`,
         subjectKind: "decision",
         title: decision.name,
         support: `${decision.status} · ${deckLine(surface)}`,
-        summary: "This is the manager decision currently in focus. It is separate from a decision goal.",
+        summary: management && !management.startsWith("The selected management record could not be resolved")
+          ? management
+          : "This is the manager decision currently in focus. It is separate from a decision goal.",
         evidence: "Approval state is the stored status. Advisor does not change it.",
         actions: "Advisor does not approve this decision.",
       };
@@ -580,7 +647,39 @@ function indicatorFromAssessment(
   approved: boolean,
   objectId: string,
   objectName: string,
+  context?: {
+    readonly workspaceId: string;
+    readonly deckId?: string | null;
+    readonly goalId?: string | null;
+    readonly goalName?: string | null;
+    readonly responsibility?: string | null;
+  },
 ): AdvisorIndicatorFact {
+  const resolved = context
+    ? resolveIndicatorAssignment({
+        workspaceId: context.workspaceId,
+        canonicalObjectId: objectId,
+        kpiId: assessed.kpiId,
+        deckId: context.deckId,
+        goalId: context.goalId,
+      })
+    : null;
+  const suggestion = suggestIndicatorClassification({
+    kpiId: assessed.kpiId,
+    kpiName: assessed.name,
+    objectResponsibility: context?.responsibility,
+    goalName: context?.goalName,
+    goalRelated: Boolean(context?.goalId),
+  });
+  const evaluation = resolved
+    ? evaluateIndicatorPerformance({
+        value: assessed.value,
+        unit: assessed.unit,
+        readiness: assessed.readiness,
+        assignment: resolved.assignment,
+        approved: resolved.approved,
+      })
+    : null;
   return {
     kpiId: assessed.kpiId,
     name: assessed.name,
@@ -592,6 +691,15 @@ function indicatorFromAssessment(
     sourceId: assessed.contributingDatasetId,
     sourceName: namedSource(sources, assessed.contributingDatasetId),
     missing: [...assessed.missing, ...assessed.gaps],
+    approvedClassification: resolved?.assignment.classification ?? null,
+    suggestedClassification: suggestion.suggestedClassification,
+    classificationRationale: resolved?.assignment.classificationRationale ?? suggestion.rationale,
+    criticality: resolved?.assignment.criticality ?? suggestion.suggestedCriticality,
+    target: resolved?.assignment.target ?? null,
+    threshold: resolved?.assignment.threshold ?? null,
+    evaluationFrequency: resolved?.assignment.evaluationFrequency ?? null,
+    performanceStatus: evaluation?.status ?? null,
+    performanceExplanation: evaluation?.explanation ?? null,
     objectId,
     objectName,
   };
@@ -608,7 +716,11 @@ export function readAdvisorObjectBrief(input: {
   const approvedIds = getCanonicalObjectKpiSelection(input.workspaceId, input.object.id)?.kpiIds ?? [];
   const indicators = approvedIds.flatMap((kpiId) => {
     const assessed = assessCanonicalObjectKpi({ canonicalObjectId: input.object.id, kpiId, evidence });
-    return assessed ? [indicatorFromAssessment(assessed, input.sources, true, input.object.id, input.object.name)] : [];
+    return assessed ? [indicatorFromAssessment(assessed, input.sources, true, input.object.id, input.object.name, {
+      workspaceId: input.workspaceId,
+      deckId: input.deckId,
+      responsibility: input.object.responsibility,
+    })] : [];
   });
   const advice = input.object.responsibility?.trim()
     ? adviseCanonicalObjectResponsibility({
@@ -705,7 +817,14 @@ export function readAdvisorGoalBrief(input: {
     const object = getCanonicalObject(input.workspaceId, link.canonicalObjectId);
     const assessed = assessCanonicalObjectKpi({ canonicalObjectId: link.canonicalObjectId, kpiId: link.kpiId, evidence });
     if (!object || !assessed) return [];
-    return [indicatorFromAssessment(assessed, input.sources, true, object.canonicalObjectId, object.displayName)];
+    const goal = listDecisionGoals(input.workspaceId, input.deckId).find((entry) => entry.goalId === input.goalId);
+    return [indicatorFromAssessment(assessed, input.sources, true, object.canonicalObjectId, object.displayName, {
+      workspaceId: input.workspaceId,
+      deckId: input.deckId,
+      goalId: input.goalId,
+      goalName: goal?.name ?? null,
+      responsibility: object.responsibility,
+    })];
   });
   const keyResults = listDecisionGoalKeyResults({ workspaceId: input.workspaceId, deckId: input.deckId, goalId: input.goalId })
     .flatMap((result) => {
@@ -727,6 +846,201 @@ export function readAdvisorGoalBrief(input: {
       }] : [];
     });
   return { indicators, keyResults };
+}
+
+export function explainAdvisorManagementContext(input: {
+  readonly workspaceId: string;
+  readonly deckId: string;
+  readonly entityType: ManagementEntityType;
+  readonly canonicalId: string;
+}): string {
+  const context = resolveManagementContext(input);
+  if (context.subject.status !== "resolved") {
+    return `The selected management record could not be resolved. ${context.subject.reason}`.trim();
+  }
+  const problems = managerFacingLabels(input.workspaceId, input.deckId, context.problems);
+  const goals = managerFacingLabels(input.workspaceId, input.deckId, context.goals);
+  const missing = context.trace.missing;
+  const parts = [
+    `${context.subject.label} is a verified ${input.entityType} record.`,
+    problems.length > 0 ? `Related Problems: ${problems.join(", ")}.` : "No related Problem is stored.",
+    goals.length > 0 ? `Related Goals: ${goals.join(", ")}.` : "No related Goal is stored.",
+    missing.length > 0 ? `Missing information: ${missing.join(" ")}` : "Available relationships are taken from authoritative records.",
+    "Approved relationships are not treated as proof of cause.",
+  ];
+  return parts.join(" ");
+}
+
+function managerFacingLabels(
+  workspaceId: string,
+  deckId: string,
+  refs: readonly { entityType: ManagementEntityType; canonicalId: string }[],
+): readonly string[] {
+  return refs.map((entry) => {
+    const resolved = resolveManagementEntity({
+      entityType: entry.entityType,
+      canonicalId: entry.canonicalId,
+      workspaceId,
+      deckId,
+    });
+    return resolved.status === "resolved" ? resolved.label : "Referenced record is unavailable.";
+  });
+}
+
+export function recognizesAdvisorManagementQuestion(utterance: string): boolean {
+  return /classified as|which indicators|which problems|why was this scenario|which goal does this decision|what evidence supports|alternative scenarios|require attention|related to this decision|remain incomplete|overdue|execution plan progress|expected outcome|similar problem|previous decision|what did we learn|review next|why is this goal below|who approved|which analysis|evidence was available|original indicator|actual result|achieve the approved target/i.test(utterance);
+}
+
+export function answerAdvisorManagementQuestion(input: {
+  readonly utterance: string;
+  readonly workspaceId: string;
+  readonly deckId: string | null;
+  readonly entityType: ManagementEntityType | null;
+  readonly canonicalId: string | null;
+}): string | null {
+  if (!recognizesAdvisorManagementQuestion(input.utterance)) return null;
+  if (!input.deckId || !input.entityType || !input.canonicalId) {
+    return "Select a management subject before asking this question. Nexora does not invent a Goal, Problem, or Decision context.";
+  }
+  const context = resolveManagementContext({
+    entityType: input.entityType,
+    canonicalId: input.canonicalId,
+    workspaceId: input.workspaceId,
+    deckId: input.deckId,
+  });
+  if (context.subject.status !== "resolved") {
+    return `The selected management record could not be resolved. ${context.subject.reason}`;
+  }
+  const utterance = input.utterance.toLowerCase();
+  if (/classified as|why is/.test(utterance) && /kpi|kri|classified/.test(utterance)) {
+    const subject = resolveExecutiveManagementSubject({
+      workspaceId: input.workspaceId,
+      deckId: input.deckId,
+      entityType: input.entityType,
+      canonicalId: input.canonicalId,
+    });
+    const cards = listContextualIndicatorCards({
+      workspaceId: input.workspaceId,
+      deckId: input.deckId,
+      subject,
+    });
+    const named = cards.find((card) => utterance.includes(card.name.toLowerCase())) ?? cards[0];
+    if (!named) return `${context.subject.label} has no related Indicator Assignment in this context. Classification is not inferred.`;
+    return `${named.name} is classified as ${named.classification} for ${named.relatedGoalName ?? context.subject.label}. ${named.rationale ? `Rationale: ${named.rationale}` : "Classification rationale is not stored."} This uses the contextual assignment for the selected subject. It does not reclassify the canonical indicator definition. Approved relationships are not treated as proof of cause.`;
+  }
+  if (/which indicators/.test(utterance)) {
+    return context.indicatorAssignments.length > 0
+      ? `${context.subject.label} is measured by ${context.indicatorAssignments.length} contextual Indicator Assignment${context.indicatorAssignments.length === 1 ? "" : "s"}.`
+      : `${context.subject.label} has no related Indicator Assignment in this context.`;
+  }
+  if (/which problems/.test(utterance)) {
+    const problems = managerFacingLabels(input.workspaceId, input.deckId, context.problems);
+    return problems.length > 0
+      ? `Related Problems: ${problems.join(", ")}.`
+      : "No related Problem is stored for this subject.";
+  }
+  if (/which goal does this decision|related to this decision/.test(utterance)) {
+    const goals = managerFacingLabels(input.workspaceId, input.deckId, context.goals);
+    const problems = managerFacingLabels(input.workspaceId, input.deckId, context.problems);
+    return [
+      goals.length > 0 ? `Related Goals: ${goals.join(", ")}.` : "No related Goal is stored.",
+      problems.length > 0 ? `Related Problems: ${problems.join(", ")}.` : "No related Problem is stored.",
+      "These relationships come from the authoritative management foundation.",
+    ].join(" ");
+  }
+  if (/who approved/.test(utterance)) {
+    const decisionId = input.entityType === "DECISION" ? input.canonicalId : context.decisions[0]?.canonicalId;
+    const decision = decisionId ? getManagerDecision(input.workspaceId, decisionId) : null;
+    if (!decision) return "Select a Decision to inspect the approving actor. Nexora does not invent an approver.";
+    if (decision.lifecycleStatus !== "APPROVED") return `${decision.name} is not approved.`;
+    return `${decision.name} was approved at ${decision.approvedAt ?? "an unrecorded time"} by ${presentDecisionApprover(decision.approvedBy)}. Creator, proposer, and execution responsibility remain distinct from the approver.`;
+  }
+  if (/which analysis/.test(utterance)) {
+    const decisionId = input.entityType === "DECISION" ? input.canonicalId : context.decisions[0]?.canonicalId;
+    const decision = decisionId ? getManagerDecision(input.workspaceId, decisionId) : null;
+    const analysisId = decision?.approvalEvidence?.analysisId ?? context.analysis.find((entry) => entry.canonicalId.startsWith("anl:"))?.canonicalId ?? null;
+    const analysis = analysisId ? getManagementAnalysis(input.workspaceId, analysisId) : listManagementAnalyses(input.workspaceId, input.deckId)[0] ?? null;
+    if (!analysis) return "No saved Analysis is linked to this Decision. An unsaved Advisor calculation is not a persistent Analysis record.";
+    return `Saved Analysis ${analysis.title} used ${analysis.method} on Dataset ${analysis.datasetId ?? "unavailable"}. ${analysis.interpretation} Saving an Analysis does not approve a Decision.`;
+  }
+  if (/evidence was available|original indicator/.test(utterance)) {
+    const decisionId = input.entityType === "DECISION" ? input.canonicalId : context.decisions[0]?.canonicalId;
+    const decision = decisionId ? getManagerDecision(input.workspaceId, decisionId) : null;
+    if (!decision) return "Select a Decision to inspect Decision-time evidence.";
+    return presentDecisionTimeEvidence(decision.approvalEvidence);
+  }
+  if (/actual result|achieve the approved target/.test(utterance)) {
+    const result = listManagementResults(input.workspaceId, input.deckId).find((entry) =>
+      input.entityType === "DECISION" ? entry.decisionId === input.canonicalId : true) ?? null;
+    if (!result) return "No recorded Result is available for this management subject.";
+    const comparison = compareResultOutcome(result);
+    return `Actual Result: ${result.actualValue ?? "unavailable"}${result.unit ?? ""}. ${comparison.explanation} Result status: ${result.status.replaceAll("_", " ").toLowerCase()}. Completing execution does not mark the Goal as achieved.`;
+  }
+  if (/what evidence supports/.test(utterance)) {
+    const evidence = managerFacingLabels(input.workspaceId, input.deckId, context.evidence);
+    return evidence.length > 0
+      ? `Linked evidence records: ${evidence.join(", ")}.`
+      : "Supporting evidence is missing or not linked. Current evidence is not substituted for unavailable historical evidence.";
+  }
+  if (/alternative scenarios/.test(utterance)) {
+    const scenarios = managerFacingLabels(input.workspaceId, input.deckId, context.scenarios);
+    return scenarios.length > 0
+      ? `Related Scenarios: ${scenarios.join(", ")}.`
+      : "No alternative Scenario is stored.";
+  }
+  if (/remain incomplete|overdue|execution plan progress/.test(utterance)) {
+    const today = new Date().toISOString().slice(0, 10);
+    const actions = listManagementActions(input.workspaceId, input.deckId);
+    const incomplete = actions.filter((entry) => entry.lifecycleStatus !== "COMPLETED" && entry.lifecycleStatus !== "CANCELLED");
+    const overdue = incomplete.filter((entry) => evaluateActionSchedule(entry, today) === "OVERDUE");
+    const planId = input.entityType === "EXECUTION_PLAN" ? input.canonicalId : context.executionPlans[0]?.canonicalId;
+    const progress = planId ? executionProgress({ workspaceId: input.workspaceId, deckId: input.deckId, planId }) : null;
+    return [
+      incomplete.length > 0 ? `Incomplete Actions: ${incomplete.map((entry) => entry.title).join(", ")}.` : "No incomplete Action is stored.",
+      overdue.length > 0 ? `Overdue Actions: ${overdue.map((entry) => entry.title).join(", ")}.` : "No overdue Action is stored.",
+      progress?.label ?? "Execution progress is unavailable because no Execution Plan is selected.",
+      "Nexora does not change Action status from this answer.",
+    ].join(" ");
+  }
+  if (/expected outcome|did the decision achieve/.test(utterance)) {
+    const result = listManagementResults(input.workspaceId, input.deckId).find((entry) =>
+      input.entityType === "DECISION" ? entry.decisionId === input.canonicalId : true) ?? null;
+    if (!result) return "No recorded Result is available for this management subject.";
+    const comparison = compareResultOutcome(result);
+    return `${comparison.explanation} Result status: ${result.status.replaceAll("_", " ").toLowerCase()}. Completing execution does not mark the Goal as achieved.`;
+  }
+  if (/similar problem|previous decision|what did we learn/.test(utterance)) {
+    const memory = projectDecisionMemory({ workspaceId: input.workspaceId, deckId: input.deckId });
+    if (memory.length === 0) return "No previous Decision is stored for this Deck.";
+    return memory.map((record) => explainDecisionMemory(record)).join(" ");
+  }
+  if (/review next|why is this goal below/.test(utterance)) {
+    const loop = evaluateNexoLoop({
+      workspaceId: input.workspaceId,
+      deckId: input.deckId,
+      entityType: input.entityType,
+      canonicalId: input.canonicalId,
+    });
+    return loop.explanation;
+  }
+  if (/why was this scenario/.test(utterance)) {
+    const rationale = context.trace.facts.find((fact) => fact.source === "decision-scenario");
+    return rationale?.statement ?? "Scenario rationale is not stored.";
+  }
+  if (/require attention/.test(utterance)) {
+    return explainAdvisorManagementContext({
+      workspaceId: input.workspaceId,
+      deckId: input.deckId,
+      entityType: input.entityType,
+      canonicalId: input.canonicalId,
+    });
+  }
+  return explainAdvisorManagementContext({
+    workspaceId: input.workspaceId,
+    deckId: input.deckId,
+    entityType: input.entityType,
+    canonicalId: input.canonicalId,
+  });
 }
 
 export function readAdvisorProblemLinks(workspaceId: string, deckId: string, problemId: string): NonNullable<AdvisorManagementSurface["problemLinks"]> {

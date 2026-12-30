@@ -155,7 +155,7 @@ export function NexoraDetailWorkspaceBoundary({
         position: "absolute",
         top: 0,
         bottom: 0,
-        left: 0,
+        left: "var(--nx-left-nav-width, 14.5rem)",
         right: reserveRight,
         zIndex: 40,
         display: "flex",

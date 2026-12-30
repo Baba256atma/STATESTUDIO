@@ -1,0 +1,51 @@
+{
+  "origin": "http://127.0.0.1:3076",
+  "workspaceId": "ws_i4ds48pPAkjanTuwNa6cWA",
+  "results": [
+    {
+      "id": "HST-context",
+      "ok": true,
+      "detail": "context bar"
+    },
+    {
+      "id": "HST-map",
+      "ok": true,
+      "detail": "map visible"
+    },
+    {
+      "id": "HST-solar",
+      "ok": true,
+      "detail": "performance solar visible"
+    },
+    {
+      "id": "HST-server",
+      "ok": true,
+      "detail": "{\"status\":200,\"relationships\":[{\"relationshipId\":\"dgkr:ws_i4ds48pPAkjanTuwNa6cWA:1\",\"workspaceId\":\"ws_i4ds48pPAkjanTuwNa6cWA\",\"deckId\":\"dk_5Z1I2e9eG02_hyff\",\"goalId\":\"goal:ws_i4ds48pPAkjanTuwNa6cWA:1\",\"canonicalObjectId\":\"org:ws_i4ds48pPAkjanTuwNa6cWA:o1\",\"kpiId\":\"kpi.shipping.on-time-rate\",\"reason\":\"On-Time Delivery Rate measures on-time delivery. It relates to “Improve On-Time Delivery Performance.” and to this Object’s responsibility “meet customer delivery commitments”.\",\"createdAt\":\"2026-12-29T23:16:26.122Z\",\"updatedAt\":\"2026-12-29T23:16:26.122Z\",\"assignment\":{\"classification\":\"KPI\",\"criticality\":\"HIGH\",\"ownerLabel\":null,\"target\":95,\"threshold\":null,\"rangeMin\":null,\"rangeMax\":null,\"desiredDirection\":null,\"evaluationFrequency\":\"WEEKLY\",\"customFrequency\":null,\"classificationRationale\":null}}]}"
+    },
+    {
+      "id": "HST-refresh",
+      "ok": true,
+      "detail": "refresh status=200"
+    },
+    {
+      "id": "HST-path",
+      "ok": true,
+      "detail": "path after refresh"
+    },
+    {
+      "id": "HST-independent",
+      "ok": true,
+      "detail": "[{\"relationshipId\":\"dgkr:ws_i4ds48pPAkjanTuwNa6cWA:1\",\"workspaceId\":\"ws_i4ds48pPAkjanTuwNa6cWA\",\"deckId\":\"dk_5Z1I2e9eG02_hyff\",\"goalId\":\"goal:ws_i4ds48pPAkjanTuwNa6cWA:1\",\"canonicalObjectId\":\"org:ws_i4ds48pPAkjanTuwNa6cWA:o1\",\"kpiId\":\"kpi.shipping.on-time-rate\",\"reason\":\"On-Time Delivery Rate measures on-time delivery. It relates to “Improve On-Time Delivery Performance.” and to this Object’s responsibility “meet customer delivery commitments”.\",\"createdAt\":\"2026-12-29T23:16:26.122Z\",\"updatedAt\":\"2026-12-29T23:16:26.122Z\",\"assignment\":{\"classification\":\"KPI\",\"criticality\":\"HIGH\",\"ownerLabel\":null,\"target\":95,\"threshold\":null,\"rangeMin\":null,\"rangeMax\":null,\"desiredDirection\":null,\"evaluationFrequency\":\"WEEKLY\",\"customFrequency\":null,\"classificationRationale\":null}}]"
+    },
+    {
+      "id": "HST-independent-ui",
+      "ok": true,
+      "detail": "independent browser context bar"
+    },
+    {
+      "id": "K-isolation",
+      "ok": true,
+      "detail": "user B status=404"
+    }
+  ]
+}

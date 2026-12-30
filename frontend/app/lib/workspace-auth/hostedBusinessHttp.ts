@@ -5,6 +5,7 @@
 
 import { NextResponse } from "next/server";
 
+import { readAuthenticatedNexoraPrincipal } from "../auth/nexoraPrincipalServer.ts";
 import { authorizeHostedDataRequest, ownershipShaped } from "./hostedManagerDataHttp.ts";
 import {
   HostedBusinessError,
@@ -44,17 +45,27 @@ export async function putHostedBusiness(workspaceId: string, body: unknown): Pro
     decisionDomain?: unknown;
     goalRelationships?: unknown;
     problems?: unknown;
+    investigations?: unknown;
+    actions?: unknown;
+    results?: unknown;
+    analyses?: unknown;
   } : null;
   if (!record || typeof record.expectedRevision !== "number" || !Array.isArray(record.kpiSelections) || !Array.isArray(record.goalRelationships)) {
     return NextResponse.json({ error: "invalid_record" }, { status: 400 });
   }
   try {
+    const principal = await readAuthenticatedNexoraPrincipal();
     return NextResponse.json(await replaceHostedBusinessSnapshot(workspaceId, {
       expectedRevision: record.expectedRevision,
       kpiSelections: record.kpiSelections,
       decisionDomain: record.decisionDomain,
       goalRelationships: record.goalRelationships,
       problems: record.problems,
+      investigations: record.investigations,
+      actions: record.actions,
+      results: record.results,
+      analyses: record.analyses,
+      updatedBy: principal?.userId ?? null,
     }));
   } catch (error) {
     if (error instanceof HostedBusinessError) return failure(error);

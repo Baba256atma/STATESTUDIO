@@ -93,6 +93,8 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
     patterns: Object.freeze([
       /\bon-time delivery\b/i,
       /\bdelivery rate\b/i,
+      /\bdelivery commitments?\b/i,
+      /\bcustomer delivery\b/i,
     ]),
     goalPatterns: Object.freeze([
       /\bon-time delivery\b/i,
@@ -101,6 +103,8 @@ const OUTCOME_RULES: readonly OutcomeRule[] = Object.freeze([
       /\bdeliver on time\b/i,
       /\btimely delivery\b/i,
       /\bdelivery rate\b/i,
+      /\bdelivery performance\b/i,
+      /\bdelivery results?\b/i,
     ]),
   }),
   Object.freeze({
@@ -227,6 +231,11 @@ function collapseCompetingDeliverySources(evidence: ResponsibilityMetricEvidence
       kept.push(group[0]!);
       continue;
     }
+    const months = group.map((entry) => entry.reportingMonth ?? "");
+    if (months.every((month) => month.length > 0) && new Set(months).size === group.length) {
+      kept.push(...group);
+      continue;
+    }
     const sample = group[0]!;
     kept.push(Object.freeze({
       metricKey: sample.metricKey,
@@ -328,10 +337,27 @@ export function readWorkspaceProductionMetricEvidence(workspaceId: string): read
   return Object.freeze(evidence);
 }
 
+function selectObjectMetricEvidence(
+  matches: readonly ResponsibilityMetricEvidence[],
+  canonicalObjectId: string,
+  reportingMonth?: string | null,
+): ResponsibilityMetricEvidence | undefined {
+  const confirmed = matches.filter((entry) => entry.confirmation === "confirmed" && entry.scopeId === canonicalObjectId && entry.value != null);
+  if (confirmed.length <= 1) return confirmed[0];
+  const months = confirmed.map((entry) => entry.reportingMonth ?? "");
+  if (months.some((month) => month.length === 0) || new Set(months).size !== confirmed.length) return undefined;
+  if (reportingMonth) {
+    const month = reportingMonth.slice(0, 7);
+    return confirmed.find((entry) => entry.reportingMonth === month || entry.reportingMonth?.startsWith(month));
+  }
+  return [...confirmed].sort((left, right) => (right.reportingMonth ?? "").localeCompare(left.reportingMonth ?? ""))[0];
+}
+
 function evidenceFor(
   definition: NexoraKPIDefinition,
   evidence: readonly ResponsibilityMetricEvidence[],
   canonicalObjectId: string,
+  reportingMonth?: string | null,
 ): Readonly<{
   readiness: ResponsibilityKpiSuggestion["readiness"];
   missing: string[];
@@ -354,7 +380,7 @@ function evidenceFor(
   for (const metricKey of definition.requiredMetrics) {
     const matches = evidence.filter((entry) => entry.metricKey === metricKey);
     const label = metricLabel(definition, metricKey);
-    const forObject = matches.find((entry) => entry.confirmation === "confirmed" && entry.scopeId === canonicalObjectId && entry.value != null);
+    const forObject = selectObjectMetricEvidence(matches, canonicalObjectId, reportingMonth);
     const linkedGap = matches.find((entry) => entry.scopeId === canonicalObjectId && (entry.inputGap === "ambiguous" || entry.inputGap === "incomplete"));
     if (!forObject && linkedGap) {
       gaps.push(label);
@@ -487,6 +513,7 @@ export function assessCanonicalObjectKpi(input: {
   readonly canonicalObjectId: string;
   readonly kpiId: string;
   readonly evidence?: readonly ResponsibilityMetricEvidence[];
+  readonly reportingMonth?: string | null;
 }): Readonly<{
   kpiId: string;
   name: string;
@@ -502,7 +529,7 @@ export function assessCanonicalObjectKpi(input: {
 }> | null {
   const definition = getExecutiveOperationsKpiDefinitions().find((entry) => entry.id === input.kpiId);
   if (!definition) return null;
-  const assessed = evidenceFor(definition, input.evidence ?? [], input.canonicalObjectId);
+  const assessed = evidenceFor(definition, input.evidence ?? [], input.canonicalObjectId, input.reportingMonth);
   return Object.freeze({
     kpiId: definition.id,
     name: definition.name,

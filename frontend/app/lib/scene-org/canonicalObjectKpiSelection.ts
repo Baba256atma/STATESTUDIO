@@ -10,6 +10,12 @@ import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination } from
 import { workspaceMutationsBlocked } from "../workspace/workspaceDeletionGuard.ts";
 import { isProtectedDemoWorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 import { getCanonicalObject } from "./canonicalObjectRegistry.ts";
+import {
+  EMPTY_INDICATOR_ASSIGNMENT,
+  parseIndicatorAssignment,
+  parseIndicatorAssignmentMap,
+  type IndicatorManagementAssignment,
+} from "./indicatorAssignmentContract.ts";
 
 export const CANONICAL_OBJECT_KPI_SELECTION_STORAGE_KEY = "nexora.canonicalObjectKpiSelection.v1" as const;
 const SELECTION_IDENTITY = "nexora.canonical-object-kpi-selection" as const;
@@ -36,7 +42,11 @@ export type CanonicalObjectKpiSelectionFailure =
   | "unsupported-version";
 
 type KpiContinuity = Readonly<{ generation: number; withdrawals: number }>;
-type StoredSelection = Readonly<{ kpiIds: readonly string[]; continuity: Readonly<Record<string, KpiContinuity>> }>;
+type StoredSelection = Readonly<{
+  kpiIds: readonly string[];
+  continuity: Readonly<Record<string, KpiContinuity>>;
+  assignments: Readonly<Record<string, IndicatorManagementAssignment>>;
+}>;
 type Snapshot = Readonly<{
   identity: typeof SELECTION_IDENTITY;
   schemaVersion: typeof SELECTION_SCHEMA_VERSION;
@@ -138,7 +148,9 @@ function parseSnapshot(raw: string): { authority: typeof authority; snapshot: Sn
       if (!kpiIds) return { authority: "corrupt", snapshot: emptySnapshot() };
       const continuity = parseContinuity(entry.continuity);
       if (continuity == null) return { authority: "corrupt", snapshot: emptySnapshot() };
-      nextObjects[canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity });
+      const assignments = parseIndicatorAssignmentMap(entry.assignments, new Set(kpiIds));
+      if (assignments == null) return { authority: "corrupt", snapshot: emptySnapshot() };
+      nextObjects[canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity, assignments });
     }
     workspaces[workspaceId] = Object.freeze(nextObjects);
   }
@@ -232,7 +244,20 @@ export type CanonicalObjectKpiSelectionRecord = Readonly<{
   canonicalObjectId: string;
   kpiIds: readonly string[];
   continuity: Readonly<Record<string, KpiContinuity>>;
+  assignments?: Readonly<Record<string, IndicatorManagementAssignment>>;
 }>;
+
+export function getCanonicalObjectIndicatorAssignment(
+  workspaceId: string,
+  canonicalObjectId: string,
+  kpiId: string,
+): IndicatorManagementAssignment | null {
+  hydrate();
+  if (authority === "corrupt" || authority === "unsupported-version") return null;
+  const entry = snapshot.workspaces[workspaceId]?.[canonicalObjectId];
+  if (!entry || !entry.kpiIds.includes(kpiId)) return null;
+  return entry.assignments[kpiId] ?? EMPTY_INDICATOR_ASSIGNMENT;
+}
 
 export function listCanonicalObjectKpiSelectionRecords(workspaceId: string): readonly CanonicalObjectKpiSelectionRecord[] {
   hydrate();
@@ -243,6 +268,7 @@ export function listCanonicalObjectKpiSelectionRecords(workspaceId: string): rea
     canonicalObjectId,
     kpiIds: entry.kpiIds,
     continuity: entry.continuity,
+    assignments: entry.assignments,
   })));
 }
 
@@ -263,7 +289,9 @@ export function installHostedCanonicalObjectKpiSelections(input: {
     if (!kpiIds) return { ok: false, reason: "invalid-attribute" };
     const continuity = parseContinuity(selection.continuity);
     if (continuity == null) return { ok: false, reason: "corrupt" };
-    objects[selection.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity });
+    const assignments = parseIndicatorAssignmentMap(selection.assignments, new Set(kpiIds));
+    if (assignments == null) return { ok: false, reason: "invalid-attribute" };
+    objects[selection.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity, assignments });
   }
   const next = Object.freeze({
     identity: SELECTION_IDENTITY,
@@ -302,10 +330,29 @@ export function getCanonicalObjectKpiSelection(workspaceId: string, canonicalObj
   });
 }
 
+function retainedAssignments(
+  kpiIds: readonly string[],
+  previous: Readonly<Record<string, IndicatorManagementAssignment>> | undefined,
+  incoming: Readonly<Record<string, IndicatorManagementAssignment>> | undefined,
+): Readonly<Record<string, IndicatorManagementAssignment>> | null {
+  const next: Record<string, IndicatorManagementAssignment> = {};
+  for (const kpiId of kpiIds) {
+    if (incoming && Object.prototype.hasOwnProperty.call(incoming, kpiId)) {
+      const parsed = parseIndicatorAssignment(incoming[kpiId]);
+      if (!parsed) return null;
+      next[kpiId] = parsed;
+      continue;
+    }
+    next[kpiId] = previous?.[kpiId] ?? EMPTY_INDICATOR_ASSIGNMENT;
+  }
+  return Object.freeze(next);
+}
+
 export function saveCanonicalObjectKpiSelection(input: {
   readonly workspaceId: string;
   readonly canonicalObjectId: string;
   readonly kpiIds: readonly string[];
+  readonly assignments?: Readonly<Record<string, IndicatorManagementAssignment>>;
 }): { ok: true; value: CanonicalObjectKpiSelection } | { ok: false; reason: CanonicalObjectKpiSelectionFailure } {
   const coordination = requireWorkspaceMutationCoordination();
   if (coordination) return { ok: false, reason: coordination };
@@ -333,8 +380,10 @@ export function saveCanonicalObjectKpiSelection(input: {
   }
   const previous = snapshot.workspaces[workspaceId]?.[input.canonicalObjectId];
   const advanced = advanceContinuity(previous?.kpiIds ?? [], previous?.continuity ?? {}, kpiIds);
+  const assignments = retainedAssignments(kpiIds, previous?.assignments, input.assignments);
+  if (!assignments) return { ok: false, reason: "invalid-attribute" };
   const objects = { ...(snapshot.workspaces[workspaceId] ?? {}) };
-  objects[input.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity: advanced.continuity });
+  objects[input.canonicalObjectId] = Object.freeze({ kpiIds: Object.freeze(kpiIds), continuity: advanced.continuity, assignments });
   const next = Object.freeze({
     identity: SELECTION_IDENTITY,
     schemaVersion: SELECTION_SCHEMA_VERSION,
@@ -362,6 +411,26 @@ export function saveCanonicalObjectKpiSelection(input: {
     ok: true,
     value: Object.freeze({ workspaceId, canonicalObjectId: input.canonicalObjectId, kpiIds: Object.freeze(kpiIds) }),
   };
+}
+
+export function saveCanonicalObjectIndicatorAssignment(input: {
+  readonly workspaceId: string;
+  readonly canonicalObjectId: string;
+  readonly kpiId: string;
+  readonly assignment: IndicatorManagementAssignment;
+}): { ok: true; value: IndicatorManagementAssignment } | { ok: false; reason: CanonicalObjectKpiSelectionFailure } {
+  const current = getCanonicalObjectKpiSelection(input.workspaceId, input.canonicalObjectId);
+  if (!current?.kpiIds.includes(input.kpiId)) return { ok: false, reason: "missing" };
+  const parsed = parseIndicatorAssignment(input.assignment);
+  if (!parsed) return { ok: false, reason: "invalid-attribute" };
+  const saved = saveCanonicalObjectKpiSelection({
+    workspaceId: input.workspaceId,
+    canonicalObjectId: input.canonicalObjectId,
+    kpiIds: current.kpiIds,
+    assignments: { [input.kpiId]: parsed },
+  });
+  if (!saved.ok) return saved;
+  return { ok: true, value: parsed };
 }
 
 export function resetCanonicalObjectKpiSelectionsForTests(nextStorage?: Storage | null): void {

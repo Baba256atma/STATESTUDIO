@@ -545,6 +545,7 @@ export function NexoraStageScene({
                 onReposition={onRepositionDataObject}
                 spatialEpoch={spatialEpoch}
                 presentationOffset={visualPresentationOffset}
+                objectCount={dataObjectStage.participants.length}
               />
             ))}
           </StageCaptionLayout>

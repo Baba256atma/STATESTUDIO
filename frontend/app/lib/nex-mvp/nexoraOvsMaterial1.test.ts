@@ -42,11 +42,11 @@ test("1 — Day background uses the workspace atmosphere Day overlay", () => {
     day.background,
     NEXORA_MVP_SCENE_ENVIRONMENT_ATMOSPHERE_DAY.neutral.background,
   );
-  assert.equal(day.background, "#8ec4ea");
-  assert.equal(day.groundColor, "#8ec4ea");
+  assert.equal(day.background, "#F3F7FC");
+  assert.equal(day.groundColor, "#F3F7FC");
   assert.ok(day.groundOpacity >= 0.9);
   assert.notEqual(day.background.toLowerCase(), "#d7e0ec");
-  assert.notEqual(day.background.toLowerCase(), "#ffffff");
+  assert.notEqual(day.background.toLowerCase(), "#8ec4ea");
   assert.ok(day.fogNear > NEXORA_MVP_SCENE_ENVIRONMENT_ATMOSPHERE.neutral.fogNear);
   assert.equal(
     NEXORA_MVP_WORKSPACE_PRESENTATION_BOUNDARY.dayNightReplacesWorkspaceIntent,
@@ -59,7 +59,7 @@ test("2 — Night theme remains independently resolved", () => {
   const day = deriveNexoraMVPSceneEnvironmentVisualState("neutral", {
     uiTheme: "day",
   });
-  assert.equal(night.background, "#152033");
+  assert.equal(night.background, "#071426");
   assert.notEqual(night.background, day.background);
   assert.equal(
     night.atmosphereHaze.center,
@@ -173,7 +173,8 @@ test("8 — No new duplicate material registry", () => {
   assert.ok(EXECUTIVE_OBJECT_GROUND_PRESENCE.opacityPrimary < 0.12);
   const css = readFileSync(join(frontend, "globals.css"), "utf8");
   assert.match(css, /html\[data-theme="day"\]/);
-  assert.match(css, /#8ec4ea/);
+  assert.match(css, /#F3F7FC/);
+  assert.doesNotMatch(css, /html\[data-theme="day"\][\s\S]{0,400}--nx-stage-bg:[^;]*#8ec4ea/);
   assert.doesNotMatch(
     css,
     /html\[data-theme="day"\][\s\S]{0,400}--nx-stage-bg: radial-gradient\([^)]*#ffffff/,

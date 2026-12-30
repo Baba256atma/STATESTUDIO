@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { CanvasTexture, Color, DoubleSide } from "three";
-import type { Fog, MeshStandardMaterial } from "three";
+import type { Fog, MeshBasicMaterial } from "three";
 import {
   NEXORA_MVP_STAGE_ATMOSPHERE_FIELD,
   type NexoraMVPSceneEnvironmentVisualState,
@@ -65,7 +65,7 @@ export function NexoraSceneEnvironmentController({
 }: Props) {
   const { scene } = useThree();
   const fogRef = useRef<Fog>(null);
-  const groundMatRef = useRef<MeshStandardMaterial>(null);
+  const groundMatRef = useRef<MeshBasicMaterial>(null);
   const targetBg = useRef(new Color(environment.background));
   const targetGround = useRef(new Color(environment.groundColor));
   const groundShadow = EXECUTIVE_LIGHTING_SHADOW_PARTICIPATION.stageGround;
@@ -90,9 +90,8 @@ export function NexoraSceneEnvironmentController({
 
   useEffect(() => {
     if (groundMatRef.current == null) return;
-    groundMatRef.current.metalness = groundResponse.materialMetalness;
-    groundMatRef.current.roughness = groundResponse.materialRoughness;
-  }, [groundResponse.materialMetalness, groundResponse.materialRoughness]);
+    groundMatRef.current.color.set(environment.groundColor);
+  }, [environment.groundColor, groundResponse.materialMetalness, groundResponse.materialRoughness]);
 
   useFrame((_, delta) => {
     const speed = Math.min(
@@ -127,6 +126,7 @@ export function NexoraSceneEnvironmentController({
 
   return (
     <group>
+      <color attach="background" args={[environment.background]} />
       <fog
         ref={fogRef}
         attach="fog"
@@ -157,13 +157,11 @@ export function NexoraSceneEnvironmentController({
             NEXORA_MVP_STAGE_ATMOSPHERE_FIELD.extent,
           ]}
         />
-        <meshStandardMaterial
+        <meshBasicMaterial
           ref={groundMatRef}
           color={environment.groundColor}
           transparent
           opacity={environment.groundOpacity}
-          metalness={groundResponse.materialMetalness}
-          roughness={groundResponse.materialRoughness}
           depthWrite={false}
           depthTest
           side={DoubleSide}

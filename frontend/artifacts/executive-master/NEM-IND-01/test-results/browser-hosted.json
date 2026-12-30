@@ -1,0 +1,36 @@
+{
+  "origin": "http://127.0.0.1:3072",
+  "workspaceId": "ws_kpd_ypiVbwd59xugLs1fMg",
+  "results": [
+    {
+      "id": "HST-approve",
+      "ok": true,
+      "detail": "Goal classification=KPI"
+    },
+    {
+      "id": "HST-server",
+      "ok": true,
+      "detail": "[{\"relationshipId\":\"dgkr:ws_kpd_ypiVbwd59xugLs1fMg:1\",\"workspaceId\":\"ws_kpd_ypiVbwd59xugLs1fMg\",\"deckId\":\"dk_6A3p4-UhoqEIp1yQ\",\"goalId\":\"goal:ws_kpd_ypiVbwd59xugLs1fMg:1\",\"canonicalObjectId\":\"org:ws_kpd_ypiVbwd59xugLs1fMg:o1\",\"kpiId\":\"kpi.shipping.on-time-rate\",\"reason\":\"On-Time Delivery Rate measures on-time delivery. It relates to “Improve On-Time Delivery Performance.” and to this Object’s responsibility “meet customer delivery commitments”.\",\"createdAt\":\"2026-12-29T20:43:17.028Z\",\"updatedAt\":\"2026-12-29T20:43:17.028Z\",\"assignment\":{\"classification\":\"KPI\",\"criticality\":\"HIGH\",\"ownerLabel\":null,\"target\":95,\"threshold\":null,\"rangeMin\":null,\"rangeMax\":null,\"desiredDirection\":null,\"evaluationFrequency\":\"WEEKLY\",\"customFrequency\":null,\"classificationRationale\":null}}]"
+    },
+    {
+      "id": "HST-refresh",
+      "ok": true,
+      "detail": "refresh classification=KPI"
+    },
+    {
+      "id": "HST-independent",
+      "ok": true,
+      "detail": "[{\"relationshipId\":\"dgkr:ws_kpd_ypiVbwd59xugLs1fMg:1\",\"workspaceId\":\"ws_kpd_ypiVbwd59xugLs1fMg\",\"deckId\":\"dk_6A3p4-UhoqEIp1yQ\",\"goalId\":\"goal:ws_kpd_ypiVbwd59xugLs1fMg:1\",\"canonicalObjectId\":\"org:ws_kpd_ypiVbwd59xugLs1fMg:o1\",\"kpiId\":\"kpi.shipping.on-time-rate\",\"reason\":\"On-Time Delivery Rate measures on-time delivery. It relates to “Improve On-Time Delivery Performance.” and to this Object’s responsibility “meet customer delivery commitments”.\",\"createdAt\":\"2026-12-29T20:43:17.028Z\",\"updatedAt\":\"2026-12-29T20:43:17.028Z\",\"assignment\":{\"classification\":\"KPI\",\"criticality\":\"HIGH\",\"ownerLabel\":null,\"target\":95,\"threshold\":null,\"rangeMin\":null,\"rangeMax\":null,\"desiredDirection\":null,\"evaluationFrequency\":\"WEEKLY\",\"customFrequency\":null,\"classificationRationale\":null}}]"
+    },
+    {
+      "id": "HST-independent-ui",
+      "ok": true,
+      "detail": "independent UI classification=KPI"
+    },
+    {
+      "id": "HST-isolation",
+      "ok": true,
+      "detail": "user B status=404"
+    }
+  ]
+}

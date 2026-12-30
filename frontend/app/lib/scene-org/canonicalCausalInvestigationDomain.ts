@@ -97,6 +97,8 @@ export type CausalInvestigation = Readonly<{
   deckId: string;
   title: string;
   problemStatement: string;
+  /** Canonical Problem identity. Null means the Investigation is unlinked. Names are never used to infer this. */
+  problemId: string | null;
   lifecycleStatus: CausalInvestigationStatus;
   provenance: "MANAGER_DECLARED";
   createdAt: string;
@@ -374,12 +376,14 @@ function parseInvestigation(value: unknown, workspaceId: string): CausalInvestig
   if (!Object.hasOwn(INVESTIGATION_TRANSITIONS, String(value.lifecycleStatus))) return null;
   if (value.provenance !== "MANAGER_DECLARED") return null;
   if (typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") return null;
+  if (value.problemId != null && (typeof value.problemId !== "string" || !value.problemId.startsWith("prb_"))) return null;
   return Object.freeze({
     investigationId: value.investigationId,
     workspaceId,
     deckId: value.deckId,
     title: value.title,
     problemStatement: value.problemStatement,
+    problemId: typeof value.problemId === "string" ? value.problemId : null,
     lifecycleStatus: value.lifecycleStatus as CausalInvestigationStatus,
     provenance: "MANAGER_DECLARED",
     createdAt: value.createdAt,
@@ -795,6 +799,73 @@ export function getCausalInvestigation(workspaceId: string, investigationId: str
   return bucket(workspaceId).investigations.find((entry) => entry.investigationId === investigationId) ?? null;
 }
 
+export type CausalInvestigationWorkspaceBucket = Bucket;
+
+export function exportCausalInvestigationWorkspace(workspaceId: string): CausalInvestigationWorkspaceBucket {
+  return bucket(workspaceId);
+}
+
+export function installHostedCausalInvestigationWorkspace(input: {
+  readonly workspaceId: string;
+  readonly bucket: unknown;
+}): CausalInvestigationResult<CausalInvestigationWorkspaceBucket> {
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
+  hydrate();
+  if (authority.status === "corrupt" || authority.status === "unsupported-version") {
+    return { ok: false, reason: authority.status };
+  }
+  const parsed = input.bucket == null ? emptyBucket() : parseBucket(input.bucket, workspaceId);
+  if (!parsed) return { ok: false, reason: "corrupt" };
+  const current = snapshot();
+  const next = Object.freeze({
+    ...current,
+    workspaces: Object.freeze({ ...current.workspaces, [workspaceId]: parsed }),
+  });
+  const failure = persist(next);
+  if (failure) return { ok: false, reason: failure };
+  authority = { status: "ready", snapshot: next };
+  baseRaw = JSON.stringify(next);
+  hydrated = true;
+  return { ok: true, value: parsed };
+}
+
+export function setCausalInvestigationProblemId(input: {
+  readonly workspaceId: string;
+  readonly deckId: string;
+  readonly investigationId: string;
+  readonly problemId: string;
+  readonly now?: string;
+}): CausalInvestigationResult<CausalInvestigation> {
+  const failure = blocked();
+  if (failure) return { ok: false, reason: failure };
+  const workspaceId = input.workspaceId.trim();
+  const rejected = workspaceAllowed(workspaceId);
+  if (rejected) return { ok: false, reason: rejected };
+  if (workspaceMutationsBlocked(workspaceId)) return { ok: false, reason: "deletion-in-progress" };
+  const problemId = input.problemId.trim();
+  if (!problemId.startsWith("prb_")) return { ok: false, reason: "invalid-reference" };
+  const current = bucket(workspaceId);
+  const investigation = current.investigations.find((entry) => entry.investigationId === input.investigationId);
+  if (!investigation) return { ok: false, reason: "missing" };
+  if (investigation.deckId !== input.deckId.trim()) return { ok: false, reason: "wrong-deck" };
+  if (investigation.lifecycleStatus === "ARCHIVED") return { ok: false, reason: "archived" };
+  if (investigation.lifecycleStatus === "DELETED") return { ok: false, reason: "deleted" };
+  if (investigation.problemId === problemId) return { ok: true, value: investigation };
+  if (investigation.problemId != null) return { ok: false, reason: "duplicate" };
+  const next = Object.freeze({
+    ...investigation,
+    problemId,
+    updatedAt: nowIso(input.now),
+  });
+  const write = writeBucket(workspaceId, Object.freeze({
+    ...current,
+    investigations: Object.freeze(current.investigations.map((entry) => entry.investigationId === next.investigationId ? next : entry)),
+  }));
+  if (write) return { ok: false, reason: write };
+  return { ok: true, value: next };
+}
+
 export function listCausalObservations(workspaceId: string, investigationId: string): readonly CausalObservation[] {
   return bucket(workspaceId).observations.filter((entry) => entry.investigationId === investigationId);
 }
@@ -854,6 +925,7 @@ export function createCausalInvestigation(input: {
     deckId,
     title: input.title.trim(),
     problemStatement: input.problemStatement.trim(),
+    problemId: null,
     lifecycleStatus: "DRAFT",
     provenance: "MANAGER_DECLARED",
     createdAt: stamp,

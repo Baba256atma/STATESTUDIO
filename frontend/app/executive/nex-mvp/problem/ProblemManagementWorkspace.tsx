@@ -24,6 +24,7 @@ import {
   getProblemRecordVersion,
   getProblemRelationshipHistory,
   getProblemRelationshipRestorationEligibility,
+  linkProblemGoal,
   linkProblemKpiContext,
   linkProblemObject,
   listProblemsByLifecycle,
@@ -169,6 +170,7 @@ type Props = {
   readonly initialQuery?: string;
   readonly initialFilter?: ProblemFilter | null;
   readonly initialSelectedId?: string | null;
+  readonly relatedProblemIds?: readonly string[] | null;
   readonly onAdvisorContext?: (context: {
     readonly workspaceId: string;
     readonly deckId: string | null;
@@ -186,6 +188,7 @@ export function ProblemManagementWorkspace({
   initialQuery = "",
   initialFilter = null,
   initialSelectedId = null,
+  relatedProblemIds = null,
   onAdvisorContext,
   onAskNexora,
 }: Props) {
@@ -201,6 +204,7 @@ export function ProblemManagementWorkspace({
   const [createDescription, setCreateDescription] = useState("");
   const [createObjectId, setCreateObjectId] = useState("");
   const [createKpiId, setCreateKpiId] = useState("");
+  const [createGoalId, setCreateGoalId] = useState("");
   const [createMessage, setCreateMessage] = useState<string | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
   const pendingCreateId = useRef<string | null>(null);
@@ -224,10 +228,13 @@ export function ProblemManagementWorkspace({
   const group = loaded.ok
     ? filter === "PENDING" ? loaded.pending : filter === "ACTIVE" ? loaded.active : loaded.history
     : [];
+  const scoped = relatedProblemIds
+    ? group.filter((problem) => relatedProblemIds.includes(problem.problemId))
+    : group;
   const needle = normalizeProblemSearch(query);
   const visible = needle
-    ? group.filter((problem) => problemMatches(workspaceId, deckId ?? "", problem, needle))
-    : group;
+    ? scoped.filter((problem) => problemMatches(workspaceId, deckId ?? "", problem, needle))
+    : scoped;
   const selected = visible.find((problem) => problem.problemId === selectedId) ?? visible[0] ?? null;
   const context = selected && deckId ? resolveProblemContext(workspaceId, deckId, selected.problemId) : null;
   const advisorSelectedId = selected?.problemId ?? null;
@@ -363,6 +370,14 @@ export function ProblemManagementWorkspace({
                         return;
                       }
                     }
+                    if (createGoalId) {
+                      const linkedGoal = linkProblemGoal({ workspaceId, deckId, problemId, goalId: createGoalId });
+                      if (!linkedGoal.ok && linkedGoal.reason !== "duplicate-relationship") {
+                        const persisted = await persistHostedBusinessIfRequired(workspaceId);
+                        setCreateMessage(persisted.ok ? problemRelationshipFailureMessage(linkedGoal.reason) : hostedBusinessSaveMessage(persisted.error));
+                        return;
+                      }
+                    }
                     const persisted = await persistHostedBusinessIfRequired(workspaceId);
                     if (!persisted.ok) {
                       setCreateMessage(hostedBusinessSaveMessage(persisted.error));
@@ -377,6 +392,7 @@ export function ProblemManagementWorkspace({
                     setCreateDescription("");
                     setCreateObjectId("");
                     setCreateKpiId("");
+                    setCreateGoalId("");
                     setCreateMessage("Problem saved");
                     setPane("detail");
                   }).catch(() => setCreateMessage("The Problem was not saved. Your input is still here. Please retry.")).finally(() => setCreateBusy(false));
@@ -396,6 +412,12 @@ export function ProblemManagementWorkspace({
                   <option value="">No approved KPI selected</option>
                   {(createObjectId ? getCanonicalObjectKpiSelection(workspaceId, createObjectId)?.kpiIds ?? [] : []).map((kpiId) => (
                     <option key={kpiId} value={kpiId}>{kpiName(kpiId)}</option>
+                  ))}
+                </select>
+                <select data-testid="nexora-problem-create-goal" value={createGoalId} onChange={(event) => setCreateGoalId(event.target.value)} style={fieldStyle}>
+                  <option value="">No Goal selected</option>
+                  {listDecisionGoals(workspaceId, deckId).filter((goal) => goal.lifecycleStatus === "ACTIVE").map((goal) => (
+                    <option key={goal.goalId} value={goal.goalId}>{goal.name}</option>
                   ))}
                 </select>
                 <button type="submit" data-testid="nexora-problem-create-save" disabled={createBusy} style={quietButton}>Save problem</button>

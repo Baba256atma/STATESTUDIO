@@ -17,20 +17,6 @@ import { parseStagePlanePosition } from "../scene-org/sceneOrgSavedSceneSpatialS
 export const nexoraDecisionTheatreDataObjectStageProjectionIdentity =
   "DATA-UX:4/DirectorDataObjectStageProjection" as const;
 
-const ORGANIZATIONAL_TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  ORGANIZATION_UNIT: "Organizational Unit",
-  MACHINE: "Machine",
-  PERSON_ROLE: "Role",
-  ACTIVITY: "Activity",
-  RESOURCE: "Resource",
-  PROJECT: "Project",
-  PRODUCT: "Product",
-});
-
-function readableOrganizationalType(objectType: string): string {
-  return ORGANIZATIONAL_TYPE_LABELS[objectType] ?? objectType.replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 const DENSITY_OMIT_INTENTS = Object.freeze([
   "COMPARE_CANDIDATES",
   "REVIEW_COMMITMENT",
@@ -50,7 +36,7 @@ export function dataObjectStageCaptionLines(
     ];
   }
   if (dataObject.organizational) {
-    return [dataObject.label, readableOrganizationalType(dataObject.organizational.objectType)];
+    return [dataObject.label, ""];
   }
   const status = dataObject.unresolvedFieldCount > 0 ? "Needs clarification" : "Ready";
   return [dataObject.label, `Data source · CSV · ${status}`];
@@ -130,9 +116,10 @@ function resolvePlacement(
   const lowestY = visible.length
     ? Math.min(...visible.map((entry) => entry.targetPosition[1]))
     : 0;
+  if (count <= 1) return Object.freeze([centerX, visible.length ? lowestY : 0, 0] as const);
   const spacing = Math.min(2.1, count <= 1 ? 2.1 : 5.4 / (count - 1));
   const x = Math.max(-2.7, Math.min(2.7, centerX + (index - (count - 1) / 2) * spacing));
-  const y = Math.max(-2.65, Math.min(-1.72, lowestY - 1.15));
+  const y = visible.length ? Math.max(-2.65, Math.min(2.7, lowestY - 1.15)) : 0;
   return Object.freeze([x, y, 0] as const);
 }
 

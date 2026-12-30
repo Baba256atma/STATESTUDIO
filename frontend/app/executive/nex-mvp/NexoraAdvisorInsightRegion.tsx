@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { NexoraMVPAdvisorContextBridge } from "@/app/lib/nex-mvp/nexoraMVPObjectInteraction";
 import type { NexoraMVPPresentationViewModel } from "@/app/lib/nex-mvp/nexoraMVPPresentationState";
 import type { NexoraMVPInteractionSubject } from "@/app/lib/nex-mvp/nexoraMVPObjectInteraction";
@@ -78,6 +78,8 @@ import {
   projectNexoraDecisionTheatreAdvisorGuidance,
 } from "@/app/lib/decision-theatre/nexoraDecisionTheatreAdvisorGuidanceProjection";
 import { NexoraRightPackageWorkingContext } from "./NexoraRightPackageWorkingContext";
+import { NexoraExecutiveDetailsPanel } from "./NexoraExecutiveDetailsPanel";
+import { NexoraExecutiveEvidencePanel } from "./NexoraExecutiveEvidencePanel";
 import {
   projectAdvisorManagementSubject,
   type AdvisorManagementSurface,
@@ -141,6 +143,11 @@ type Props = {
   readonly stageCatalogObjects?: readonly NexoraMVPStageObjectFixture[];
   readonly managementSurface?: AdvisorManagementSurface | null;
   readonly onManagementAction?: (action: { readonly id: string; readonly label: string; readonly recordId: string | null }) => void;
+  readonly selectedKpi?: Readonly<{ kpiId: string; canonicalObjectId: string }> | null;
+  readonly selectedObjectId?: string | null;
+  readonly onOpenData?: () => void;
+  readonly executiveManagementSubject?: import("@/app/lib/scene-org/executiveManagementSubject").ExecutiveManagementSubject | null;
+  readonly onSelectManagementRecord?: (entityType: import("@/app/lib/scene-org/managementEntityReference").ManagementEntityType, canonicalId: string) => void;
 };
 
 function projectConversationalAction(
@@ -229,7 +236,14 @@ export function NexoraAdvisorInsightRegion({
   stageCatalogObjects,
   managementSurface = null,
   onManagementAction,
+  selectedKpi = null,
+  selectedObjectId = null,
+  onOpenData,
+  executiveManagementSubject = null,
+  onSelectManagementRecord,
 }: Props) {
+  const [maximized, setMaximized] = useState(false);
+  const restoredWidthRef = useRef(380);
   const [internalPanelChrome, setInternalPanelChrome] = useState(() =>
     createSceneOrgRightPanelChromeState(),
   );
@@ -275,6 +289,17 @@ export function NexoraAdvisorInsightRegion({
     if (onPanelChromeChange) onPanelChromeChange(next);
     else setInternalPanelChrome(next);
   }, [onPanelChromeChange, panelChrome]);
+
+  const onToggleMaximize = useCallback(() => {
+    if (maximized) {
+      onWidthChange(restoredWidthRef.current);
+      setMaximized(false);
+      return;
+    }
+    restoredWidthRef.current = width;
+    onWidthChange(cockpit.advisorMax);
+    setMaximized(true);
+  }, [maximized, onWidthChange, width]);
 
   const rightContext = useMemo(
     () =>
@@ -485,7 +510,7 @@ export function NexoraAdvisorInsightRegion({
         data-advisor-tab={tab}
         data-right-active-surface={
           activePackageTab?.tabId ??
-          (tab === "Insight" ? "details" : "advisor")
+          (tab === "Insight" ? "details" : tab === "Evidence" ? "evidence" : "advisor")
         }
         data-right-package-canonical-id={activePackageTab?.canonicalId ?? "none"}
         data-right-context-key={rightContext.contextKey}
@@ -586,6 +611,8 @@ export function NexoraAdvisorInsightRegion({
           activePackageTabId={activePackageTab?.tabId ?? null}
           onSelectPackageTab={onSelectPackageTab}
           onClosePackageTab={onClosePackageTab}
+          maximized={maximized}
+          onToggleMaximize={onToggleMaximize}
         />
 
         <div
@@ -618,18 +645,18 @@ export function NexoraAdvisorInsightRegion({
             >
               <p>Active context</p>
               <p data-testid="nexora-advisor-bridge-summary">
-                {advisorBridge.activeWorkspace} ·{" "}
-                {advisorBridge.presentationState} ·{" "}
-                {advisorBridge.environmentIntent}
+                {advisorBridge.activeWorkspace === "overview"
+                  ? "Executive Overview"
+                  : advisorBridge.activeWorkspace === "problem"
+                    ? "Problem Management"
+                    : advisorBridge.activeWorkspace}
               </p>
               <p data-testid="nexora-advisor-bridge-subject">
                 {managementSubject
-                  ? `${managementSurface?.kind ?? "context"} · ${managementSubject.title}`
+                  ? managementSubject.title
                   : intelligence.narrative.isOverview
-                  ? "overview · Executive Overview"
-                  : `${intelligence.narrative.currentSubjectKind ?? "subject"} · ${
-                      intelligence.narrative.currentSubjectLabel ?? "Subject"
-                    }`}
+                  ? "Executive Overview"
+                  : intelligence.narrative.currentSubjectLabel ?? "Selected subject"}
               </p>
             </div>
 
@@ -814,22 +841,44 @@ export function NexoraAdvisorInsightRegion({
                 managementSubject={managementSubject}
                 onManagementAction={onManagementAction}
               />
-            ) : rightContext.kind === "COLLECTION" ? (
-              <p
-                data-testid="nexora-right-context-collection-details"
-                style={{
-                  margin: 0,
-                  color: cockpit.textSoft,
-                  fontSize: "0.68rem",
-                  lineHeight: 1.45,
-                }}
-              >
-                {rightContext.collectionObjectCount} live canonical item
-                {rightContext.collectionObjectCount === 1 ? "" : "s"} in this collection.
-              </p>
-            ) : (
-              <NexoraInsightView viewModel={intelligence.insight} />
-            )}
+            ) : tab === "Evidence" ? (
+              <NexoraExecutiveEvidencePanel
+                workspaceId={learningWorkspaceId ?? ""}
+                selectedObjectId={selectedObjectId ?? managementSurface?.object?.id ?? null}
+                selectedKpi={selectedKpi}
+                onOpenData={() => onOpenData?.()}
+              />
+            ) : tab === "Insight" ? (
+              <>
+                <NexoraExecutiveDetailsPanel
+                  workspaceId={learningWorkspaceId ?? ""}
+                  deckId={managementSurface?.deckId ?? null}
+                  selectedObjectId={selectedObjectId ?? managementSurface?.object?.id ?? null}
+                  selectedKpi={selectedKpi}
+                  selectedProblem={managementSurface?.selected ?? null}
+                  selectedGoalId={executiveManagementSubject?.entityType === "GOAL" ? executiveManagementSubject.canonicalId : managementSurface?.goal?.id ?? null}
+                  managementSubject={executiveManagementSubject}
+                  onSelectRelated={onSelectManagementRecord}
+                  onOpenEvidence={() => onTabChange("Evidence")}
+                />
+                {rightContext.kind === "COLLECTION" ? (
+                  <p
+                    data-testid="nexora-right-context-collection-details"
+                    style={{
+                      margin: 0,
+                      color: cockpit.textSoft,
+                      fontSize: "0.68rem",
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    {rightContext.collectionObjectCount} live canonical item
+                    {rightContext.collectionObjectCount === 1 ? "" : "s"} in this collection.
+                  </p>
+                ) : (
+                  <NexoraInsightView viewModel={intelligence.insight} />
+                )}
+              </>
+            ) : null}
 
             {advisorPanels.brief ? (
               <details data-testid="nexora-advisor-brief-disclosure">

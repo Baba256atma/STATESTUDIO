@@ -22,6 +22,8 @@ test("intelligence navigation uses one group and the authoritative stage view", 
   assert.match(html, /data-testid="nexora-stage-view-solar"/);
   assert.match(html, /data-testid="nexora-stage-view-decision"/);
   assert.match(html, /data-testid="nexora-stage-view-causal"/);
+  assert.match(html, /data-testid="nexora-stage-view-map"/);
+  assert.match(html, /data-testid="nexora-stage-view-performance"/);
   assert.equal(html.match(/<button[^>]*aria-pressed="true"/g)?.length, 1);
   assert.match(html, /aria-pressed="true" data-testid="nexora-stage-view-decision"/);
   assert.doesNotMatch(html, /Simulation|War Room|Nexora Timeline/);

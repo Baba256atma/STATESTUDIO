@@ -34,6 +34,7 @@ import {
   recognizesNexoFamilyManagementQuestion,
 } from "./nexoFamilyAnalyticalPath.ts";
 import { presentNexoFamilyChart, type NexoFamilyChartPresentation } from "./nexoFamilyChartPresentation.ts";
+import { rememberCompletedAnalysis } from "../scene-org/canonicalManagementAnalysis.ts";
 
 export type NexoFamilyAdvisorRoutingContext = Readonly<{
   deckId: string | null;
@@ -290,6 +291,7 @@ export function routeNexoFamilyAdvisorInquiry(input: Readonly<{
       dataObjectId: routing.dataObjectId,
     });
     if (!analytical) return null;
+    rememberCompletedAnalysis(analytical);
     const paretoResult = analytical.paretoResult;
     const executionSucceeded = analytical.status === "SUCCESS";
     return Object.freeze({

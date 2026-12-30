@@ -1,0 +1,180 @@
+{
+  "origin": "http://127.0.0.1:3079",
+  "results": [
+    {
+      "id": "A-import",
+      "ok": true,
+      "detail": "baseline CSV imported"
+    },
+    {
+      "id": "A-goal-kpi",
+      "ok": true,
+      "detail": "GOAL\n\nImprove On-Time Delivery Performance.\n\nStatus: ACTIVE\n\nKPI\n\nOn-Time Delivery Rate\n\nCurrent value: 80%\n\nPeriod: 2026-03\n\nEvidence available\n\nApproved classification: KPI\n\nPerformance status: outside target. The calculated value is outside the approved target. Management review is recommended.\n\nINDICATORS\n\nKRI: 0 · RI: 0 · PI: 0 · KPI: 1 · Unclassified: 0\n\nOn-Time Delivery Rate · Goal assignment · Improve On-Time Delivery Performance. · KPI · Approved · 80 · outside target\nMANAGEMENT PATH\n\nO"
+    },
+    {
+      "id": "B-goal-a-kpi",
+      "ok": true,
+      "detail": "GOAL\n\nImprove On-Time Delivery Performance.\n\nStatus: ACTIVE\n\nKPI\n\nOn-Time Delivery Rate\n\nCurrent value: 80%\n\nPeriod: 2026-03\n\nEvidence available\n\nApproved classification: KPI\n\nPerformance status: outside target. The calculated value is outside the approved target. Management review is recommended.\n\nINDICATORS\n\nKRI: 0 · RI: 0 · PI: 0 · KPI: 1 · Unclassified: 0\n\nOn-Time Delivery Rate · Goal assignme"
+    },
+    {
+      "id": "B-goal-b-ri",
+      "ok": true,
+      "detail": "GOAL\n\nReport Monthly Delivery Results.\n\nStatus: ACTIVE\n\nKPI\n\nOn-Time Delivery Rate\n\nCurrent value: 80%\n\nPeriod: 2026-03\n\nEvidence available\n\nApproved classification: RI\n\nPerformance status: target not configured. A calculated value is available. No approved target or threshold is configured.\n\nINDICATORS\n\nKRI: 0 · RI: 1 · PI: 0 · KPI: 0 · Unclassified: 0\n\nOn-Time Delivery Rate · Goal assignment · R"
+    },
+    {
+      "id": "B-object-scope",
+      "ok": true,
+      "detail": "OBJECT\n\nProduction\n\nStatus: ACTIVE\n\nKPI\n\nOn-Time Delivery Rate\n\nCurrent value: 80%\n\nPeriod: 2026-03\n\nEvidence available\n\nApproved classification: RI\n\nPerformance status: target not configured. A calculated value is available. No approved target or threshold is configured.\n\nINDICATORS\n\nKRI: 0 · RI: 1 · PI: 0 · KPI: 1 · Unclassified: 1\n\nOn-Time Delivery Rate · Object assignment · Unclassified · Approved · 80 · target not configured\nOn-Time Delivery Rate · Goal assignment · Improve On-Time Delivery"
+    },
+    {
+      "id": "C-problem",
+      "ok": true,
+      "detail": "Confirmed\n\nDelivery performance below the approved target.\nClose problem\nAnalyze this Problem\nMANAGER STATEMENT\n\nOn-Time Delivery Rate is below the approved 95% target.\n\nRELATED KPIS\nOn-Time Delivery Rate\nProduction\nMeasurement period required\nMeasurement period required\nRELATED OBJECTS\nProduction\nDirect relationship\nRELATED DECISION GOALS\nImprove On-Time Delivery Performance.\nDirect relationship\n"
+    },
+    {
+      "id": "C-investigation",
+      "ok": true,
+      "detail": "investigation created and linked to the confirmed Problem"
+    },
+    {
+      "id": "D-analyze",
+      "ok": true,
+      "detail": "Finding: Line A contributes 57.69% of late deliveries (30 of 52). The ranking is descriptive contribution evidence, not a confirmed cause. A contribution ranking is appropriate because the question as | Finding: Line A contributes 57.69% of late deliveries (30 of 52). The ranking is descriptive contribution evidence, not a confirmed cause. A contribution ranking is appropriate because the question asks where the largest share sits. Method: grouped-pareto. Evidence: authorized Dataset revision RDI-c7b43815. Recommended next step: Review Line A first. This is a recommendation for review. It does no"
+    },
+    {
+      "id": "FR-B-save",
+      "ok": true,
+      "detail": "Saved Analysis anl:final_r_local_certification_1798602634349_my9lkj50:1. Saving does not approve a Decision. | Which product contributes most to late deliveries? · grouped-pareto · Line A contributes 57.69% of late deliveries (30 of 52). The ranking is descriptive contribution evidence, not a confirmed cause."
+    },
+    {
+      "id": "E-scenarios",
+      "ok": true,
+      "detail": "Scenario recorded\nCreate goal\nAdd measurable result\nOn-Time Delivery Rate · Production\nOn-Time Delivery Rate · Production\nUnit %\nReview measurable result\nSelect goal\nImprove On-Time Delivery Performance.\nReport Monthly Delivery Results.\nCreate scenario\nSelect scenario\nImprove machine availability\nImprove production scheduling\nPropose decision\nSelect proposed decision\nApprove decisionReject decisio"
+    },
+    {
+      "id": "F-decision",
+      "ok": true,
+      "detail": "Decision Memory\nAll states\nProposed\nApproved\nRejected\nArchived\nSelect machine availability · APPROVED\n\nMachine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: None stored\n\nActions: None stored\n\nResults: None stored\n\nApprover: Approver not recorded.\n\nSaved Analysis: Which product contributes most to late deliveries? "
+    },
+    {
+      "id": "FR-A-local",
+      "ok": true,
+      "detail": "Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: None stored\n\nActions: None stored\n\nResults: None stored\n\nApprover: Approver not recorded.\n\nSaved Analysis: Which product contributes most to late deliveries? · L"
+    },
+    {
+      "id": "FR-C-baseline",
+      "ok": true,
+      "detail": "Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: None stored\n\nActions: None stored\n\nResults: None stored\n\nApprover: Approver not recorded.\n\nSaved Analysis: Which product contributes most to late deliveries? · Line A contributes 57.69% of late deliveries (30 of 52). The ranking is descriptive contribution evid"
+    },
+    {
+      "id": "G-trace",
+      "ok": true,
+      "detail": "MANAGEMENT PATH\n\nObjects: 1\n\nProduction\n\nGoals: 1\n\nImprove On-Time Delivery Performance.\n\nIndicators: 2\n\nOn-Time Delivery Rate · KPI\nOn-Time Delivery Rate · Unclassified\n\nProblems: 1\n\nDelivery performance below the approved target.\n\nInvestigations: 1\n\nDelivery investigation\n\nAnalysis: 1\n\nWhich product contributes most to late deliveries?\n\nScenarios: 2\n\nImprove machine availability\nImprove producti | TRACEABILITY\n\nMANAGER_APPROVED: Decision status is APPROVED.\n\nMANAGER_APPROVED: Machine availability is the selected intervention.\n\nMANAGER_APPROVED: Decision approved at 2026-12-30T03:51:00.463Z.\n\nMISSING: Approver not recorded.\n\nMANAGER_APPROVED: Decision-time Indicator value: 80%.\n\nMANAGER_APPROV"
+    },
+    {
+      "id": "FR-H-analysis",
+      "ok": true,
+      "detail": "MANAGEMENT PATH\n\nObjects: 1\n\nProduction\n\nGoals: 1\n\nImprove On-Time Delivery Performance.\n\nIndicators: 2\n\nOn-Time Delivery Rate · KPI\nOn-Time Delivery Rate · Unclassified\n\nProblems: 1\n\nDelivery performance below the approved target.\n\nInvestigations: 1\n\nDelivery investigation\n\nAnalysis: 1\n\nWhich produ | TRACEABILITY\n\nMANAGER_APPROVED: Decision status is APPROVED.\n\nMANAGER_APPROVED: Machine availability is the selected intervention.\n\nMANAGER_APPROVED: Decision approved at 2026-12-30T03:51:00.463Z.\n\nMISSING: Approver not recorded.\n\nMANAGER_APPROVED: Decision-time Indicator value: 80%.\n\nMANAGER_APPROV | Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below "
+    },
+    {
+      "id": "FR-A-advisor",
+      "ok": true,
+      "detail": "Select machine availability was approved at 2026-12-30T03:51:00.463Z by Approver not recorded.. Creator, proposer, and execution responsibility remain distinct from the approver."
+    },
+    {
+      "id": "FR-B-advisor",
+      "ok": true,
+      "detail": "Saved Analysis Which product contributes most to late deliveries? used grouped-pareto on Dataset csv:final_r_local_certification_1798602634349_my9lkj50:RDI-c7b43815. Line A contributes 57.69% of late deliveries (30 of 52). The ranking is descriptive contribution evidence, not a confirmed cause. Savi"
+    },
+    {
+      "id": "FR-C-advisor",
+      "ok": true,
+      "detail": "Decision-time Indicator value: 80%. Approved target at Decision time: 95%. Expected Scenario outcome: 96%. Saved Analysis: anl:final_r_local_certification_1798602634349_my9lkj50:1. Current performance is not substituted for Decision-time evidence."
+    },
+    {
+      "id": "I-schedule",
+      "ok": true,
+      "detail": "Follow-up\n\nDue today: Replace worn parts\n\nUpcoming: Inspect machines, Review schedule\n\nOverdue: Retrain operators\n\nBlocked: None\n\nFollow-up is visible in the application. Nexora does not send reminders while the application is closed."
+    },
+    {
+      "id": "H-progress",
+      "ok": true,
+      "detail": "3 of 4 required Actions completed (75%). Action completion is not Goal achievement."
+    },
+    {
+      "id": "I-follow-up",
+      "ok": true,
+      "detail": "Follow-up\n\nDue today: None\n\nUpcoming: Review schedule\n\nOverdue: None\n\nBlocked: None\n\nFollow-up is visible in the application. Nexora does not send reminders while the application is closed. | Follow-up\n\nDue today: None\n\nUpcoming: None\n\nOverdue: None\n\nBlocked: Review schedule\n\nFollow-up is visible in the application. Nexora does not send reminders while the application is closed. | Incomplete Actions: Review schedule. No overdue Action is stored. 3 of 4 required Actions completed (75%). Action completion is not Goal achievement. Nexora does not change Action status from this answer."
+    },
+    {
+      "id": "J-complete",
+      "ok": true,
+      "detail": "Availability recovery plan · COMPLETED | GOAL\n\nImprove On-Time Delivery Performance.\n\nStatus: ACTIVE\n\nKPI\n\nOn-Time Delivery Rate\n\nCurrent value: 80%\n\nPeriod: 2026-03\n\nEvidence available\n\nApproved classification: KPI\n\nPerformance status: outside target. The calculated value is outside the ap"
+    },
+    {
+      "id": "K-result",
+      "ok": true,
+      "detail": "Execution\n\nAuthorize Execution Plans, manage Actions, and review Results. Completing Actions is not Goal achievement.\n\nSaved\n\nFollow-up\n\nDue today: None\n\nUpcoming: None\n\nOverdue: None\n\nBlocked: None\n\nFollow-up is visible in the application. Nexora does not send reminders while the application is closed.\n\nAvailability recovery plan · COMPLETED\nAvailability recovery plan\n\n4 of 4 required Actions completed (100%). Action completion is not Goal achievement.\n\nStatus: COMPLETED. Draft or planned work is not authorized execution.\n\nAuthorize plan\nStart execution\nComplete plan\nCancel plan\nSave schedule\nResponsible Object\nProduction\nCreate Action\n\nInspect machines · COMPLETED · COMPLETED · due 2027-01"
+    },
+    {
+      "id": "FR-C-after-eval",
+      "ok": true,
+      "detail": "Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: Availability recovery plan\n\nActions: Inspect machines, Replace worn parts, Retrain operators, Review schedule\n\nResults: Actual 92%\n\nApprover: Approver not record"
+    },
+    {
+      "id": "L-nexoloop",
+      "ok": true,
+      "detail": "Original Goal: Improve On-Time Delivery Performance.. Original Problem: Delivery performance below the approved target.. Implemented Decision: Select machine availability. Expected outcome: 96%. Actual outcome: 92%. Improvement: 12 percentage points. Remaining target gap: 3 percentage points. Difference from expected outcome: 4 percentage points below expectation. Completed Actions: Inspect machines, Replace worn parts, Retrain operators, Review schedule. No incomplete Action remains. Evidence: "
+    },
+    {
+      "id": "M-timeline",
+      "ok": true,
+      "detail": "20 events | GOAL CREATED\n\nType: GOAL CREATED\n\nTimestamp: 2026-12-30T03:50:35.516Z\n\nActor: Unknown\n\nSubject: Improve On-Time Delivery Performance.\n\nPrevious state: Not recorded\n\nNew state: ACTIVE\n\nProvenance: Reconstructed historical information\n\nEvidence: Suppor"
+    },
+    {
+      "id": "N-memory",
+      "ok": true,
+      "detail": "Decision Memory\nAll states\nProposed\nApproved\nRejected\nArchived\nSelect machine availability · APPROVED\n\nMachine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance bel | Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: Availability recovery plan\n\nActions: Inspect machines, Replac"
+    },
+    {
+      "id": "FR-C-recovery",
+      "ok": true,
+      "detail": "Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: Availability recovery plan\n\nActions: Inspect machines, Replace worn parts, Retrain operators, Review schedule\n\nResults: Actual 92%\n\nApprover: Approver not record"
+    },
+    {
+      "id": "O-historical-vs-current",
+      "ok": true,
+      "detail": "Decision-time Indicator value: 80%. Approved target at Decision time: 95%. Expected Scenario outcome: 96%. Saved Analysis: anl:final_r_local_certification_1798602634349_my9lkj50:1. Current performance is not substituted for Decision-time evidence."
+    },
+    {
+      "id": "FR-D-legacy",
+      "ok": true,
+      "detail": "Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: Availability recovery plan\n\nActions: Inspect machines, Replace worn parts, Retrain operators, Review schedule\n\nResults: Actual 92%\n\nApprover: Approver not record"
+    },
+    {
+      "id": "FR-J-advisor",
+      "ok": true,
+      "detail": "Actual Result: 92%. Improvement: 12 percentage points. Remaining target gap: 3 percentage points. Difference from expected outcome: 4 percentage points below expectation. Result status: target not achieved. Completing execution does not mark the Goal | Actual Result: 92%. Improvement: 12 percentage points. Remaining target gap: 3 percentage points. Difference from expected outcome: 4 percentage points below expectation. Result status: target not achieved. Completing execution does not mark the Goal"
+    },
+    {
+      "id": "P-advisor-switch",
+      "ok": true,
+      "detail": "Related Goals: Improve On-Time Delivery Performance.. Related Problems: Delivery performance below the approved target.. These relationships come from the authoritative management foundation. | On-Time Delivery Rate is classified as RI for Report Monthly Delivery Results.. Classification rationale is not stored. This uses the contextual assignment for the selected subject. It does not reclassify the canonical indicator definition. Approved "
+    },
+    {
+      "id": "Q-map",
+      "ok": true,
+      "detail": "18 nodes | Company: FINAL-R Local Certification 1798602634349\nDeck: Production Deck\nSelected subject: Improve On-Time Delivery Performance.\nSubject type: Goal\nBack\nClear s | Management Map\n\nManagement Map is a contextual projection of authoritative relationships. Proposed or hypothetical links are not confirmed facts.\n\nForward\nReverse\nAll related\nDepth\n1\n2\n3\n4\nType\nAll types\nOBJECT\nGOAL\nINDI | GOAL\n\nImprove On-Time Delivery Performance.\n\nStatus: ACTIVE\n\nINDICATORS\n\nKRI: 0 · RI: 0 · PI: 0 · KPI: 1 · Unclassified: 0\n\nOn-Time Delivery Rate · Goal assignm"
+    },
+    {
+      "id": "R-stage",
+      "ok": true,
+      "detail": "solar=true performance=1 layout=true scene=true decks=3 qualityMap=Management Map\n\nSelect a management subject to see related records. isolation=Goals & OKRs\n\nIsolation Deck Deck · Goals use the existing Decision Goal records advisor=I can help investigate that, but I need to know which business outcome you're re returned=Decision Memory\nAll states\nProposed\nApproved\nRejected\nArchived\nSelect machine availability · APPROVED\n\nMachine availabil"
+    },
+    {
+      "id": "V-history",
+      "ok": true,
+      "detail": "Decision Memory\nAll states\nProposed\nApproved\nRejected\nArchived\nSelect machine availability · APPROVED\n\nMachine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scen | GOAL\n\nImprove On-Time Delivery Performance Renamed\n\nStatus: ACTIVE\n\nINDICATORS\n\nKRI: 0 · RI: 0 · PI: 0 · KPI: 1 · Unclassified: 0\n\nOn-Time Delivery Rate · Goal assignment · Improve On-Time Delivery Performance Renamed · "
+    }
+  ]
+}

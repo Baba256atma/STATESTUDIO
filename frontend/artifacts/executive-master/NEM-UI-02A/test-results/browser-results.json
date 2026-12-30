@@ -1,0 +1,155 @@
+{
+  "origin": "http://127.0.0.1:3032",
+  "results": [
+    {
+      "id": "B23",
+      "ok": true,
+      "detail": "Welcome copy visible"
+    },
+    {
+      "id": "B01",
+      "ok": true,
+      "detail": "theme=night heading=Production Overview"
+    },
+    {
+      "id": "B02",
+      "ok": true,
+      "detail": "theme=day"
+    },
+    {
+      "id": "B03",
+      "ok": true,
+      "detail": "theme=night url unchanged=true"
+    },
+    {
+      "id": "B04",
+      "ok": true,
+      "detail": "theme=night stored=night"
+    },
+    {
+      "id": "B05",
+      "ok": true,
+      "detail": "header brand, company, deck, period, environment present"
+    },
+    {
+      "id": "B06",
+      "ok": true,
+      "detail": "COMPANY UI02A Second SAVED ▾"
+    },
+    {
+      "id": "B07",
+      "ok": true,
+      "detail": "DECK Finance ▾"
+    },
+    {
+      "id": "B08",
+      "ok": true,
+      "detail": "PERIOD This month ▾"
+    },
+    {
+      "id": "B09",
+      "ok": true,
+      "detail": "advisor=true data=page"
+    },
+    {
+      "id": "B10",
+      "ok": true,
+      "detail": "top=1 sidebarHasProblem=false"
+    },
+    {
+      "id": "B11",
+      "ok": true,
+      "detail": "Overview"
+    },
+    {
+      "id": "B12",
+      "ok": true,
+      "detail": "New Company New Project New Goal New Problem New Scenario New Decision New Object New Deck Import Data"
+    },
+    {
+      "id": "B16",
+      "ok": true,
+      "detail": "Financial relationships"
+    },
+    {
+      "id": "B13",
+      "ok": true,
+      "detail": "kpiRow=1 emptyBefore=1 kpiRowBefore=0"
+    },
+    {
+      "id": "B14",
+      "ok": true,
+      "detail": "kpiValue=—"
+    },
+    {
+      "id": "B15",
+      "ok": true,
+      "detail": "missingValue=— fabricated=0"
+    },
+    {
+      "id": "B17",
+      "ok": true,
+      "detail": "selected object from contextual sidebar"
+    },
+    {
+      "id": "B18",
+      "ok": true,
+      "detail": "Advisor tab active"
+    },
+    {
+      "id": "B19",
+      "ok": true,
+      "detail": "Details panel visible"
+    },
+    {
+      "id": "B20",
+      "ok": true,
+      "detail": "Evidence panel visible"
+    },
+    {
+      "id": "B21",
+      "ok": true,
+      "detail": "Active context overview · minimum · neutral overview · Line A SUBJECT Enterprise Performance Unresolved overview · Line A · minimum Line A Machine · Deck Finance Summary Ev"
+    },
+    {
+      "id": "B22",
+      "ok": true,
+      "detail": "maximize, restore, and collapse exercised"
+    },
+    {
+      "id": "B24",
+      "ok": true,
+      "detail": "empty overview guidance visible"
+    },
+    {
+      "id": "B25",
+      "ok": true,
+      "detail": "Hosted isolated 3033: put=200 restored=true company=UI02A Hosted my20wpr3"
+    },
+    {
+      "id": "B26",
+      "ok": true,
+      "detail": "scene tools=1"
+    },
+    {
+      "id": "B27",
+      "ok": true,
+      "detail": "production=Production Overview finance=Finance Overview company=COMPANY UI02A Second SAVED ▾"
+    },
+    {
+      "id": "B28",
+      "ok": true,
+      "detail": "horizontalOverflow=false"
+    },
+    {
+      "id": "B29",
+      "ok": true,
+      "detail": "day=rgb(16, 35, 61) night=rgb(241, 245, 250)"
+    },
+    {
+      "id": "B30",
+      "ok": true,
+      "detail": "draft=Keep this draft"
+    }
+  ]
+}

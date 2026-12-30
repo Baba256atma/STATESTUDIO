@@ -3,14 +3,17 @@
  *
  * Workspace-owned Goal, Scenario, Decision, and Execution Plan records.
  * This store does not own organizational objects or organizational relationships.
- * Approval is an explicit manager action. A plan stays PLANNED until a later
- * authority records execution evidence. This module does not record that evidence.
+ * Approval is an explicit manager action. A plan is created PLANNED and advances
+ * only through authorized lifecycle transitions. Action and Result records live
+ * in the execution lifecycle stores and are not copied into this module.
  */
 
 import { readNexoraBusinessStorage } from "../workspace-auth/hostedAccountStorage.ts";
 import { evaluateWorkspaceAuthority, requireWorkspaceMutationCoordination, retainAuthorizedWorkspaceBuckets } from "../workspace/workspaceAuthorityFence.ts";
 import { isProtectedDemoWorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 import { getCanonicalObject } from "./canonicalObjectRegistry.ts";
+import { resolveManagementApprovalActor } from "./managementApprovalActor.ts";
+import { captureDecisionApprovalEvidence } from "./decisionApprovalEvidence.ts";
 
 export const canonicalDecisionDomainIdentity =
   "NPA-T DECISION-SOLAR-FOUNDATION:1/CanonicalDecisionDomain" as const;
@@ -30,7 +33,29 @@ export type DecisionRelationshipType = (typeof DECISION_RELATIONSHIP_TYPES)[numb
 export type DecisionGoalStatus = "ACTIVE" | "ARCHIVED" | "DELETED";
 export type DecisionScenarioStatus = "PROPOSED" | "APPROVED" | "ARCHIVED" | "DELETED";
 export type ManagerDecisionStatus = "DRAFT" | "PROPOSED" | "REJECTED" | "APPROVED" | "ARCHIVED" | "DELETED";
-export type ExecutionPlanStatus = "PLANNED" | "ARCHIVED" | "DELETED";
+export const EXECUTION_PLAN_STATUSES = Object.freeze([
+  "PLANNED",
+  "AUTHORIZED",
+  "IN_PROGRESS",
+  "BLOCKED",
+  "COMPLETED",
+  "CANCELLED",
+  "ARCHIVED",
+  "DELETED",
+] as const);
+
+export type ExecutionPlanStatus = (typeof EXECUTION_PLAN_STATUSES)[number];
+
+export const EXECUTION_PLAN_TRANSITIONS: Readonly<Record<ExecutionPlanStatus, readonly ExecutionPlanStatus[]>> = Object.freeze({
+  PLANNED: Object.freeze(["AUTHORIZED", "CANCELLED", "ARCHIVED", "DELETED"] as const),
+  AUTHORIZED: Object.freeze(["IN_PROGRESS", "CANCELLED", "ARCHIVED"] as const),
+  IN_PROGRESS: Object.freeze(["BLOCKED", "COMPLETED", "CANCELLED"] as const),
+  BLOCKED: Object.freeze(["IN_PROGRESS", "CANCELLED"] as const),
+  COMPLETED: Object.freeze(["ARCHIVED"] as const),
+  CANCELLED: Object.freeze(["ARCHIVED"] as const),
+  ARCHIVED: Object.freeze(["DELETED"] as const),
+  DELETED: Object.freeze([] as const),
+});
 
 export type DecisionGoal = Readonly<{
   goalId: string;
@@ -88,6 +113,22 @@ export type DecisionScenario = Readonly<{
   causalOrigin?: CausalScenarioOrigin;
 }>;
 
+export type DecisionApprovalEvidence = Readonly<{
+  capturedAt: string;
+  datasetId: string | null;
+  datasetRevision: string | null;
+  reportingPeriod: string | null;
+  analysisId: string | null;
+  indicatorAssignmentId: string | null;
+  indicatorValue: number | null;
+  indicatorUnit: string | null;
+  approvedTarget: number | null;
+  scenarioAssumptions: readonly string[];
+  expectedOutcome: string | null;
+  evidenceRefs: readonly string[];
+  limitations: readonly string[];
+}>;
+
 export type ManagerDecision = Readonly<{
   decisionId: string;
   workspaceId: string;
@@ -97,6 +138,9 @@ export type ManagerDecision = Readonly<{
   lifecycleStatus: ManagerDecisionStatus;
   provenance: "MANAGER_PROPOSED" | "MANAGER_APPROVED";
   approvedAt: string | null;
+  approvedBy: string | null;
+  approvalActorLimitation: string | null;
+  approvalEvidence: DecisionApprovalEvidence | null;
   createdAt: string;
   updatedAt: string;
 }>;
@@ -109,6 +153,9 @@ export type ExecutionPlan = Readonly<{
   description: string;
   lifecycleStatus: ExecutionPlanStatus;
   provenance: "MANAGER_DEFINED";
+  plannedStartDate: string | null;
+  targetCompletionDate: string | null;
+  responsiblePerson: string | null;
   createdAt: string;
   updatedAt: string;
 }>;
@@ -386,8 +433,32 @@ function parseDecision(value: unknown, workspaceId: string): ManagerDecision | n
     lifecycleStatus: value.lifecycleStatus as ManagerDecisionStatus,
     provenance: value.provenance,
     approvedAt: typeof value.approvedAt === "string" ? value.approvedAt : null,
+    approvedBy: typeof value.approvedBy === "string" && value.approvedBy.trim() ? value.approvedBy.trim() : null,
+    approvalActorLimitation: typeof value.approvalActorLimitation === "string" ? value.approvalActorLimitation : null,
+    approvalEvidence: parseApprovalEvidence(value.approvalEvidence),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
+  });
+}
+
+function parseApprovalEvidence(value: unknown): DecisionApprovalEvidence | null {
+  if (value == null) return null;
+  if (!isRecord(value) || typeof value.capturedAt !== "string") return null;
+  const numberOrNull = (entry: unknown) => typeof entry === "number" && Number.isFinite(entry) ? entry : null;
+  return Object.freeze({
+    capturedAt: value.capturedAt,
+    datasetId: typeof value.datasetId === "string" ? value.datasetId : null,
+    datasetRevision: typeof value.datasetRevision === "string" ? value.datasetRevision : null,
+    reportingPeriod: typeof value.reportingPeriod === "string" ? value.reportingPeriod : null,
+    analysisId: typeof value.analysisId === "string" ? value.analysisId : null,
+    indicatorAssignmentId: typeof value.indicatorAssignmentId === "string" ? value.indicatorAssignmentId : null,
+    indicatorValue: numberOrNull(value.indicatorValue),
+    indicatorUnit: typeof value.indicatorUnit === "string" ? value.indicatorUnit : null,
+    approvedTarget: numberOrNull(value.approvedTarget),
+    scenarioAssumptions: Object.freeze(Array.isArray(value.scenarioAssumptions) ? value.scenarioAssumptions.filter((entry): entry is string => typeof entry === "string") : []),
+    expectedOutcome: typeof value.expectedOutcome === "string" ? value.expectedOutcome : null,
+    evidenceRefs: Object.freeze(Array.isArray(value.evidenceRefs) ? value.evidenceRefs.filter((entry): entry is string => typeof entry === "string") : []),
+    limitations: Object.freeze(Array.isArray(value.limitations) ? value.limitations.filter((entry): entry is string => typeof entry === "string") : []),
   });
 }
 
@@ -395,7 +466,7 @@ function parsePlan(value: unknown, workspaceId: string): ExecutionPlan | null {
   if (!isRecord(value) || value.workspaceId !== workspaceId) return null;
   if (typeof value.planId !== "string" || typeof value.deckId !== "string") return null;
   if (typeof value.name !== "string" || typeof value.description !== "string") return null;
-  if (value.lifecycleStatus !== "PLANNED" && value.lifecycleStatus !== "ARCHIVED" && value.lifecycleStatus !== "DELETED") return null;
+  if (!EXECUTION_PLAN_STATUSES.includes(value.lifecycleStatus as ExecutionPlanStatus)) return null;
   if (value.provenance !== "MANAGER_DEFINED") return null;
   if (typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") return null;
   return Object.freeze({
@@ -404,8 +475,11 @@ function parsePlan(value: unknown, workspaceId: string): ExecutionPlan | null {
     deckId: value.deckId,
     name: value.name,
     description: value.description,
-    lifecycleStatus: value.lifecycleStatus,
+    lifecycleStatus: value.lifecycleStatus as ExecutionPlanStatus,
     provenance: "MANAGER_DEFINED",
+    plannedStartDate: typeof value.plannedStartDate === "string" ? value.plannedStartDate : null,
+    targetCompletionDate: typeof value.targetCompletionDate === "string" ? value.targetCompletionDate : null,
+    responsiblePerson: typeof value.responsiblePerson === "string" ? value.responsiblePerson : null,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   });
@@ -941,6 +1015,9 @@ export function createManagerDecision(input: {
     lifecycleStatus: "PROPOSED",
     provenance: "MANAGER_PROPOSED",
     approvedAt: null,
+    approvedBy: null,
+    approvalActorLimitation: null,
+    approvalEvidence: null,
     createdAt: stamp,
     updatedAt: stamp,
   });
@@ -963,6 +1040,7 @@ export function approveManagerDecision(input: {
   readonly deckId: string;
   readonly decisionId: string;
   readonly now?: string;
+  readonly approvedBy?: string | null;
 }): DecisionDomainResult<ManagerDecision> {
   const failure = blocked();
   if (failure) return { ok: false, reason: failure };
@@ -976,11 +1054,23 @@ export function approveManagerDecision(input: {
   if (decision.lifecycleStatus === "APPROVED") return { ok: true, value: decision };
   if (decision.lifecycleStatus !== "PROPOSED") return { ok: false, reason: "invalid-status" };
   const stamp = nowIso(input.now);
+  const actor = input.approvedBy === undefined
+    ? resolveManagementApprovalActor()
+    : { actorId: input.approvedBy, limitation: input.approvedBy ? null : "Approving actor identity was unavailable." };
+  const evidence = captureDecisionApprovalEvidence({
+    workspaceId,
+    deckId: input.deckId.trim(),
+    decisionId: decision.decisionId,
+    capturedAt: stamp,
+  });
   const next: ManagerDecision = Object.freeze({
     ...decision,
     lifecycleStatus: "APPROVED",
     provenance: "MANAGER_APPROVED",
     approvedAt: stamp,
+    approvedBy: actor.actorId,
+    approvalActorLimitation: actor.limitation,
+    approvalEvidence: evidence,
     updatedAt: stamp,
   });
   const write = writeBucket(workspaceId, Object.freeze({
@@ -1014,6 +1104,9 @@ export function rejectManagerDecision(input: {
     lifecycleStatus: "REJECTED",
     provenance: "MANAGER_PROPOSED",
     approvedAt: null,
+    approvedBy: null,
+    approvalActorLimitation: null,
+    approvalEvidence: null,
     updatedAt: stamp,
   });
   const write = writeBucket(workspaceId, Object.freeze({
@@ -1061,6 +1154,9 @@ export function createExecutionPlan(input: {
     description: (input.description ?? "").trim().slice(0, 500),
     lifecycleStatus: "PLANNED",
     provenance: "MANAGER_DEFINED",
+    plannedStartDate: null,
+    targetCompletionDate: null,
+    responsiblePerson: null,
     createdAt: stamp,
     updatedAt: stamp,
   });
@@ -1138,8 +1234,12 @@ function setLifecycle(input: {
   const plan = current.plans.find((entry) => entry.planId === input.nodeId);
   if (plan) {
     if (plan.deckId !== deckId) return { ok: false, reason: "wrong-deck" };
-    if (input.lifecycleStatus !== "PLANNED" && input.lifecycleStatus !== "ARCHIVED" && input.lifecycleStatus !== "DELETED") return { ok: false, reason: "invalid-status" };
-    const next = Object.freeze({ ...plan, lifecycleStatus: input.lifecycleStatus as ExecutionPlanStatus, updatedAt: stamp });
+    if (!EXECUTION_PLAN_STATUSES.includes(input.lifecycleStatus as ExecutionPlanStatus)) return { ok: false, reason: "invalid-status" };
+    const nextStatus = input.lifecycleStatus as ExecutionPlanStatus;
+    if (nextStatus !== plan.lifecycleStatus && !EXECUTION_PLAN_TRANSITIONS[plan.lifecycleStatus].includes(nextStatus)) {
+      return { ok: false, reason: "invalid-status" };
+    }
+    const next = Object.freeze({ ...plan, lifecycleStatus: nextStatus, updatedAt: stamp });
     const write = writeBucket(workspaceId, Object.freeze({ ...current, plans: Object.freeze(current.plans.map((entry) => entry.planId === next.planId ? next : entry)) }));
     return write ? { ok: false, reason: write } : { ok: true, value: next.planId };
   }
@@ -1182,6 +1282,69 @@ export function subscribeDecisionGoalLifecycle(listener: (notice: DecisionGoalLi
 
 function notifyDecisionGoalLifecycle(notice: DecisionGoalLifecycleNotice): void {
   for (const listener of decisionGoalLifecycleListeners) listener(notice);
+}
+
+export function transitionExecutionPlan(input: {
+  readonly workspaceId: string;
+  readonly deckId: string;
+  readonly planId: string;
+  readonly lifecycleStatus: ExecutionPlanStatus;
+  readonly now?: string;
+}): DecisionDomainResult<ExecutionPlan> {
+  const current = listExecutionPlans(input.workspaceId, input.deckId).find((entry) => entry.planId === input.planId);
+  if (!current) return { ok: false, reason: "missing" };
+  if (input.lifecycleStatus === "COMPLETED") {
+    // Action records import this Decision Domain store, so completion is resolved lazily.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { executionProgress } = require("./canonicalManagementAction.ts") as typeof import("./canonicalManagementAction.ts");
+    const progress = executionProgress({ workspaceId: input.workspaceId, deckId: input.deckId, planId: input.planId });
+    if (progress.required > 0 && progress.completed !== progress.required) return { ok: false, reason: "invalid-status" };
+  }
+  const changed = setLifecycle({
+    workspaceId: input.workspaceId,
+    deckId: input.deckId,
+    nodeId: input.planId,
+    lifecycleStatus: input.lifecycleStatus,
+    now: input.now,
+  });
+  if (!changed.ok) return changed;
+  const next = listExecutionPlans(input.workspaceId, input.deckId).find((entry) => entry.planId === input.planId);
+  return next ? { ok: true, value: next } : { ok: false, reason: "missing" };
+}
+
+export function updateExecutionPlanSchedule(input: {
+  readonly workspaceId: string;
+  readonly deckId: string;
+  readonly planId: string;
+  readonly plannedStartDate?: string | null;
+  readonly targetCompletionDate?: string | null;
+  readonly responsiblePerson?: string | null;
+  readonly now?: string;
+}): DecisionDomainResult<ExecutionPlan> {
+  const failure = blocked();
+  if (failure) return { ok: false, reason: failure };
+  const workspaceId = input.workspaceId.trim();
+  const rejected = workspaceAllowed(workspaceId);
+  if (rejected) return { ok: false, reason: rejected };
+  const current = bucket(workspaceId);
+  const plan = current.plans.find((entry) => entry.planId === input.planId);
+  if (!plan) return { ok: false, reason: "missing" };
+  if (plan.deckId !== input.deckId.trim()) return { ok: false, reason: "wrong-deck" };
+  if (plan.lifecycleStatus === "ARCHIVED" || plan.lifecycleStatus === "DELETED" || plan.lifecycleStatus === "CANCELLED") {
+    return { ok: false, reason: "invalid-status" };
+  }
+  const next = Object.freeze({
+    ...plan,
+    plannedStartDate: input.plannedStartDate === undefined ? plan.plannedStartDate : input.plannedStartDate,
+    targetCompletionDate: input.targetCompletionDate === undefined ? plan.targetCompletionDate : input.targetCompletionDate,
+    responsiblePerson: input.responsiblePerson === undefined ? plan.responsiblePerson : input.responsiblePerson,
+    updatedAt: nowIso(input.now),
+  });
+  const write = writeBucket(workspaceId, Object.freeze({
+    ...current,
+    plans: Object.freeze(current.plans.map((entry) => entry.planId === next.planId ? next : entry)),
+  }));
+  return write ? { ok: false, reason: write } : { ok: true, value: next };
 }
 
 export function archiveDecisionNode(input: {

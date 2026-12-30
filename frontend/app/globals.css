@@ -2,35 +2,37 @@
 
 /* Nexora UI themes: `document.documentElement` sets data-theme="night" | "day" (resolved). */
 html[data-theme="night"] {
-  --nx-bg-app: #050a14;
-  --nx-header-bg: linear-gradient(180deg, rgba(15, 23, 42, 0.94), rgba(8, 16, 28, 0.86));
+  --nx-bg-app: #071426;
+  --nx-header-bg: #0B1B30;
   --nx-header-shadow: 0 8px 28px rgba(2, 6, 23, 0.22);
-  --nx-leftnav-bg: linear-gradient(180deg, rgba(7, 16, 25, 0.96), rgba(8, 16, 28, 0.9));
-  --nx-stage-bg: radial-gradient(130% 120% at 0% 0%, #0b1220 0%, #071019 55%, #050a14 100%);
-  --nx-stage-inset: inset 0 0 0 1px rgba(148, 163, 184, 0.06);
-  --nx-right-rail-bg: linear-gradient(180deg, rgba(15, 23, 42, 0.82), rgba(8, 16, 28, 0.88));
-  --nx-studio-panel-bg: rgba(15, 23, 42, 0.58);
-  --nx-studio-panel-border: rgba(120, 170, 255, 0.18);
-  --nx-bg-panel: rgba(15, 23, 42, 0.78);
-  --nx-bg-panel-soft: rgba(2, 6, 23, 0.46);
-  --nx-bg-elevated: rgba(15, 23, 42, 0.78);
-  --nx-bg-hud: rgba(15, 23, 42, 0.68);
-  --nx-bg-deep: rgba(2, 6, 23, 0.52);
-  --nx-bg-control: rgba(2, 6, 23, 0.45);
-  --nx-border: rgba(148, 163, 184, 0.12);
-  --nx-border-soft: rgba(148, 163, 184, 0.08);
-  --nx-border-strong: rgba(96, 165, 250, 0.32);
-  --nx-divider: rgba(148, 163, 184, 0.14);
-  --nx-divider-strong: rgba(148, 163, 184, 0.16);
-  --nx-text: #e2e8f0;
-  --nx-text-strong: #f8fafc;
-  --nx-text-soft: #cbd5e1;
-  --nx-muted: #94a3b8;
-  --nx-low-muted: #64748b;
-  --nx-accent: #60a5fa;
-  --nx-accent-soft: rgba(96, 165, 250, 0.14);
-  --nx-accent-muted: #93c5fd;
-  --nx-accent-ink: #dbeafe;
+  --nx-leftnav-bg: #0B1B30;
+  --nx-stage-bg: radial-gradient(130% 120% at 0% 0%, #10243C 0%, #0B1B30 55%, #071426 100%);
+  --nx-stage-inset: inset 0 0 0 1px rgba(41, 72, 102, 0.55);
+  --nx-right-rail-bg: #0B1B30;
+  --nx-studio-panel-bg: #10243C;
+  --nx-studio-panel-border: #294866;
+  --nx-bg-panel: #0B1B30;
+  --nx-bg-panel-soft: #10243C;
+  --nx-bg-elevated: #142D49;
+  --nx-bg-hud: #10243C;
+  --nx-bg-deep: #0B1B30;
+  --nx-bg-control: #10243C;
+  --nx-border: #294866;
+  --nx-border-soft: rgba(41, 72, 102, 0.7);
+  --nx-border-strong: rgba(22, 119, 255, 0.55);
+  --nx-divider: #294866;
+  --nx-divider-strong: #294866;
+  --nx-text: #F1F5FA;
+  --nx-text-strong: #F1F5FA;
+  --nx-text-soft: #A6B8CF;
+  --nx-muted: #A6B8CF;
+  --nx-low-muted: #8AA0B8;
+  --nx-accent: #1677FF;
+  --nx-accent-soft: rgba(22, 119, 255, 0.18);
+  --nx-accent-muted: #38BDF8;
+  --nx-accent-ink: #F1F5FA;
+  --nx-advisor: #A78BFA;
+  --nx-highlight: #38BDF8;
   --nx-logo-border: rgba(96, 165, 250, 0.28);
   --nx-logo-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.24), rgba(15, 23, 42, 0.84));
   --nx-logo-text: #eff6ff;
@@ -62,9 +64,9 @@ html[data-theme="night"] {
   --nx-nav-short-active: #bfdbfe;
   --nx-focus-ring: rgba(96, 165, 250, 0.42);
   --nx-placeholder: rgba(148, 163, 184, 0.5);
-  --nx-success: #86efac;
-  --nx-warning: #fde68a;
-  --nx-risk: #fca5a5;
+  --nx-success: #2DD4BF;
+  --nx-warning: #FBBF24;
+  --nx-risk: #F87171;
   --nx-meta-pill-mode-bg: rgba(96, 165, 250, 0.12);
   --nx-meta-pill-driver-bg: rgba(245, 158, 11, 0.12);
   --nx-bg-shell: var(--nx-header-bg);
@@ -87,36 +89,38 @@ html[data-theme="night"] {
 }
 
 html[data-theme="day"] {
-  --nx-bg-app: #e8edf4;
-  --nx-bg-shell: #f8fafc;
-  --nx-header-bg: var(--nx-bg-shell);
+  --nx-bg-app: #F2F6FB;
+  --nx-bg-shell: #FFFFFF;
+  --nx-header-bg: #FFFFFF;
   --nx-header-shadow: 0 6px 22px rgba(15, 23, 42, 0.07);
-  --nx-leftnav-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 251, 0.94));
-  --nx-stage-bg: radial-gradient(118% 108% at 50% 42%, #c5e4f8 0%, #8ec4ea 46%, #5a9ad0 100%);
-  --nx-stage-inset: inset 0 0 0 1px rgba(30, 58, 95, 0.08);
-  --nx-right-rail-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(241, 245, 251, 0.92));
-  --nx-studio-panel-bg: rgba(255, 255, 255, 0.82);
-  --nx-studio-panel-border: rgba(37, 99, 235, 0.12);
-  --nx-bg-panel: rgba(255, 255, 255, 0.9);
-  --nx-bg-panel-soft: rgba(255, 255, 255, 0.72);
-  --nx-bg-elevated: rgba(255, 255, 255, 0.94);
-  --nx-bg-hud: rgba(255, 255, 255, 0.9);
-  --nx-bg-deep: rgba(241, 245, 249, 0.92);
-  --nx-bg-control: rgba(241, 245, 249, 0.95);
-  --nx-border: rgba(30, 58, 95, 0.14);
-  --nx-border-soft: rgba(30, 58, 95, 0.09);
-  --nx-border-strong: rgba(37, 99, 235, 0.28);
-  --nx-divider: rgba(30, 58, 95, 0.12);
-  --nx-divider-strong: rgba(30, 58, 95, 0.16);
-  --nx-text: #0f172a;
-  --nx-text-strong: #020617;
-  --nx-text-soft: #334155;
-  --nx-muted: #475569;
-  --nx-low-muted: #64748b;
-  --nx-accent: #2563eb;
-  --nx-accent-soft: rgba(37, 99, 235, 0.12);
-  --nx-accent-muted: #1d4ed8;
-  --nx-accent-ink: #1e40af;
+  --nx-leftnav-bg: #FFFFFF;
+  --nx-stage-bg: radial-gradient(118% 108% at 50% 42%, #F7FBFE 0%, #F3F7FC 42%, #E7EFF8 78%, #F3F7FC 100%);
+  --nx-stage-inset: inset 0 0 0 1px #D8E2EF;
+  --nx-right-rail-bg: #FFFFFF;
+  --nx-studio-panel-bg: #FFFFFF;
+  --nx-studio-panel-border: #D8E2EF;
+  --nx-bg-panel: #FFFFFF;
+  --nx-bg-panel-soft: #F7F9FC;
+  --nx-bg-elevated: #FFFFFF;
+  --nx-bg-hud: #FFFFFF;
+  --nx-bg-deep: #F7F9FC;
+  --nx-bg-control: #F7F9FC;
+  --nx-border: #D8E2EF;
+  --nx-border-soft: rgba(216, 226, 239, 0.9);
+  --nx-border-strong: rgba(21, 101, 216, 0.4);
+  --nx-divider: #D8E2EF;
+  --nx-divider-strong: #D8E2EF;
+  --nx-text: #10233D;
+  --nx-text-strong: #10233D;
+  --nx-text-soft: #526780;
+  --nx-muted: #526780;
+  --nx-low-muted: #6B7F96;
+  --nx-accent: #1565D8;
+  --nx-accent-soft: rgba(21, 101, 216, 0.12);
+  --nx-accent-muted: #0369A1;
+  --nx-accent-ink: #10233D;
+  --nx-advisor: #7045C7;
+  --nx-highlight: #0369A1;
   --nx-logo-border: rgba(37, 99, 235, 0.22);
   --nx-logo-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.12), rgba(255, 255, 255, 0.95));
   --nx-logo-text: #1e3a8a;
@@ -148,9 +152,9 @@ html[data-theme="day"] {
   --nx-nav-short-active: #1d4ed8;
   --nx-focus-ring: rgba(37, 99, 235, 0.45);
   --nx-placeholder: rgba(71, 85, 105, 0.55);
-  --nx-success: #15803d;
-  --nx-warning: #b45309;
-  --nx-risk: #b91c1c;
+  --nx-success: #087F68;
+  --nx-warning: #A15C00;
+  --nx-risk: #C83245;
   --nx-meta-pill-mode-bg: rgba(37, 99, 235, 0.1);
   --nx-meta-pill-driver-bg: rgba(245, 158, 11, 0.14);
   --nx-shadow-drawer: 0 20px 44px rgba(15, 23, 42, 0.09);
@@ -200,6 +204,56 @@ body {
 html[data-theme] body {
   background: var(--nx-bg-app);
   color: var(--nx-text);
+}
+
+.nexora-saved-scene-name {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0;
+  min-width: 0;
+  background-color: transparent;
+  color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 4px;
+  padding: 0.2rem 0.3rem;
+}
+
+.nexora-ask-field {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0;
+  resize: none;
+  border: 1px solid var(--nx-border);
+  background: var(--nx-bg-control);
+  color: var(--nx-text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  padding: 0.4rem 0.5rem;
+  border-radius: 12px;
+  outline: none;
+}
+
+.nexora-ask-field:focus {
+  box-shadow: 0 0 0 2px var(--nx-focus-ring);
+}
+
+.nexora-ask-send {
+  border: 1px solid var(--nx-border);
+  background: transparent;
+  color: var(--nx-muted);
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 0.45rem 0.7rem;
+  border-radius: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.nexora-ask-send:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 /* STAGE-PROD:6A — bounded semantic emphasis for Stage Object companion controls. */
@@ -423,6 +477,31 @@ html[data-theme="day"] .nexora-secondary-cta:hover {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--nx-bg-app) 85%, transparent);
 }
 
+[data-testid="nexora-decision-panel"] input,
+[data-testid="nexora-decision-panel"] select,
+[data-testid="nexora-decision-panel"] textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.2rem 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--nx-border);
+  border-radius: 0.4rem;
+  background: var(--nx-bg-control);
+  color: var(--nx-text);
+  font: inherit;
+}
+
+[data-testid="nexora-decision-panel"] button {
+  margin-top: 0.35rem;
+  min-height: 2rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--nx-border);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--nx-text);
+  cursor: pointer;
+}
+
 .nexora-demo-dropdown {
   /* width / max-height / position: set inline to match `SceneSettingsMenu` nav popover */
   padding: 12px;
@@ -545,6 +624,13 @@ html[data-theme="day"] .nexora-secondary-cta:hover {
 
 .nx-executive-scene-canvas-shell canvas {
   border-radius: var(--nx-scene-frame-radius);
+}
+
+[data-testid^="nexora-stage-data-object-label-"],
+[data-stage-object-icon-glyph] {
+  width: max-content;
+  min-width: max-content;
+  max-width: 12.5rem;
 }
 
 #nexora-left-scene-dock[data-nx-zone="left-dock"] {

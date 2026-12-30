@@ -41,7 +41,7 @@ export type ExecutiveModeId =
 
 export type ExecutiveTimelineLens = "day" | "week" | "month" | "year";
 
-export type ExecutiveAdvisorTab = "Assist" | "Insight";
+export type ExecutiveAdvisorTab = "Assist" | "Insight" | "Evidence";
 
 export type ExecutiveContextSnapshot = {
   readonly company: string;

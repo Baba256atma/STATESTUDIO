@@ -522,7 +522,9 @@ import {
 import {
   CAUSAL_INVESTIGATION_VIEW,
   DECISION_SOLAR_VIEW,
+  MANAGEMENT_MAP_VIEW,
   ORGANIZATIONAL_SOLAR_VIEW,
+  PERFORMANCE_SOLAR_VIEW,
   projectOrganizationalSolarLayout,
   STAGE_PRESENTATION_VIEW,
   type StagePresentationView,
@@ -567,8 +569,18 @@ import { NexoraOrganizationalObjectControls } from "./stage/NexoraOrganizational
 import { NexoraDecisionDomainControls } from "./stage/NexoraDecisionDomainControls";
 import { NexoraDecisionGoalStageCard } from "./stage/NexoraDecisionGoalStageCard";
 import { NexoraStageIntelligenceNav } from "./stage/NexoraStageIntelligenceNav";
+import { NexoraStageExecutiveToolbar } from "./stage/NexoraStageExecutiveToolbar";
+import {
+  applyExecutiveStagePresentationLayout,
+  executiveStageFocusIds,
+  executiveStageObjectMatchesQuery,
+  projectExecutiveStageVisualLayout,
+  resolveExecutiveStageObjectKpi,
+  type ExecutiveStageLayoutId,
+} from "@/app/lib/spatial-presentation/executiveStageObjectExperience";
 import { NexoraExecutiveStageFooter } from "./stage/NexoraExecutiveStageFooter";
 import {
+  answerAdvisorManagementQuestion,
   projectAdvisorManagementSubject,
   readAdvisorGoalBrief,
   readAdvisorObjectBrief,
@@ -576,7 +588,26 @@ import {
   stampAdvisorTurnMessages,
   type AdvisorManagementSurface,
 } from "@/app/lib/nex-mvp/nexoraAdvisorManagementContext";
-import { NexoraManagementWorkflowBar } from "./problem/NexoraManagementWorkflowBar";
+import {
+  deriveExecutiveManagementSubject,
+  formatRelatedRecordAvailability,
+  projectContextualWorkflow,
+  resolveExecutiveManagementSubject,
+  type ExecutiveManagementSubject,
+} from "@/app/lib/scene-org/executiveManagementSubject";
+import type { ManagementEntityType } from "@/app/lib/scene-org/managementEntityReference";
+import { NexoraManagementContextBar } from "./NexoraManagementContextBar";
+import { NexoraManagementMapView } from "./NexoraManagementMapView";
+import { NexoraPerformanceSolarView } from "./NexoraPerformanceSolarView";
+import { NexoraManagementAnalyzeView } from "./NexoraManagementAnalyzeView";
+import { NexoraManagementTimelineView } from "./NexoraManagementTimelineView";
+import { NexoraManagementDecisionView } from "./NexoraManagementDecisionView";
+import { NexoraManagementExecutionView } from "./NexoraManagementExecutionView";
+import { getWorkspaceById } from "@/app/lib/workspace/workspaceRegistryStore";
+import { NexoraManagementWorkflowBar, type ExecutiveMasterWorkflowDestination } from "./problem/NexoraManagementWorkflowBar";
+import { NexoraExecutiveGoalsPanel } from "./NexoraExecutiveGoalsPanel";
+import { NexoraExecutiveOverviewBand } from "./NexoraExecutiveOverviewBand";
+import type { ExecutiveOverviewKpiCard } from "@/app/lib/nex-mvp/nexoraExecutiveMasterOverview";
 import { ProblemManagementWorkspace } from "./problem/ProblemManagementWorkspace";
 import {
   canonicalObjectRevision,
@@ -1544,6 +1575,26 @@ export function NexoraExecutiveShell({
     revalidation: "match" | "fallback" | "none";
   }>({ key: "", type: null, hierarchy: false, revalidation: "none" });
   const selectedTopology = topologySelection.key === topologyContextKey ? topologySelection.type : null;
+  const [stageLayout, setStageLayout] = useState<ExecutiveStageLayoutId>("automatic");
+  const [stageFocusActive, setStageFocusActive] = useState(false);
+  const [stagePresentationActive, setStagePresentationActive] = useState(false);
+  const [stageSearchQuery, setStageSearchQuery] = useState("");
+  const [stageObjectFilter, setStageObjectFilter] = useState<"all" | "attention" | "missing-evidence">("all");
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (stageFocusActive) {
+        setStageFocusActive(false);
+        return;
+      }
+      if (stagePresentationActive) {
+        setStagePresentationActive(false);
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stageFocusActive, stagePresentationActive]);
   const selectedTopologyHierarchy = topologySelection.key === topologyContextKey && topologySelection.hierarchy;
   const topologyRevalidation = topologySelection.key === topologyContextKey ? topologySelection.revalidation : "none";
   useEffect(() => {
@@ -1559,6 +1610,20 @@ export function NexoraExecutiveShell({
   }, [activeSavedSceneId, managerSavedScenes, savedSceneHydration.status]);
   const [explorerWidth, setExplorerWidth] = useState(300);
   const [advisorTab, setAdvisorTab] = useState<ExecutiveAdvisorTab>("Assist");
+  const [masterDestination, setMasterDestination] = useState<ExecutiveMasterWorkflowDestination>("overview");
+  const managementSubjectBoundary = `${dataWorkspaceId}\0${activeDeckId ?? ""}`;
+  const [managementSubjectSession, setManagementSubjectSession] = useState<{
+    boundary: string;
+    explicit: { entityType: ManagementEntityType; canonicalId: string } | null;
+    history: readonly { entityType: ManagementEntityType; canonicalId: string }[];
+  }>({ boundary: "", explicit: null, history: [] });
+  const managementSubjectRef = useRef<ExecutiveManagementSubject | null>(null);
+  const [inspectedManagementRecord, setInspectedManagementRecord] = useState<{
+    boundary: string;
+    entityType: ManagementEntityType;
+    canonicalId: string;
+  } | null>(null);
+  const [selectedOverviewKpi, setSelectedOverviewKpi] = useState<ExecutiveOverviewKpiCard | null>(null);
   const [problemAdvisorContext, setProblemAdvisorContext] = useState<{
     readonly workspaceId: string;
     readonly deckId: string | null;
@@ -1629,12 +1694,20 @@ export function NexoraExecutiveShell({
     });
   }, [managerDecksEligible, activeDeckId, dataWorkspaceId, datasetReferenceSnapshot]);
   useEffect(() => {
-    if (managerDecksEligible && (!csvHydrated || deckStageProjection.status === "loading")) return;
+    const projectionReady = !managerDecksEligible || (csvHydrated && deckStageProjection.status !== "loading");
     const objectIds = managerDecksEligible
-      ? authorizedCanonicalObjectIds
+      ? (projectionReady ? authorizedCanonicalObjectIds : deckOrganizationalObjects.map((object) => object.canonicalObjectId))
       : csvDataObjects.map((entry) => entry.id);
     setSelectedDataObjectId((current) => retainDeckStageSelection(current, objectIds));
-  }, [authorizedCanonicalObjectIds, managerDecksEligible, deckStageProjection, csvDataObjects, csvHydrated]);
+    setSelectedOverviewKpi((current) => {
+      if (!current) return current;
+      return objectIds.includes(current.canonicalObjectId) ? current : null;
+    });
+    setObjectKpiFocus((current) => {
+      if (!current) return current;
+      return objectIds.includes(current.canonicalObjectId) ? current : null;
+    });
+  }, [activeDeckId, authorizedCanonicalObjectIds, csvDataObjects, csvHydrated, dataWorkspaceId, deckOrganizationalObjects, deckStageProjection, managerDecksEligible]);
   const [timelineLens, setTimelineLens] =
     useState<ExecutiveTimelineLens>("week");
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
@@ -2546,6 +2619,37 @@ export function NexoraExecutiveShell({
     saved: sceneSpatialPositions,
     remembered: rememberedPositions,
   });
+  const executivePresentationPositions = useMemo(() => {
+    if (!managerDecksEligible || stageView !== STAGE_PRESENTATION_VIEW) {
+      return stagePositionPlan.positions;
+    }
+    const durable = Object.keys(sceneSpatialPositions).length > 0
+      || (sceneSpatialSession.workspaceId === dataWorkspaceId
+        && sceneSpatialSession.deckId === spatialContextDeckId
+        && sceneSpatialSession.manualIds.length > 0);
+    return applyExecutiveStagePresentationLayout({
+      objectIds: stageVisibleIds,
+      layout: stageLayout,
+      selectedObjectId: selectedDataObjectId,
+      relationships: deckRelationshipGraph?.relationships ?? [],
+      current: stagePositionPlan.positions,
+      durable,
+    });
+  }, [
+    dataWorkspaceId,
+    deckRelationshipGraph,
+    managerDecksEligible,
+    sceneSpatialPositions,
+    sceneSpatialSession.deckId,
+    sceneSpatialSession.manualIds.length,
+    sceneSpatialSession.workspaceId,
+    selectedDataObjectId,
+    spatialContextDeckId,
+    stageLayout,
+    stagePositionPlan.positions,
+    stageView,
+    stageVisibleIds,
+  ]);
   const rememberedSignature = JSON.stringify(stagePositionPlan.remembered);
   useEffect(() => {
     if (!stageVisibilityReady) return;
@@ -2573,7 +2677,7 @@ export function NexoraExecutiveShell({
       stageObjects: stageInteraction.scene.objects,
       sceneIntentKind: theatreProjection.sceneIntent.intentKind,
       ...(managerDecksEligible ? { labelSide: "top-right" as const } : {}),
-      spatialPositions: stagePositionPlan.positions,
+      spatialPositions: executivePresentationPositions,
       graphEdges: deckRelationshipGraph?.relationships ?? [],
     }),
     [
@@ -2586,7 +2690,7 @@ export function NexoraExecutiveShell({
       organizationalStageObjects,
       managerDecksEligible,
       sceneSpatialPositions,
-      stagePositionPlan.positions,
+      executivePresentationPositions,
       stageVisibleIds,
       selectedDataObjectId,
       stagedDataObjectIds,
@@ -2653,6 +2757,56 @@ export function NexoraExecutiveShell({
       }),
     };
   }, [decisionSolar.placements, presentedDataObjectStage, solarLayout, stageView]);
+  const visibleExecutiveStage = useMemo(() => {
+    const relationships = deckRelationshipGraph?.relationships ?? [];
+    let participants = environmentDataObjectStage.participants;
+    if (stageFocusActive && selectedDataObjectId) {
+      const focused = new Set(executiveStageFocusIds({
+        selectedObjectId: selectedDataObjectId,
+        objectIds: participants.map((participant) => participant.dataObject.id),
+        relationships,
+      }));
+      participants = participants.map((participant) => (
+        focused.has(participant.dataObject.id)
+          ? participant
+          : {
+            ...participant,
+            presentation: {
+              ...participant.presentation,
+              opacity: 0.28,
+            },
+          }
+      ));
+    }
+    if (stageSearchQuery.trim() || stageObjectFilter !== "all") {
+      participants = participants.filter((participant) => {
+        const kpi = participant.dataObject.organizational
+          ? resolveExecutiveStageObjectKpi({
+            workspaceId: participant.dataObject.workspaceId,
+            canonicalObjectId: participant.dataObject.id,
+          })
+          : null;
+        if (!executiveStageObjectMatchesQuery({
+          label: participant.dataObject.label,
+          query: stageSearchQuery,
+          category: participant.dataObject.organizational?.objectType ?? participant.dataObject.sourceType,
+          kpiName: kpi?.name,
+        })) return false;
+        if (stageObjectFilter === "missing-evidence") return kpi?.status === "missing-evidence" || kpi?.status === "none";
+        if (stageObjectFilter === "attention") return participant.dataObject.unresolvedFieldCount > 0;
+        return true;
+      });
+    }
+    if (participants === environmentDataObjectStage.participants) return environmentDataObjectStage;
+    return { ...environmentDataObjectStage, participants };
+  }, [
+    deckRelationshipGraph,
+    environmentDataObjectStage,
+    selectedDataObjectId,
+    stageFocusActive,
+    stageObjectFilter,
+    stageSearchQuery,
+  ]);
   const relationshipInspection = useMemo(() => {
     if (!managerDecksEligible || selectedDataObjectId == null || deckRelationshipGraph == null) return null;
     const authorizedIds = [...authorizedCanonicalObjectIds];
@@ -3349,7 +3503,10 @@ export function NexoraExecutiveShell({
         current.workspaceId === workspaceId &&
         current.deckId === deckId &&
         current.demoProfileId === demoProfileId;
-      const positions = { ...(same ? current.positions : {}), [id]: { x: position.x, y: position.y } };
+      const seeded = same && Object.keys(current.positions).length > 0
+        ? current.positions
+        : Object.fromEntries(context.visibleSpatial.map((entry) => [entry.canonicalObjectId, { x: entry.x, y: entry.y }]));
+      const positions = { ...seeded, [id]: { x: position.x, y: position.y } };
       const manualIds = same ? current.manualIds : [];
       return {
         workspaceId,
@@ -3630,7 +3787,11 @@ export function NexoraExecutiveShell({
                 ? DECISION_SOLAR_VIEW
                 : sceneContext.stageView === CAUSAL_INVESTIGATION_VIEW
                   ? CAUSAL_INVESTIGATION_VIEW
-                  : null,
+                  : sceneContext.stageView === MANAGEMENT_MAP_VIEW
+                    ? MANAGEMENT_MAP_VIEW
+                    : sceneContext.stageView === PERFORMANCE_SOLAR_VIEW
+                      ? PERFORMANCE_SOLAR_VIEW
+                      : null,
             causalSelection: sceneContext.stageView === CAUSAL_INVESTIGATION_VIEW && ownerDeckId
               ? readCausalInvestigationUiSelection(sceneOwnerId, ownerDeckId)
               : null,
@@ -3864,7 +4025,11 @@ export function NexoraExecutiveShell({
                 ? DECISION_SOLAR_VIEW
                 : scene.stageView === CAUSAL_INVESTIGATION_VIEW
                   ? CAUSAL_INVESTIGATION_VIEW
-                  : STAGE_PRESENTATION_VIEW,
+                  : scene.stageView === MANAGEMENT_MAP_VIEW
+                    ? MANAGEMENT_MAP_VIEW
+                    : scene.stageView === PERFORMANCE_SOLAR_VIEW
+                      ? PERFORMANCE_SOLAR_VIEW
+                      : STAGE_PRESENTATION_VIEW,
           });
           setSceneSpatialSession({
             workspaceId: sceneOwnerId,
@@ -4093,6 +4258,23 @@ export function NexoraExecutiveShell({
             id: `${seed}-nexora`,
             role: "nexora" as const,
             text: unsupported,
+            status: "no-op" as const,
+          })]).slice(-20));
+          lastManagerUtteranceRef.current = trimmed;
+          return;
+        }
+        const managementAnswer = answerAdvisorManagementQuestion({
+          utterance: trimmed,
+          workspaceId: dataWorkspaceIdRef.current,
+          deckId: sceneDeckContextRef.current.activeDeckId,
+          entityType: managementSubjectRef.current?.entityType ?? null,
+          canonicalId: managementSubjectRef.current?.canonicalId ?? null,
+        });
+        if (managementAnswer) {
+          setConversationalMessages((messages) => Object.freeze([...messages, Object.freeze({
+            id: `${seed}-nexora`,
+            role: "nexora" as const,
+            text: managementAnswer,
             status: "no-op" as const,
           })]).slice(-20));
           lastManagerUtteranceRef.current = trimmed;
@@ -4929,7 +5111,8 @@ export function NexoraExecutiveShell({
       return next;
     });
     setManagerObjectSession((session) => activateManagerObjectFromClick(session, focusId));
-  }, [dataObjectStage.participants]);
+    selectAdvisorTab("Insight");
+  }, [dataObjectStage.participants, selectAdvisorTab]);
 
   const onRemoveDataObjectFromStage = useCallback((dataObjectId: string) => {
     const participant = dataObjectStage.participants.find((entry) => entry.dataObject.id === dataObjectId)?.dataObject;
@@ -5180,7 +5363,10 @@ export function NexoraExecutiveShell({
         deckName={activeDeckName}
         committedDatasets={stageCommittedDatasets}
         hosted={deploymentMode === "hosted" && isCustomerHostedWorkspaceId(dataWorkspaceId)}
-        onInspect={setSelectedDataObjectId}
+        onInspect={(canonicalObjectId) => {
+          setSelectedDataObjectId(canonicalObjectId);
+          selectManagementSubject("OBJECT", canonicalObjectId);
+        }}
         kpiFocus={objectKpiFocus}
         onAdvisorSelection={setObjectAdvisorSelection}
       />
@@ -5396,8 +5582,11 @@ export function NexoraExecutiveShell({
     if (result.persisted) setSceneSavedNotice(true);
     return result;
   };
-  const advisorNavigation =
+  const goalsDestinationOpen =
     sidebarFocus === "goals" && application.workspace === "overview" && activeNav === "Home"
+    && managerDecksEligible && activeDeckId != null && !stagePresentationActive;
+  const advisorNavigation =
+    goalsDestinationOpen
       ? "goals" as const
       : activeNav === "Data"
         ? "data" as const
@@ -5408,9 +5597,8 @@ export function NexoraExecutiveShell({
             : "home" as const;
   const advisorObjectId = advisorNavigation === "objects"
     ? objectAdvisorSelection
-    : selectedObject?.kind === "object"
-      ? selectedObject.id
-      : null;
+    : selectedDataObjectId
+      ?? (selectedObject?.kind === "object" ? selectedObject.id : null);
   const advisorObjectRecord = advisorObjectId
     ? getCanonicalObject(dataWorkspaceId, advisorObjectId)
     : null;
@@ -5422,15 +5610,66 @@ export function NexoraExecutiveShell({
     : null;
   const advisorFocusId = activeDomainFocus?.recordId ?? null;
   const advisorGoals = activeDeckId ? listDecisionGoals(dataWorkspaceId, activeDeckId) : [];
-  const advisorGoal = advisorGoals.find((goal) => goal.goalId === advisorFocusId) ?? null;
+  const activeManagementSubject = deriveExecutiveManagementSubject({
+    workspaceId: dataWorkspaceId,
+    deckId: activeDeckId,
+    explicit: managementSubjectSession.boundary === managementSubjectBoundary ? managementSubjectSession.explicit : null,
+    selectedProblemId: application.workspace === "problem" ? problemAdvisorContext?.selected?.id ?? null : null,
+    selectedGoalId: advisorGoals.find((goal) => goal.goalId === advisorFocusId)?.goalId ?? null,
+    selectedScenarioId: activeDeckId ? listDecisionScenarios(dataWorkspaceId, activeDeckId).find((record) => record.scenarioId === advisorFocusId)?.scenarioId ?? null : null,
+    selectedDecisionId: activeDeckId ? listManagerDecisions(dataWorkspaceId, activeDeckId).find((record) => record.decisionId === advisorFocusId)?.decisionId ?? null : null,
+    selectedExecutionPlanId: activeDeckId ? listExecutionPlans(dataWorkspaceId, activeDeckId).find((record) => record.planId === advisorFocusId)?.planId ?? null : null,
+    selectedObjectId: selectedDataObjectId,
+    selectedKpi: selectedOverviewKpi ? { kpiId: selectedOverviewKpi.kpiId, canonicalObjectId: selectedOverviewKpi.canonicalObjectId } : null,
+  });
+  const inspectedManagementSubject = inspectedManagementRecord?.boundary === managementSubjectBoundary
+    ? resolveExecutiveManagementSubject({
+      workspaceId: dataWorkspaceId,
+      deckId: activeDeckId,
+      entityType: inspectedManagementRecord.entityType,
+      canonicalId: inspectedManagementRecord.canonicalId,
+    })
+    : null;
+  const panelManagementSubject = inspectedManagementSubject ?? activeManagementSubject;
+  managementSubjectRef.current = panelManagementSubject;
+  const contextualWorkflow = projectContextualWorkflow({
+    workspaceId: dataWorkspaceId,
+    deckId: activeDeckId,
+    subject: activeManagementSubject,
+  });
+  const selectManagementSubject = (entityType: ManagementEntityType, canonicalId: string, recordHistory = true) => {
+    if (!activeDeckId) return;
+    const resolved = resolveExecutiveManagementSubject({
+      workspaceId: dataWorkspaceId,
+      deckId: activeDeckId,
+      entityType,
+      canonicalId,
+    });
+    if (!resolved) return;
+    setManagementSubjectSession((current) => {
+      const sameBoundary = current.boundary === managementSubjectBoundary;
+      const previous = sameBoundary ? current.explicit : null;
+      const history = recordHistory && previous && (previous.entityType !== entityType || previous.canonicalId !== canonicalId)
+        ? [...(sameBoundary ? current.history : []), previous].slice(-12)
+        : (sameBoundary ? current.history : []);
+      return { boundary: managementSubjectBoundary, explicit: { entityType, canonicalId }, history };
+    });
+    if (entityType === "GOAL" || entityType === "SCENARIO" || entityType === "DECISION" || entityType === "EXECUTION_PLAN") {
+      setDomainFocus({ boundary: `${dataWorkspaceId}\0${activeDeckId}`, recordId: canonicalId });
+    }
+    if (entityType === "OBJECT") setSelectedDataObjectId(canonicalId);
+    setInspectedManagementRecord(null);
+    selectAdvisorTab("Insight");
+  };
+  const advisorGoal = advisorGoals.find((goal) => goal.goalId === (activeManagementSubject?.entityType === "GOAL" ? activeManagementSubject.canonicalId : advisorFocusId)) ?? null;
   const advisorScenario = activeDeckId
-    ? listDecisionScenarios(dataWorkspaceId, activeDeckId).find((record) => record.scenarioId === advisorFocusId) ?? null
+    ? listDecisionScenarios(dataWorkspaceId, activeDeckId).find((record) => record.scenarioId === (activeManagementSubject?.entityType === "SCENARIO" ? activeManagementSubject.canonicalId : advisorFocusId)) ?? null
     : null;
   const advisorDecision = activeDeckId
-    ? listManagerDecisions(dataWorkspaceId, activeDeckId).find((record) => record.decisionId === advisorFocusId) ?? null
+    ? listManagerDecisions(dataWorkspaceId, activeDeckId).find((record) => record.decisionId === (activeManagementSubject?.entityType === "DECISION" ? activeManagementSubject.canonicalId : advisorFocusId)) ?? null
     : null;
   const advisorPlan = activeDeckId
-    ? listExecutionPlans(dataWorkspaceId, activeDeckId).find((record) => record.planId === advisorFocusId) ?? null
+    ? listExecutionPlans(dataWorkspaceId, activeDeckId).find((record) => record.planId === (activeManagementSubject?.entityType === "EXECUTION_PLAN" ? activeManagementSubject.canonicalId : advisorFocusId)) ?? null
     : null;
   const advisorManagementSurface: AdvisorManagementSurface = {
     kind: application.workspace,
@@ -6450,6 +6689,7 @@ export function NexoraExecutiveShell({
         fontFamily:
           'var(--font-geist-sans), "IBM Plex Sans", "Segoe UI", system-ui, sans-serif',
         overflow: "hidden",
+        ["--nx-left-nav-width" as string]: "14.5rem",
       }}
     >
       {hostedSessionWatch.state === "expired" && typeof document !== "undefined"
@@ -6604,6 +6844,81 @@ export function NexoraExecutiveShell({
         workspaceId={dataWorkspaceId}
         deckId={activeDeckId}
         onSelect={onWorkspaceChange}
+        masterDestination={
+          application.workspace === "problem"
+            ? "problem"
+            : activeNav === "Data"
+              ? "data"
+              : activeNav !== "Home" || sidebarFocus === "goals" || sidebarFocus === "timeline"
+                ? null
+                : masterDestination
+        }
+        counts={activeManagementSubject ? {
+          problems: formatRelatedRecordAvailability(contextualWorkflow.problems),
+          analysis: formatRelatedRecordAvailability(contextualWorkflow.analysis),
+          scenarios: formatRelatedRecordAvailability(contextualWorkflow.scenarios),
+          decisions: formatRelatedRecordAvailability(contextualWorkflow.decisions),
+          execution: formatRelatedRecordAvailability(contextualWorkflow.executionPlans),
+        } : undefined}
+        onMasterSelect={(destination) => {
+          setMasterDestination(destination);
+          if (destination === "problem") {
+            onWorkspaceChange("problem");
+            return;
+          }
+          if (destination === "data") {
+            setSidebarFocus("data");
+            onWorkspaceChange("overview");
+            onNavSelect("Data");
+            return;
+          }
+          setSidebarFocus("home");
+          onNavSelect("Home");
+          if (destination === "scenario" || destination === "decision" || destination === "execution") {
+            onWorkspaceChange("overview");
+            setStagePresentationView(STAGE_PRESENTATION_VIEW);
+            return;
+          }
+          onWorkspaceChange("overview");
+          if (destination === "advisor") {
+            selectAdvisorTab("Assist");
+            setRightPanelChrome((chrome) =>
+              chrome.collapsed
+                ? updateSceneOrgRightPanelChrome(chrome, { kind: "TOGGLE_COLLAPSE" })
+                : chrome,
+            );
+          }
+          if (destination === "analyze") {
+            selectAdvisorTab("Assist");
+          }
+          if (destination === "stage" || destination === "overview" || destination === "analyze") {
+            setStagePresentationView(STAGE_PRESENTATION_VIEW);
+          }
+        }}
+      />
+      <NexoraManagementContextBar
+        companyName={getWorkspaceById(dataWorkspaceId)?.workspaceName ?? null}
+        deckName={activeDeckName ?? null}
+        subject={activeManagementSubject}
+        canGoBack={(managementSubjectSession.boundary === managementSubjectBoundary ? managementSubjectSession.history.length : 0) > 0}
+        onBack={() => {
+          const history = managementSubjectSession.boundary === managementSubjectBoundary ? managementSubjectSession.history : [];
+          const previous = history.at(-1);
+          if (!previous) return;
+          setInspectedManagementRecord(null);
+          setManagementSubjectSession((current) => ({
+            boundary: managementSubjectBoundary,
+            explicit: previous,
+            history: current.history.slice(0, -1),
+          }));
+          if (previous.entityType === "GOAL" || previous.entityType === "SCENARIO" || previous.entityType === "DECISION" || previous.entityType === "EXECUTION_PLAN") {
+            setDomainFocus({ boundary: `${dataWorkspaceId}\0${activeDeckId ?? ""}`, recordId: previous.canonicalId });
+          }
+        }}
+        onClear={() => {
+          setInspectedManagementRecord(null);
+          setManagementSubjectSession({ boundary: managementSubjectBoundary, explicit: null, history: [] });
+        }}
       />
 
       <div
@@ -6619,7 +6934,7 @@ export function NexoraExecutiveShell({
           region="left-management"
           canonicalTargetId={interaction.focusedSubject?.id}
         >
-          <ExecutiveLeftNav
+          {stagePresentationActive ? null : <ExecutiveLeftNav
             active={activeNav}
             onSelect={onNavSelect}
             compact
@@ -6631,21 +6946,45 @@ export function NexoraExecutiveShell({
               if (next === "home") {
                 onNavSelect("Home");
                 onWorkspaceChange("overview");
+                setMasterDestination("overview");
+                setStagePresentationView(STAGE_PRESENTATION_VIEW);
               } else if (next === "goals") {
                 onNavSelect("Home");
                 onWorkspaceChange("overview");
-                setStagePresentationView(DECISION_SOLAR_VIEW);
-              } else if (next === "timeline") onNavSelect("Journal");
-              else if (next === "data") onNavSelect("Data");
+                setMasterDestination("overview");
+                setStagePresentationView(STAGE_PRESENTATION_VIEW);
+              } else if (next === "timeline") {
+                onNavSelect("Journal");
+                onWorkspaceChange("overview");
+                setStagePresentationView(STAGE_PRESENTATION_VIEW);
+              }
+              else if (next === "data") {
+                setMasterDestination("data");
+                onNavSelect("Data");
+              }
               else if (next === "objects") onNavSelect("Objects");
               else onNavSelect("Settings");
             }}
+            objects={deckOrganizationalObjects.map((object) => ({
+              canonicalObjectId: object.canonicalObjectId,
+              displayName: object.displayName,
+            }))}
+            selectedObjectId={selectedDataObjectId}
+            onSelectObject={(canonicalObjectId) => {
+              onNavSelect("Home");
+              onWorkspaceChange("overview");
+              setMasterDestination("overview");
+              onSelectStageDataObject(canonicalObjectId);
+              selectManagementSubject("OBJECT", canonicalObjectId);
+            }}
             onCreate={(command) => {
-              if (command === "goal") {
+              if (command === "company" || command === "project") {
+                document.querySelector<HTMLButtonElement>('[data-testid="manager-workspace-identity"]')?.click();
+              } else if (command === "goal") {
                 setSidebarFocus("goals");
                 onNavSelect("Home");
                 onWorkspaceChange("overview");
-                setStagePresentationView(DECISION_SOLAR_VIEW);
+                setStagePresentationView(STAGE_PRESENTATION_VIEW);
               } else if (command === "scenario") {
                 onWorkspaceChange("scenario");
                 setFloatingKind("scenario-wizard");
@@ -6664,7 +7003,7 @@ export function NexoraExecutiveShell({
                 onWorkspaceChange("problem");
               }
             }}
-          />
+          />}
 
           <NexoraExecutiveQueueOverlay
             placement="left-management"
@@ -6690,7 +7029,7 @@ export function NexoraExecutiveShell({
           />
 
           <ExecutiveExplorerDrawer
-            kind={managementExplorerKind}
+            kind={sidebarFocus === "goals" ? null : managementExplorerKind}
             title={explorerKind === "journal" ? "Activity" : undefined}
             width={explorerWidth}
             onWidthChange={setExplorerWidth}
@@ -6711,7 +7050,7 @@ export function NexoraExecutiveShell({
             data-deck-catalog={deckStageCatalogMode}
             data-mvp-stage-column="true"
             style={{
-              flex: "1 1 78%",
+              flex: "1 1 auto",
               display: "flex",
               flexDirection: "column",
               minWidth: 0,
@@ -6719,12 +7058,74 @@ export function NexoraExecutiveShell({
               transition: `flex-basis ${cockpit.drawerMs} ease`,
             }}
           >
-            {deckStageCatalogMode === "empty" && hiddenDataSourceIds.length === 0 ? (
+            {goalsDestinationOpen ? (
+              <NexoraExecutiveGoalsPanel
+                workspaceId={dataWorkspaceId}
+                deckId={activeDeckId}
+                deckName={activeDeckName ?? null}
+                onReturnOverview={() => {
+                  setSidebarFocus("home");
+                  setMasterDestination("overview");
+                  onNavSelect("Home");
+                  onWorkspaceChange("overview");
+                }}
+                onOpenKpi={(canonicalObjectId) => {
+                  onNavSelect("Objects");
+                  setObjectKpiFocus((current) => ({ canonicalObjectId, request: (current?.request ?? 0) + 1 }));
+                }}
+                onOpenObject={(canonicalObjectId) => {
+                  onNavSelect("Home");
+                  onWorkspaceChange("overview");
+                  setSidebarFocus("home");
+                  onSelectStageDataObject(canonicalObjectId);
+                  selectAdvisorTab("Insight");
+                }}
+                onOpenEvidence={() => selectAdvisorTab("Evidence")}
+                selectedGoalId={activeDomainFocus?.recordId ?? null}
+                onSelectGoal={(goalId) => {
+                  if (!activeDeckId) return;
+                  setDomainFocus({
+                    boundary: `${dataWorkspaceId}\0${activeDeckId}`,
+                    recordId: goalId,
+                  });
+                  selectManagementSubject("GOAL", goalId);
+                }}
+              />
+            ) : null}
+            {application.workspace === "overview" && activeNav === "Home" && sidebarFocus !== "goals" && sidebarFocus !== "timeline" && masterDestination !== "stage" && masterDestination !== "analyze" && masterDestination !== "decision" && masterDestination !== "scenario" && masterDestination !== "execution" && stageView !== MANAGEMENT_MAP_VIEW && stageView !== PERFORMANCE_SOLAR_VIEW && !stagePresentationActive ? (
+              <NexoraExecutiveOverviewBand
+                workspaceId={dataWorkspaceId}
+                deckId={activeDeckId}
+                deckName={activeDeckName ?? null}
+                managerName={session.authenticated ? session.name : null}
+                selectedKpiId={selectedOverviewKpi ? `${selectedOverviewKpi.canonicalObjectId}:${selectedOverviewKpi.kpiId}` : null}
+                onSelectKpi={(card) => {
+                  setSelectedOverviewKpi(card);
+                  onSelectStageDataObject(card.canonicalObjectId);
+                  selectAdvisorTab(card.status === "missing-evidence" || card.status === "undetermined" ? "Evidence" : "Insight");
+                }}
+                onImportData={() => {
+                  onNavSelect("Data");
+                  setFloatingKind("import-csv");
+                }}
+                onCreateObject={() => {
+                  onNavSelect("Objects");
+                  setFloatingKind("add-object");
+                }}
+                onDefineGoal={() => {
+                  setSidebarFocus("goals");
+                  onNavSelect("Home");
+                  onWorkspaceChange("overview");
+                  setStagePresentationView(STAGE_PRESENTATION_VIEW);
+                }}
+              />
+            ) : null}
+            {!goalsDestinationOpen && deckStageCatalogMode === "empty" && hiddenDataSourceIds.length === 0 ? (
               <p data-testid="deck-stage-unassigned" style={{ margin: "0.4rem 0.8rem 0", color: cockpit.muted, fontSize: "0.72rem" }}>
                 Deck Stage — No objects assigned
               </p>
             ) : null}
-            {hiddenDataSourceIds.length > 0 && presentedDataObjectStage.participants.length === 0 ? (
+            {!goalsDestinationOpen && hiddenDataSourceIds.length > 0 && presentedDataObjectStage.participants.length === 0 ? (
               <p data-testid="deck-stage-data-sources-hidden" style={{ margin: "0.4rem 0.8rem 0", color: cockpit.muted, fontSize: "0.72rem" }}>
                 Data sources are hidden.{" "}
                 <button
@@ -6740,12 +7141,12 @@ export function NexoraExecutiveShell({
                 </button>
               </p>
             ) : null}
-            {deckStageCatalogMode === "loading" ? (
+            {!goalsDestinationOpen && deckStageCatalogMode === "loading" ? (
               <p data-testid="deck-stage-loading" style={{ margin: "0.4rem 0.8rem 0", color: cockpit.muted, fontSize: "0.72rem" }}>
                 Deck Stage — Loading workspace data
               </p>
             ) : null}
-            {application.workspace === "problem" ? null : (
+            {application.workspace === "problem" || goalsDestinationOpen ? null : (
             <NexoraExecutiveFlowContextIndicator
               chain={flowContext.chain}
               workflow={workflowPresentation}
@@ -6772,7 +7173,7 @@ export function NexoraExecutiveShell({
               hidden
               aria-hidden="true"
             />
-            <ExecutiveStageFrame
+            {goalsDestinationOpen ? null : <ExecutiveStageFrame
               guidedAttentionCue={
                 guidedAttention.presentation?.target === "STAGE"
                   ? guidedAttention.presentation.cue
@@ -6781,11 +7182,52 @@ export function NexoraExecutiveShell({
               overlay={
                 application.workspace === "problem" ? (
                   <ProblemManagementWorkspace
-                    key={`${dataWorkspaceId}:${registeredActiveDeckId ?? ""}`}
+                    key={`${dataWorkspaceId}:${registeredActiveDeckId ?? ""}:${activeManagementSubject?.canonicalId ?? "all"}`}
                     workspaceId={dataWorkspaceId}
                     deckId={registeredActiveDeckId}
+                    relatedProblemIds={activeManagementSubject && activeManagementSubject.entityType !== "PROBLEM" ? contextualWorkflow.relatedProblemIds : null}
                     onAdvisorContext={setProblemAdvisorContext}
                     onAskNexora={onSubmitConversationalUtterance}
+                  />
+                ) : sidebarFocus === "timeline" ? (
+                  <NexoraManagementTimelineView
+                    workspaceId={dataWorkspaceId}
+                    deckId={activeDeckId}
+                    subject={activeManagementSubject}
+                    onInspect={(entityType, canonicalId) => {
+                      selectManagementSubject(entityType, canonicalId);
+                      selectAdvisorTab("Insight");
+                    }}
+                    onOpenMap={() => {
+                      setSidebarFocus("home");
+                      setStagePresentationView(MANAGEMENT_MAP_VIEW);
+                    }}
+                  />
+                ) : masterDestination === "analyze" && application.workspace === "overview" ? (
+                  <NexoraManagementAnalyzeView
+                    workspaceId={dataWorkspaceId}
+                    deckId={activeDeckId}
+                    subject={activeManagementSubject}
+                    workflow={contextualWorkflow}
+                    onAskNexora={onSubmitConversationalUtterance}
+                    onOpenInvestigation={() => setStagePresentationView(CAUSAL_INVESTIGATION_VIEW)}
+                    analysisAnswer={[...conversationalMessages].reverse().find((message) => message.role === "nexora")?.text ?? null}
+                  />
+                ) : (masterDestination === "decision" || masterDestination === "scenario") && application.workspace === "overview" ? (
+                  <NexoraManagementDecisionView
+                    workspaceId={dataWorkspaceId}
+                    deckId={activeDeckId}
+                    subject={activeManagementSubject}
+                    onInspect={(id) => {
+                      selectManagementSubject(id.startsWith("decision:") ? "DECISION" : id.startsWith("scenario:") ? "SCENARIO" : id.startsWith("goal:") ? "GOAL" : "DECISION", id);
+                    }}
+                  />
+                ) : masterDestination === "execution" && application.workspace === "overview" ? (
+                  <NexoraManagementExecutionView
+                    workspaceId={dataWorkspaceId}
+                    deckId={activeDeckId}
+                    subject={activeManagementSubject}
+                    onInspect={(id) => selectManagementSubject("EXECUTION_PLAN", id)}
                   />
                 ) : null
               }
@@ -6801,6 +7243,48 @@ export function NexoraExecutiveShell({
                   <NexoraStageIntelligenceNav
                     stageView={stageView}
                     onSelect={setStagePresentationView}
+                  />
+                  <NexoraStageExecutiveToolbar
+                    layout={stageLayout}
+                    onLayout={(layout) => {
+                      setStageLayout(layout);
+                      if (layout === "solar") {
+                        setStagePresentationView(ORGANIZATIONAL_SOLAR_VIEW);
+                        return;
+                      }
+                      if (layout === "manual") return;
+                      setStagePresentationView(STAGE_PRESENTATION_VIEW);
+                      const ids = presentedDataObjectStage.participants.map((participant) => participant.dataObject.id);
+                      const positions = projectExecutiveStageVisualLayout({
+                        objectIds: ids,
+                        layout,
+                        selectedObjectId: selectedDataObjectId,
+                        relationships: deckRelationshipGraph?.relationships ?? [],
+                      });
+                      for (const [id, point] of Object.entries(positions)) {
+                        placeStageObject(id, point.x, point.y);
+                      }
+                    }}
+                    focusActive={stageFocusActive}
+                    canFocus={selectedDataObjectId != null}
+                    onFocus={() => setStageFocusActive(true)}
+                    onExitFocus={() => setStageFocusActive(false)}
+                    presentationActive={stagePresentationActive}
+                    onTogglePresentation={() => {
+                      setStagePresentationActive((active) => {
+                        const next = !active;
+                        if (next && document.documentElement.requestFullscreen) {
+                          void document.documentElement.requestFullscreen().catch(() => undefined);
+                        } else if (!next && document.fullscreenElement) {
+                          void document.exitFullscreen().catch(() => undefined);
+                        }
+                        return next;
+                      });
+                    }}
+                    searchQuery={stageSearchQuery}
+                    onSearchQuery={setStageSearchQuery}
+                    filter={stageObjectFilter}
+                    onFilter={setStageObjectFilter}
                   />
                   <div
                     ref={setOnStageSlot}
@@ -6943,7 +7427,7 @@ export function NexoraExecutiveShell({
                     }}
                   />
                   </div>
-                  {managerDecksEligible && activeDeckId != null ? (
+                  {managerDecksEligible && activeDeckId != null && !stagePresentationActive ? (
                     <div style={{ display: "contents" }}>
                     <NexoraDecisionGoalStageCard
                       key={`${dataWorkspaceId}:${activeDeckId}`}
@@ -6966,7 +7450,7 @@ export function NexoraExecutiveShell({
               stageControls={
                 <>
                   {dataObjectStage.participants.some((entry) => entry.dataObject.id === selectedDataObjectId) ? (
-                    <span data-testid="nexora-stage-spatial-nudge" style={{ display: "inline-flex", gap: "0.25rem" }}>
+                    <span data-testid="nexora-stage-spatial-nudge" style={{ display: "none", gap: "0.25rem" }}>
                       {([
                         ["up", 0, SCENE_ORG_STAGE_NUDGE_STEP],
                         ["down", 0, -SCENE_ORG_STAGE_NUDGE_STEP],
@@ -6996,20 +7480,36 @@ export function NexoraExecutiveShell({
                       {solarLayout.notice}
                     </span>
                   ) : null}
-                  {managerDecksEligible && activeDeckId != null ? (
+                  {managerDecksEligible && activeDeckId != null && stageView === DECISION_SOLAR_VIEW ? (
                     <div
+                      data-testid="nexora-decision-records-drawer"
+                      role="dialog"
+                      aria-label="Decision records"
                       style={{
-                        display: stageView === DECISION_SOLAR_VIEW ? "block" : "none",
                         pointerEvents: "auto",
-                        maxWidth: "20rem",
-                        maxHeight: "min(70vh, 28rem)",
+                        width: "min(26rem, calc(100vw - 2rem))",
+                        maxHeight: "min(70vh, 34rem)",
                         overflow: "auto",
-                        padding: "0.45rem",
-                        borderRadius: "0.35rem",
-                        background: "var(--nx-bg-hud)",
+                        padding: "1rem 1.05rem 1.1rem",
+                        marginTop: "0.35rem",
+                        borderRadius: "0.55rem",
+                        background: "var(--nx-bg-elevated)",
                         border: `1px solid ${cockpit.border}`,
+                        boxShadow: "var(--nx-popover-shadow, 0 12px 28px rgba(2,6,23,0.28))",
+                        zIndex: 74,
                       }}
                     >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.65rem" }}>
+                        <strong style={{ color: cockpit.text }}>Decision records</strong>
+                        <button
+                          type="button"
+                          data-testid="nexora-decision-records-close"
+                          onClick={() => setStagePresentationView(STAGE_PRESENTATION_VIEW)}
+                          style={{ border: `1px solid ${cockpit.border}`, background: "transparent", color: cockpit.text, borderRadius: 8, padding: "0.25rem 0.55rem", cursor: "pointer" }}
+                        >
+                          Close
+                        </button>
+                      </div>
                       <NexoraDecisionDomainControls
                         workspaceId={dataWorkspaceId}
                         deckId={activeDeckId}
@@ -7035,7 +7535,7 @@ export function NexoraExecutiveShell({
                 </>
               }
             >
-              <div style={{ display: stageView === CAUSAL_INVESTIGATION_VIEW ? "none" : "contents" }}>
+              <div style={{ display: stageView === CAUSAL_INVESTIGATION_VIEW || stageView === MANAGEMENT_MAP_VIEW || stageView === PERFORMANCE_SOLAR_VIEW ? "none" : "contents" }}>
               <NexoraStageMount
                 menuSlots={{ onStage: onStageSlot, navigation: navigationSlot }}
                 liveFoundation={liveStageFoundation}
@@ -7058,7 +7558,7 @@ export function NexoraExecutiveShell({
               visualGrammarVersion={theatreProjection.visualGrammar.grammarVersion}
               visualClaimCount={theatreProjection.visualGrammar.claims.length}
               warRoomAtmosphere={theatreProjection.warRoomAtmosphere}
-              dataObjectStage={environmentDataObjectStage}
+              dataObjectStage={visibleExecutiveStage}
               showDataSources={showDataSources}
               hiddenDataSourceCount={hiddenDataSourceIds.length}
               onShowDataSourcesChange={managerDecksEligible ? (visible) => {
@@ -7164,13 +7664,42 @@ export function NexoraExecutiveShell({
                   workspaceId={dataWorkspaceId}
                   deckId={managerDecksEligible ? activeDeckId : null}
                   committedDatasets={stageCommittedDatasets}
+                  selectedProblemId={activeManagementSubject?.entityType === "PROBLEM" ? activeManagementSubject.canonicalId : problemAdvisorContext?.selected?.id ?? null}
                   onInspectObject={setSelectedDataObjectId}
                   onOpenDecision={() => setStagePresentationView(DECISION_SOLAR_VIEW)}
                 />
               ) : null}
-            </ExecutiveStageFrame>
+              {stageView === MANAGEMENT_MAP_VIEW ? (
+                <NexoraManagementMapView
+                  workspaceId={dataWorkspaceId}
+                  deckId={activeDeckId}
+                  subject={activeManagementSubject}
+                  onInspect={(entityType, canonicalId) => {
+                    setInspectedManagementRecord({ boundary: managementSubjectBoundary, entityType, canonicalId });
+                    selectAdvisorTab("Insight");
+                  }}
+                  onFocus={(entityType, canonicalId) => {
+                    if (entityType === "OBJECT" || entityType === "GOAL" || entityType === "INDICATOR_ASSIGNMENT" || entityType === "PROBLEM" || entityType === "INVESTIGATION" || entityType === "ANALYSIS" || entityType === "SCENARIO" || entityType === "DECISION" || entityType === "EXECUTION_PLAN" || entityType === "ACTION" || entityType === "RESULT") {
+                      selectManagementSubject(entityType, canonicalId);
+                    }
+                  }}
+                />
+              ) : null}
+              {stageView === PERFORMANCE_SOLAR_VIEW ? (
+                <NexoraPerformanceSolarView
+                  workspaceId={dataWorkspaceId}
+                  deckId={activeDeckId}
+                  subject={activeManagementSubject}
+                  onSelectIndicator={(assignmentId, canonicalObjectId, kpiId) => {
+                    setSelectedDataObjectId(canonicalObjectId);
+                    setSelectedOverviewKpi((current) => current && current.kpiId === kpiId && current.canonicalObjectId === canonicalObjectId ? current : current);
+                    selectManagementSubject("INDICATOR_ASSIGNMENT", assignmentId);
+                  }}
+                />
+              ) : null}
+            </ExecutiveStageFrame>}
 
-            {application.workspace === "problem" ? null : (
+            {application.workspace === "problem" || goalsDestinationOpen ? null : (
             <ExecutiveTimelineDock
               lens={timelineLens}
               packs={timelinePacks}
@@ -7199,7 +7728,7 @@ export function NexoraExecutiveShell({
           canonicalTargetId={interaction.focusedSubject?.id}
           referentId={advisorBridge.advisorSubjectId}
         >
-          <NexoraAdvisorInsightRegion
+          {stagePresentationActive ? null : <NexoraAdvisorInsightRegion
             tab={advisorTab}
             onTabChange={selectAdvisorTab}
             panelChrome={rightPanelChrome}
@@ -7221,6 +7750,11 @@ export function NexoraExecutiveShell({
             onAskObjectCard={onSubmitConversationalUtterance}
             learningWorkspaceId={dataWorkspaceId}
             managementSurface={advisorManagementSurface}
+            selectedKpi={selectedOverviewKpi}
+            selectedObjectId={selectedDataObjectId ?? advisorObjectId}
+            executiveManagementSubject={panelManagementSubject}
+            onSelectManagementRecord={selectManagementSubject}
+            onOpenData={() => onNavSelect("Data")}
             onManagementAction={(action) => {
               if (action.id === "open-object" || action.id === "review-kpis") {
                 if (action.recordId) {
@@ -7238,7 +7772,7 @@ export function NexoraExecutiveShell({
                 setSidebarFocus("goals");
                 setActiveNav("Home");
                 onWorkspaceChange("overview");
-                setStagePresentationView(DECISION_SOLAR_VIEW);
+                setStagePresentationView(STAGE_PRESENTATION_VIEW);
                 return;
               }
               if (action.id === "open-problems") onWorkspaceChange("problem");
@@ -7283,7 +7817,7 @@ export function NexoraExecutiveShell({
             flowDecisions={flowDomain.decisions}
             flowExecutions={flowDomain.executions}
             decisionRuntime={decisionRuntime.adapter}
-          />
+          />}
         </NexoraWorkspaceRegionBoundary>
 
         <NexoraDetailWorkspaceBoundary

@@ -1,0 +1,76 @@
+{
+  "origin": "http://127.0.0.1:3080",
+  "workspaceId": "ws_ZDHk3H2SSbyLa24-bE-xyQ",
+  "results": [
+    {
+      "id": "FR-B-hosted-save",
+      "ok": true,
+      "detail": "Which product contributes most to late deliveries? · grouped-pareto · Line A contributes 57.69% of late deliveries (30 of 52). The ranking is descriptive contribution evidence, not a confirmed cause."
+    },
+    {
+      "id": "FR-A-hosted",
+      "ok": true,
+      "detail": "Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: None stored\n\nActions: None stored\n\nResults: None stored\n\nApprover: dev:user_a\n\nSaved Analysis: Which product contributes most to late deliveries? · Line A contri"
+    },
+    {
+      "id": "FR-F-75",
+      "ok": true,
+      "detail": "3 of 4 required Actions completed (75%). Action completion is not Goal achievement."
+    },
+    {
+      "id": "FR-F-refresh",
+      "ok": true,
+      "detail": "3 of 4 required Actions completed (75%). Action completion is not Goal achievement."
+    },
+    {
+      "id": "FR-F-independent-75",
+      "ok": true,
+      "detail": "3 of 4 required Actions completed (75%). Action completion is not Goal achievement."
+    },
+    {
+      "id": "FR-F-100",
+      "ok": true,
+      "detail": "4 of 4 required Actions completed (100%). Action completion is not Goal achievement."
+    },
+    {
+      "id": "S-server",
+      "ok": true,
+      "detail": "{\"status\":200,\"actions\":4,\"results\":1,\"analyses\":1}"
+    },
+    {
+      "id": "S-independent",
+      "ok": true,
+      "detail": "{\"actions\":4,\"results\":1,\"analyses\":1}"
+    },
+    {
+      "id": "S-memory",
+      "ok": true,
+      "detail": "Decision Memory\nAll states\nProposed\nApproved\nRejected\nArchived\nSelect machine availability · APPROVED\n\nMachine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production sche | Machine availability is the selected intervention.\n\nSelected Scenario: Improve machine availability\n\nAlternative Scenarios: Improve production scheduling\n\nOriginal Problem: Delivery performance below the approved target.\n\nExecution Plans: Availabilit"
+    },
+    {
+      "id": "S-execution",
+      "ok": true,
+      "detail": "Execution\n\nAuthorize Execution Plans, manage Actions, and review Results. Completing Actions is not Goal achievement.\n\nFollow-up\n\nDue today: None\n\nUpcoming: None\n\nOverdue: None\n\nBlocked: None\n\nFollow-up is visible in the application. Nexora does not send reminders while the application is closed.\n\nAvailability recovery plan · COMPLETED\nAvailability recovery plan\n\n4 of 4 required Actions completed "
+    },
+    {
+      "id": "S-timeline",
+      "ok": true,
+      "detail": "Management Timeline\n\nHistory and planned activity for Improve On-Time Delivery Performance.. Analytical time series remain on NexoTime. This Timeline uses Historical Truth and planned due dates.\n\nEvent type\nAll events\nGOAL CREATED\nINDICATOR ASSIGNMENT APPROVED\nPROBLEM PROPOSED\nPROBLEM CONFIRMED\nINVE"
+    },
+    {
+      "id": "T-workspace",
+      "ok": true,
+      "detail": "{\"status\":200,\"actions\":0,\"results\":0}"
+    },
+    {
+      "id": "T-isolation",
+      "ok": true,
+      "detail": "user B get=404 put=404"
+    },
+    {
+      "id": "U-conflict",
+      "ok": true,
+      "detail": "stale=409 actions=4"
+    }
+  ]
+}

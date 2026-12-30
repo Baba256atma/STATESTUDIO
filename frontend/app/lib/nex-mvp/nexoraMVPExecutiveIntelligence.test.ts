@@ -186,7 +186,7 @@ describe("NEX-MVP:7 Executive Intelligence", () => {
   it("4. workspace preservation", () => {
     const context = contextFor({ workspace: "scenario" });
     assert.equal(context.workspace, "scenario");
-    assert.equal(mapNexoraMVPAdvisorViewModel(context).contextLine.includes("scenario"), true);
+    assert.equal(mapNexoraMVPAdvisorViewModel(context).contextLine.includes("Scenario"), true);
   });
 
   it("5. presentation-state mapping", () => {

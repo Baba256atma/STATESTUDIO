@@ -1,0 +1,20 @@
+{
+  "origin": "http://127.0.0.1:3073",
+  "results": [
+    {
+      "id": "L-path-visible",
+      "ok": true,
+      "detail": "management path visible=true"
+    },
+    {
+      "id": "L-refresh",
+      "ok": true,
+      "detail": "management path after refresh=true"
+    },
+    {
+      "id": "L-deck-switch",
+      "ok": true,
+      "detail": "management path after deck switch=true"
+    }
+  ]
+}

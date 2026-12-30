@@ -10,6 +10,7 @@ import {
 import { NEXORA_EXECUTIVE_DECK_ID } from "@/app/lib/deck/nexoraDeckIdentityContract";
 import { listWorkspaceDecks } from "@/app/lib/deck/nexoraDeckRegistry";
 import { readCommittedDatasetSnapshot } from "@/app/lib/scene-org/canonicalDatasetEntityPipeline";
+import { listManagementAnalyses } from "@/app/lib/scene-org/canonicalManagementAnalysis";
 import {
   canonicalObjectRevision,
   getCanonicalObject,
@@ -72,6 +73,8 @@ import {
 } from "@/app/lib/scene-org/causalInvestigationUiSession";
 import { isProtectedDemoWorkspaceId } from "@/app/lib/workspace/workspaceRegistryContract";
 import { coordinateWorkspaceMutation } from "@/app/lib/workspace/workspaceAuthorityFence";
+import { associateInvestigationWithProblem } from "@/app/lib/scene-org/investigationProblemLink";
+import { listCanonicalProblems } from "@/app/lib/scene-org/problemManagement";
 import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
 
 type Props = Readonly<{
@@ -81,6 +84,7 @@ type Props = Readonly<{
   committedDatasets?: readonly { sourceContextId: string; fileName: string }[];
   onInspectObject?: (canonicalObjectId: string) => void;
   onOpenDecision?: () => void;
+  selectedProblemId?: string | null;
 }>;
 
 function operationIdentity(): string {
@@ -160,6 +164,7 @@ export function NexoraCausalInvestigationView({
   committedDatasets = [],
   onInspectObject,
   onOpenDecision,
+  selectedProblemId = null,
 }: Props) {
   const investigationRevision = useSyncExternalStore(subscribeCausalInvestigations, causalInvestigationRevision, () => 0);
   const objectRevision = useSyncExternalStore(subscribeCanonicalObjects, canonicalObjectRevision, () => 0);
@@ -328,6 +333,13 @@ export function NexoraCausalInvestigationView({
             <h3 style={{ margin: "0.25rem 0" }}>{investigation.title}</h3>
             <p style={{ margin: 0 }}>{investigation.problemStatement}</p>
             <p style={{ margin: "0.45rem 0 0", fontSize: "0.75rem" }}>Status {investigation.lifecycleStatus}</p>
+            <div data-testid="nexora-causal-saved-analyses" style={{ marginTop: "0.55rem", fontSize: "0.78rem" }}>
+              {deckId && listManagementAnalyses(workspaceId, deckId).filter((entry) => entry.investigationId === investigation.investigationId || entry.investigationId == null).length === 0
+                ? "No saved Analysis is linked to this Investigation."
+                : listManagementAnalyses(workspaceId, deckId ?? "").filter((entry) => entry.investigationId === investigation.investigationId || entry.investigationId == null).map((entry) => (
+                  <p key={entry.analysisId} style={{ margin: "0.25rem 0 0" }}>{entry.title} · {entry.interpretation}</p>
+                ))}
+            </div>
           </article>
           <div className="nexora-causal-board">
             <article data-testid="nexora-causal-observations" style={{ border: `1px solid ${cockpit.border}`, borderRadius: 8, padding: "0.7rem" }}>
@@ -419,6 +431,7 @@ export function NexoraCausalInvestigationView({
           }))}
           onNote={setNote}
           onAcknowledge={setAcknowledged}
+          selectedProblemId={selectedProblemId}
           onSelectInvestigation={selectInvestigation}
           onSelectHypothesis={selectHypothesis}
           onSelectObject={selectObject}
@@ -564,6 +577,7 @@ function Inspection(props: {
   }[];
   onNote: (value: string) => void;
   onAcknowledge: (value: boolean) => void;
+  selectedProblemId: string | null;
   onSelectInvestigation: (investigationId: string) => void;
   onSelectHypothesis: (hypothesis: CausalHypothesis) => void;
   onSelectObject: (canonicalObjectId: string) => void;
@@ -572,6 +586,11 @@ function Inspection(props: {
 }) {
   const [title, setTitle] = useState("");
   const [problem, setProblem] = useState("");
+  const confirmedProblems = listCanonicalProblems(props.workspaceId, props.deckId);
+  const linkableProblems = confirmedProblems.ok
+    ? confirmedProblems.value.filter((entry) => entry.status === "CONFIRMED" || entry.status === "REOPENED")
+    : [];
+  const [linkedProblemId, setLinkedProblemId] = useState(props.selectedProblemId ?? "");
   const [statement, setStatement] = useState("");
   const [objectId, setObjectId] = useState("");
   const [datasetId, setDatasetId] = useState("");
@@ -611,16 +630,36 @@ function Inspection(props: {
           event.preventDefault();
           void coordinateWorkspaceMutation({ workspaceId: props.workspaceId }, () => {
             const created = createCausalInvestigation({ workspaceId: props.workspaceId, deckId: props.deckId, title, problemStatement: problem });
-            props.onMessage(created.ok ? "" : failureText(created.reason));
-            if (created.ok) {
-              setTitle("");
-              setProblem("");
-              props.onSelectInvestigation(created.value.investigationId);
+            if (!created.ok) {
+              props.onMessage(failureText(created.reason));
+              return;
             }
+            if (linkedProblemId) {
+              const linked = associateInvestigationWithProblem({
+                workspaceId: props.workspaceId,
+                deckId: props.deckId,
+                investigationId: created.value.investigationId,
+                problemId: linkedProblemId,
+              });
+              props.onMessage(linked.ok ? "" : `Investigation created. The Problem link was not saved (${linked.reason}).`);
+            } else {
+              props.onMessage("");
+            }
+            setTitle("");
+            setProblem("");
+            props.onSelectInvestigation(created.value.investigationId);
           });
         }}>
           <label>Title <input data-testid="nexora-causal-title" value={title} onChange={(event) => setTitle(event.target.value)} /></label>
           <label>Problem statement <textarea data-testid="nexora-causal-problem-input" value={problem} onChange={(event) => setProblem(event.target.value)} /></label>
+          <label>Related Problem
+            <select data-testid="nexora-causal-problem-link" value={linkedProblemId} onChange={(event) => setLinkedProblemId(event.target.value)}>
+              <option value="">No Problem selected</option>
+              {linkableProblems.map((entry) => (
+                <option key={entry.problemId} value={entry.problemId}>{entry.title ?? entry.statement}</option>
+              ))}
+            </select>
+          </label>
           <button type="submit" data-testid="nexora-causal-create">Create investigation</button>
         </form>
         {props.investigations.length === 0 ? <p data-testid="nexora-causal-empty-list">{CAUSAL_INVESTIGATION_EMPTY}</p> : null}

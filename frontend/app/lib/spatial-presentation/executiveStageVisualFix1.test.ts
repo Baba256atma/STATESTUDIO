@@ -241,8 +241,8 @@ test("N — Label hierarchy unchanged", () => {
 
 test("O — Background atmosphere unchanged", () => {
   const visual = deriveNexoraMVPSceneEnvironmentVisualState("neutral");
-  assert.equal(visual.background, "#152033");
-  assert.equal(visual.groundColor, "#223446");
+  assert.equal(visual.background, "#071426");
+  assert.equal(visual.groundColor, "#0D2038");
   assert.equal(NEXORA_MVP_STAGE_ATMOSPHERE_FIELD.extent, 48);
   assert.equal(getNexoraMVPSceneEnvironmentIntent("overview"), "neutral");
 });

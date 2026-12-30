@@ -414,7 +414,9 @@ function composeSituationText(
   );
   switch (state) {
     case "stable":
-      return `${displayName} performance is currently stable.`;
+      return observation?.evidenceIds?.length
+        ? `${displayName} performance is currently stable.`
+        : `Performance has not been evaluated for ${displayName}.`;
     case "watch":
       return displayName === "Production"
         ? "Production capacity requires executive attention."

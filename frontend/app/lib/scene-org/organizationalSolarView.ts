@@ -15,12 +15,16 @@ export const STAGE_PRESENTATION_VIEW = "stage" as const;
 export const ORGANIZATIONAL_SOLAR_VIEW = "organizational-solar" as const;
 export const DECISION_SOLAR_VIEW = "decision-solar" as const;
 export const CAUSAL_INVESTIGATION_VIEW = "causal-investigation" as const;
+export const MANAGEMENT_MAP_VIEW = "management-map" as const;
+export const PERFORMANCE_SOLAR_VIEW = "performance-solar" as const;
 
 export type StagePresentationView =
   | typeof STAGE_PRESENTATION_VIEW
   | typeof ORGANIZATIONAL_SOLAR_VIEW
   | typeof DECISION_SOLAR_VIEW
-  | typeof CAUSAL_INVESTIGATION_VIEW;
+  | typeof CAUSAL_INVESTIGATION_VIEW
+  | typeof MANAGEMENT_MAP_VIEW
+  | typeof PERFORMANCE_SOLAR_VIEW;
 
 /** Objects per presentation ring before another ring is opened. */
 export const ORGANIZATIONAL_SOLAR_RING_CAPACITY = 8 as const;
@@ -101,12 +105,16 @@ function roundPlane(value: number): number {
 }
 
 function ringRadius(level: number, countOnRing: number): number {
-  let radius = Math.min(SCENE_ORG_STAGE_PLANE_LIMIT - 0.25, 1.6 + level * 1.05);
+  const limit = SCENE_ORG_STAGE_PLANE_LIMIT - 0.25;
+  let radius = Math.min(limit, 2.05 + level * 0.82);
   if (countOnRing > 1) {
-    const needed = 1.25 / (2 * Math.sin(Math.PI / countOnRing));
+    const needed = 2.35 / (2 * Math.sin(Math.PI / countOnRing));
     radius = Math.max(radius, needed);
   }
-  return roundPlane(Math.min(SCENE_ORG_STAGE_PLANE_LIMIT - 0.25, radius));
+  if (level > 0) {
+    radius = Math.max(radius, ringRadius(level - 1, ORGANIZATIONAL_SOLAR_RING_CAPACITY) + 0.62);
+  }
+  return roundPlane(Math.min(limit, radius));
 }
 
 /** Absent or "stage" stays on the existing Stage. Unknown values are omitted. */
@@ -115,6 +123,8 @@ export function parseStagePresentationView(value: unknown): StagePresentationVie
   if (value === ORGANIZATIONAL_SOLAR_VIEW) return ORGANIZATIONAL_SOLAR_VIEW;
   if (value === DECISION_SOLAR_VIEW) return DECISION_SOLAR_VIEW;
   if (value === CAUSAL_INVESTIGATION_VIEW) return CAUSAL_INVESTIGATION_VIEW;
+  if (value === MANAGEMENT_MAP_VIEW) return MANAGEMENT_MAP_VIEW;
+  if (value === PERFORMANCE_SOLAR_VIEW) return PERFORMANCE_SOLAR_VIEW;
   return null;
 }
 

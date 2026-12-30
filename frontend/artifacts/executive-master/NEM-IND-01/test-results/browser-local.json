@@ -1,0 +1,91 @@
+{
+  "origin": "http://127.0.0.1:3071",
+  "results": [
+    {
+      "id": "B-recommend",
+      "ok": true,
+      "detail": "delivery suggestion visible=true"
+    },
+    {
+      "id": "F-legacy-unclassified",
+      "ok": true,
+      "detail": "object classification=UNCLASSIFIED"
+    },
+    {
+      "id": "C-suggestion-unapproved",
+      "ok": true,
+      "detail": "goal approval=suggested"
+    },
+    {
+      "id": "C-draft-not-approved",
+      "ok": true,
+      "detail": "match approval=pending"
+    },
+    {
+      "id": "C-goal-kpi-approved",
+      "ok": true,
+      "detail": "Goal A classification=KPI approval=approved"
+    },
+    {
+      "id": "D-goal-b-ri",
+      "ok": true,
+      "detail": "Goal B classification=RI"
+    },
+    {
+      "id": "D-goal-a-retained",
+      "ok": true,
+      "detail": "Goal A after switch=KPI"
+    },
+    {
+      "id": "E-draft-pending",
+      "ok": true,
+      "detail": "approved remains KPI while draft is PI"
+    },
+    {
+      "id": "E-cancel-preserves",
+      "ok": true,
+      "detail": "after cancel=KPI"
+    },
+    {
+      "id": "E-explicit-save",
+      "ok": true,
+      "detail": "explicit save kept KPI"
+    },
+    {
+      "id": "H-refresh",
+      "ok": true,
+      "detail": "approved KPI restored=true classification=KPI"
+    },
+    {
+      "id": "H-object-switch",
+      "ok": true,
+      "detail": "Production Goal A classification after Object switch=KPI"
+    },
+    {
+      "id": "H-deck-switch",
+      "ok": true,
+      "detail": "Production KPI restored after Deck switch classification=KPI"
+    },
+    {
+      "id": "H-workspace-switch",
+      "ok": true,
+      "detail": "Production KPI restored after Workspace switch classification=KPI"
+    },
+    {
+      "id": "I-advisor-goal-a",
+      "ok": true,
+      "detail": "CURRENT SUBJECT\n\nAdvisor · Overview\n\nExecutive Overview\n\nImprove On-Time Delivery Performance.\n\nACTIVE · Deck Production Deck\n\nSummary\nEvidence\nActions\n\nNo description is stored for this goal. On-Time Delivery Rate: Unknown. Evidence missing. on-time deliveries; total deliveries Approved classification KPI. Suggested c"
+    },
+    {
+      "id": "I-advisor-goal-b",
+      "ok": true,
+      "detail": "CURRENT SUBJECT\n\nAdvisor · Overview\n\nExecutive Overview\n\nReport Monthly Delivery Results.\n\nACTIVE · Deck Production Deck\n\nSummary\nEvidence\nActions\n\nNo description is stored for this goal. On-Time Delivery Rate: Unknown. Evidence missing. on-time deliveries; total deliveries Approved classification RI. Suggested classif"
+    },
+    {
+      "id": "page-errors",
+      "ok": true,
+      "detail": "pageErrors=0"
+    }
+  ],
+  "pageErrors": []
+}

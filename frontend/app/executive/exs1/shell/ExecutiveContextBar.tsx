@@ -1,4 +1,7 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useRef, useState, type ReactNode } from "react";
+import { NexoraExecutiveOverlayMenu } from "../../nex-mvp/overlay/NexoraExecutiveOverlayMenu";
 import { NexoraBrandMark } from "./NexoraBrandMark";
 import type { NexoraClientSessionProjection } from "@/app/lib/auth/nexoraPrincipal";
 import {
@@ -110,14 +113,14 @@ export function ExecutiveContextBar({
       style={{
         display: "flex",
         alignItems: "center",
-        flexWrap: compact ? "wrap" : "nowrap",
+        flexWrap: "nowrap",
         gap: compact ? "0.75rem" : "1.25rem",
-        rowGap: compact ? "0.4rem" : undefined,
-        height: compact ? "auto" : cockpit.contextHeight,
-        minHeight: compact ? "3.75rem" : undefined,
-        padding: compact ? "0.45rem 1.25rem" : "0 1rem 0 0.75rem",
+        height: compact ? "4.75rem" : cockpit.contextHeight,
+        minHeight: compact ? "4.75rem" : undefined,
+        overflowX: compact ? "auto" : undefined,
+        padding: compact ? "0.55rem 1.25rem" : "0 1rem 0 0.75rem",
         background: compact
-          ? cockpit.charcoal
+          ? "var(--nx-header-bg)"
           : `linear-gradient(180deg, ${cockpit.graphite} 0%, ${cockpit.charcoal} 100%)`,
         borderBottom: `1px solid ${cockpit.border}`,
         flexShrink: 0,
@@ -153,13 +156,19 @@ export function ExecutiveContextBar({
           style={{
             display: "flex",
             alignItems: "center",
-            paddingRight: "1rem",
-            borderRight: `1px solid ${cockpit.border}`,
+            justifyContent: compact ? "center" : "flex-start",
+            gap: "0.75rem",
+            flex: compact ? 1 : undefined,
+            paddingRight: compact ? 0 : "1rem",
+            borderRight: compact ? "none" : `1px solid ${cockpit.border}`,
             flexShrink: 0,
             minWidth: 0,
           }}
         >
           {managerWorkspace}
+          {compact && onSelectPeriod ? (
+            <PeriodControl lens={context.lens} onSelectPeriod={onSelectPeriod} />
+          ) : null}
         </div>
       ) : null}
 
@@ -168,7 +177,7 @@ export function ExecutiveContextBar({
           display: "flex",
           alignItems: "center",
           gap: "1.35rem",
-          flex: 1,
+          flex: managerWorkspace && compact ? "0 0 auto" : 1,
           minWidth: 0,
           overflow: "hidden",
         }}
@@ -183,79 +192,13 @@ export function ExecutiveContextBar({
         {compact ? null : <Chip label="Lens" value={context.lens} />}
       </div>
 
+      {compact ? <ThemeControls context={context} onThemeChange={onThemeChange} compact /> : null}
+
       {compact ? (
-        <details
-          data-testid="executive-context-display"
-          style={{
-            position: "relative",
-            flexShrink: 0,
-          }}
-        >
-          <summary
-            style={{
-              listStyle: "none",
-              cursor: "pointer",
-              fontSize: "0.58rem",
-              letterSpacing: "0.12em",
-              textTransform: "uppercase",
-              color: cockpit.lowMuted,
-              padding: "0.22rem 0.4rem",
-              border: `1px solid ${cockpit.border}`,
-              borderRadius: "0.3rem",
-              fontFamily: "inherit",
-            }}
-          >
-            Display
-          </summary>
-          <div
-            style={{
-              position: "absolute",
-              right: 0,
-              top: "calc(100% + 0.35rem)",
-              zIndex: 30,
-              minWidth: "11rem",
-              padding: "0.55rem 0.6rem",
-              borderRadius: cockpit.radius.md,
-              border: `1px solid ${cockpit.border}`,
-              background: cockpit.charcoal,
-              boxShadow: cockpit.elevation.panel,
-              display: "flex",
-              flexDirection: "column",
-              gap: "0.45rem",
-            }}
-          >
-            <Chip label="Model" value={context.model} />
-            <ThemeControls context={context} onThemeChange={onThemeChange} />
-            {onHelp ? (
-              <button
-                type="button"
-                data-testid="executive-context-help"
-                onClick={onHelp}
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  color: cockpit.accent,
-                  fontSize: "0.62rem",
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                  textAlign: "left",
-                  padding: 0,
-                }}
-              >
-                Help
-              </button>
-            ) : null}
-          </div>
-        </details>
+        <DisplayControl context={context} onThemeChange={onThemeChange} onHelp={onHelp} />
       ) : (
         <ThemeControls context={context} onThemeChange={onThemeChange} />
       )}
-
-      {compact && onSelectPeriod ? (
-        <PeriodControl lens={context.lens} onSelectPeriod={onSelectPeriod} />
-      ) : null}
       <div
         data-testid="executive-live-status"
         data-exs1-compat="exs1-data-status"
@@ -320,6 +263,80 @@ function environmentTitle(kind: ExecutiveContextSnapshot["liveStatusKind"]): str
   return "Data is stored in this browser.";
 }
 
+function DisplayControl({
+  context,
+  onThemeChange,
+  onHelp,
+}: {
+  readonly context: ExecutiveContextSnapshot;
+  readonly onThemeChange: (theme: ExecutiveThemeMode) => void;
+  readonly onHelp?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  return (
+    <div style={{ position: "relative", flexShrink: 0 }}>
+      <button
+        ref={buttonRef}
+        type="button"
+        data-testid="executive-context-display"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        style={{
+          cursor: "pointer",
+          fontSize: "0.58rem",
+          letterSpacing: "0.12em",
+          textTransform: "uppercase",
+          color: cockpit.lowMuted,
+          padding: "0.22rem 0.4rem",
+          border: `1px solid ${cockpit.border}`,
+          borderRadius: "0.3rem",
+          fontFamily: "inherit",
+          background: "transparent",
+        }}
+      >
+        Display
+      </button>
+      <NexoraExecutiveOverlayMenu
+        open={open}
+        onOpenChange={setOpen}
+        anchorRef={buttonRef}
+        role="dialog"
+        label="Display"
+        width={200}
+        align="end"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+          <Chip label="Model" value={context.model} />
+          <ThemeControls context={context} onThemeChange={onThemeChange} />
+          {onHelp ? (
+            <button
+              type="button"
+              data-testid="executive-context-help"
+              onClick={onHelp}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: cockpit.accent,
+                fontSize: "0.62rem",
+                letterSpacing: "0.1em",
+                textTransform: "uppercase",
+                cursor: "pointer",
+                fontFamily: "inherit",
+                textAlign: "left",
+                padding: 0,
+              }}
+            >
+              Help
+            </button>
+          ) : null}
+        </div>
+      </NexoraExecutiveOverlayMenu>
+    </div>
+  );
+}
+
 function PeriodControl({
   lens,
   onSelectPeriod,
@@ -327,53 +344,54 @@ function PeriodControl({
   readonly lens: ExecutiveTimelineLens;
   readonly onSelectPeriod: (lens: ExecutiveTimelineLens) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   return (
-    <details
-      data-testid="executive-period-control"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.currentTarget.open = false;
-        }
-      }}
-      style={{ position: "relative", flexShrink: 0 }}
-    >
-      <summary
+    <div style={{ position: "relative", flexShrink: 0 }}>
+      <button
+        ref={buttonRef}
+        type="button"
+        data-testid="executive-period-control"
         aria-label={`Period ${periodLabel(lens)}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        data-period-label="Period"
+        onClick={() => setOpen((current) => !current)}
         style={{
-          listStyle: "none",
           cursor: "pointer",
           display: "inline-flex",
           alignItems: "center",
           gap: "0.4rem",
           height: "2.4rem",
+          minWidth: "8.5rem",
           padding: "0 0.7rem",
           borderRadius: "0.55rem",
           border: `1px solid ${cockpit.border}`,
           color: cockpit.text,
           fontSize: "0.9rem",
+          whiteSpace: "nowrap",
+          background: "transparent",
+          fontFamily: "inherit",
         }}
       >
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2">
           <rect x="1.5" y="2.5" width="11" height="10" rx="1.2" />
           <path d="M1.5 5.5h11M4.5 1.5v2M9.5 1.5v2" />
         </svg>
-        {periodLabel(lens)}
+        <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.1 }}>
+          <span style={{ fontSize: "0.62rem", letterSpacing: "0.08em", textTransform: "uppercase", color: cockpit.lowMuted }}>Period</span>
+          <span>{periodLabel(lens)}</span>
+        </span>
         <span aria-hidden="true">▾</span>
-      </summary>
-      <div
+      </button>
+      <NexoraExecutiveOverlayMenu
+        open={open}
+        onOpenChange={setOpen}
+        anchorRef={buttonRef}
         role="listbox"
-        aria-label="Time period"
-        style={{
-          position: "absolute",
-          right: 0,
-          top: "calc(100% + 0.35rem)",
-          zIndex: 40,
-          minWidth: "9rem",
-          padding: "0.35rem",
-          borderRadius: cockpit.radius.md,
-          border: `1px solid ${cockpit.border}`,
-          background: cockpit.charcoal,
-        }}
+        label="Time period"
+        width={180}
+        align="end"
       >
         {EXECUTIVE_TIMELINE_LENSES.map((item) => (
           <button
@@ -382,9 +400,9 @@ function PeriodControl({
             role="option"
             aria-selected={item === lens}
             data-testid={`executive-period-${item}`}
-            onClick={(event) => {
+            onClick={() => {
               onSelectPeriod(item);
-              event.currentTarget.closest("details")?.removeAttribute("open");
+              setOpen(false);
             }}
             style={{
               display: "block",
@@ -402,8 +420,8 @@ function PeriodControl({
             {periodLabel(item)}
           </button>
         ))}
-      </div>
-    </details>
+      </NexoraExecutiveOverlayMenu>
+    </div>
   );
 }
 
@@ -465,13 +483,16 @@ function ProfileMark({ profile }: { readonly profile: NexoraClientSessionProject
 function ThemeControls({
   context,
   onThemeChange,
+  compact = false,
 }: {
   readonly context: ExecutiveContextSnapshot;
   readonly onThemeChange: (theme: ExecutiveThemeMode) => void;
+  readonly compact?: boolean;
 }) {
+  const modes = compact ? (["day", "night"] as const) : THEMES;
   return (
     <div
-      data-testid="executive-theme-control"
+      data-testid={compact ? "executive-theme-control-header" : "executive-theme-control"}
       style={{
         display: "flex",
         alignItems: "center",
@@ -479,46 +500,69 @@ function ThemeControls({
         flexShrink: 0,
       }}
     >
-      <span
-        style={{
-          fontSize: "0.58rem",
-          letterSpacing: "0.12em",
-          textTransform: "uppercase",
-          color: cockpit.lowMuted,
-          marginRight: "0.25rem",
-        }}
-      >
-        Theme
-      </span>
-      {THEMES.map((theme) => {
-        const active = context.theme === theme;
+      {compact ? null : (
+        <span
+          style={{
+            fontSize: "0.58rem",
+            letterSpacing: "0.12em",
+            textTransform: "uppercase",
+            color: cockpit.lowMuted,
+            marginRight: "0.25rem",
+          }}
+        >
+          Theme
+        </span>
+      )}
+      {modes.map((theme) => {
         return (
           <button
             key={theme}
             type="button"
-            data-testid={`executive-theme-${theme}`}
-            aria-pressed={active}
+            data-testid={compact ? `executive-theme-header-${theme}` : `executive-theme-${theme}`}
+            aria-pressed={context.theme === theme}
+            aria-label={theme === "day" ? "Day mode" : theme === "night" ? "Night mode" : "Auto theme"}
+            title={theme === "day" ? "Day" : theme === "night" ? "Night" : "Auto"}
             onClick={() => onThemeChange(theme)}
             style={{
-              padding: "0.22rem 0.45rem",
-              borderRadius: "0.3rem",
-              border: active
+              padding: compact ? "0.35rem" : "0.22rem 0.45rem",
+              borderRadius: "0.45rem",
+              border: context.theme === theme
                 ? `1px solid ${cockpit.borderStrong}`
                 : `1px solid ${cockpit.border}`,
-              background: active ? cockpit.accentSoft : "transparent",
-              color: active ? cockpit.accent : cockpit.muted,
+              background: context.theme === theme ? cockpit.accentSoft : "transparent",
+              color: context.theme === theme ? cockpit.accent : cockpit.muted,
               fontSize: "0.62rem",
               letterSpacing: "0.06em",
               textTransform: "uppercase",
               cursor: "pointer",
               fontFamily: "inherit",
               transition: cockpit.transition,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
             }}
           >
-            {theme}
+            {compact ? (theme === "day" ? <SunIcon /> : <MoonIcon />) : theme}
           </button>
         );
       })}
     </div>
+  );
+}
+
+function SunIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <circle cx="8" cy="8" r="2.6" />
+      <path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.3 3.3l1.1 1.1M11.6 11.6l1.1 1.1M12.7 3.3l-1.1 1.1M4.4 11.6l-1.1 1.1" />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <path d="M13.2 9.6A5.4 5.4 0 0 1 6.4 2.8 5.5 5.5 0 1 0 13.2 9.6z" />
+    </svg>
   );
 }

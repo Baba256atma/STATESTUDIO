@@ -124,9 +124,9 @@ export const cockpit = {
   /** Fixed geometry */
   navWidth: "3.5rem",
   /** Sprint 6.5 — Advisor Co-Pilot panel */
-  advisorWidth: "360px",
-  advisorMin: 320,
-  advisorMax: 520,
+  advisorWidth: "380px",
+  advisorMin: 350,
+  advisorMax: 440,
   advisorCollapsedWidth: 52,
   drawerMin: 220,
   drawerMax: 420,

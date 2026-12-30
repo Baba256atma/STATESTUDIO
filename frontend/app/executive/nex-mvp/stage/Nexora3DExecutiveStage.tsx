@@ -80,6 +80,7 @@ import {
   type NexoraDecisionTheatreDataObjectStageProjection,
 } from "@/app/lib/decision-theatre/nexoraDecisionTheatreDataObjectStageProjection.ts";
 import { resolveNexoraDecisionTheatreAtmosphereSwatch } from "@/app/lib/decision-theatre/nexoraDecisionTheatreAtmosphereRendererTokens.ts";
+import { dataObjectGroupScale } from "@/app/lib/decision-theatre/stageCaptionScreenPlacement";
 import {
   applyExecutiveStageFixedCameraToStagePresentation,
   getNexoraMVPExecutiveStage2DFixedCameraObservability,
@@ -289,6 +290,7 @@ type FallbackProps = {
 function stageAtmosphereOverlayStyle(
   atmosphere: NexoraDecisionTheatreAtmosphereProjection | null,
   mode: string,
+  theme: "day" | "night" = "night",
 ): CSSProperties {
   const candidate = atmosphere?.mode ?? mode;
   const resolvedMode: NexoraDecisionTheatreAtmosphereMode =
@@ -298,14 +300,17 @@ function stageAtmosphereOverlayStyle(
   const swatch = resolveNexoraDecisionTheatreAtmosphereSwatch(resolvedMode);
   const animate =
     atmosphere?.transitionToken === "atmosphere-crossfade" && atmosphere.reducedMotion !== true;
+  const day = theme === "day" && resolvedMode !== "none";
   return {
     position: "absolute",
     inset: 0,
     pointerEvents: "none",
     zIndex: 1,
-    opacity: Number(swatch.opacity),
-    background: `radial-gradient(ellipse at 50% 42%, ${swatch.radial} 0%, ${swatch.background} 58%, ${swatch.vignette} 100%)`,
-    boxShadow: `inset 0 0 0 1px ${swatch.edge}`,
+    opacity: day ? 0.28 : Number(swatch.opacity),
+    background: day
+      ? "radial-gradient(ellipse at 50% 42%, rgba(247,251,254,0.18) 0%, rgba(243,247,252,0.10) 58%, rgba(215,227,240,0.16) 100%)"
+      : `radial-gradient(ellipse at 50% 42%, ${swatch.radial} 0%, ${swatch.background} 58%, ${swatch.vignette} 100%)`,
+    boxShadow: day ? "inset 0 0 0 1px rgba(156, 182, 207, 0.22)" : `inset 0 0 0 1px ${swatch.edge}`,
     transition: animate ? "opacity 240ms ease, background 240ms ease" : "none",
   };
 }
@@ -470,6 +475,16 @@ export function Nexora3DExecutiveStage({
       return false;
     }
   });
+  const [stageTheme, setStageTheme] = useState<"day" | "night">("night");
+  useEffect(() => {
+    const read = () => {
+      setStageTheme(document.documentElement.getAttribute("data-theme") === "day" ? "day" : "night");
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const safeViewportInsets = useExecutiveStageSafeViewportInsets(canvasHostRef);
 
@@ -636,16 +651,27 @@ export function Nexora3DExecutiveStage({
   });
   const stagePopulationReadout = formatStageInventoryReadout(stageInventory, hiddenDataSourceCount);
   const safeViewportFit = useMemo(() => {
-    // Camera fit stays on managerial scene bodies. Data Objects are excluded
-    // by that contract and do not move the fixed camera.
-    const sceneBounds = deriveExecutiveStageSafeSceneBounds(
-      fixedCameraInteraction.scene.objects,
-    );
+    // Fit the usable Stage around visible managerial bodies and Stage Objects.
+    // Automatic camera distance is presentation-only and is not a Scene change.
+    const sceneBounds = deriveExecutiveStageSafeSceneBounds([
+      ...fixedCameraInteraction.scene.objects,
+      ...dataObjectStage.participants.map((participant) => ({
+        targetPosition: participant.presentation.targetPosition,
+        scale: dataObjectGroupScale(
+          participant.dataObject.sourceType,
+          participant.presentation.scale,
+          participant.dataObject.organizational != null,
+          dataObjectStage.participants.length,
+          participant.presentation.selected,
+        ),
+        opacity: participant.presentation.opacity,
+      })),
+    ]);
     return resolveExecutiveStageSafeViewportCameraFit({
       insets: safeViewportInsets,
       sceneBounds,
     });
-  }, [fixedCameraInteraction.scene.objects, safeViewportInsets]);
+  }, [dataObjectStage.participants, fixedCameraInteraction.scene.objects, safeViewportInsets]);
   const ovs3Observability =
     getExecutiveOvsIsometricTheatreObservability(ovs3Visual);
   const contextualVisuals = useMemo(
@@ -1198,7 +1224,7 @@ export function Nexora3DExecutiveStage({
         >
           <span style={{ display: "flex", alignItems: "baseline", gap: "0.35rem", lineHeight: 1.2 }}>
             <span>On Stage</span>
-            <span data-testid="nexora-stage-population-readout" style={{ fontWeight: 500, letterSpacing: "0.02em", textTransform: "none" }}>{stagePopulationReadout}</span>
+            <span data-testid="nexora-stage-population-readout" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>{stagePopulationReadout}</span>
           </span>
         </summary>
         <div
@@ -1489,11 +1515,13 @@ export function Nexora3DExecutiveStage({
         }
       />
 
+      <div style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
       <NexoraPresentationStateSelector
         activePresentationState={presentationViewModel.state}
         capability={presentationViewModel.capability}
         onPresentationStateChange={onPresentationStateChange}
       />
+      </div>
       {onShowDataSourcesChange ? (
         <button
           type="button"
@@ -1506,13 +1534,13 @@ export function Nexora3DExecutiveStage({
           onClick={() => onShowDataSourcesChange(!showDataSources)}
           style={{
             font: "inherit",
-            fontSize: "0.78rem",
+            fontSize: "0.7rem",
             color: "inherit",
             background: showDataSources ? "var(--nx-accent-soft)" : "transparent",
-            border: "1px solid rgba(148, 163, 184, 0.45)",
-            borderRadius: "0.45rem",
-            minHeight: "2.25rem",
-            padding: "0.28rem 0.6rem",
+            border: "1px solid var(--nx-border)",
+            borderRadius: "0.4rem",
+            minHeight: "1.7rem",
+            padding: "0.16rem 0.42rem",
             cursor: "pointer",
             display: "inline-flex",
             alignItems: "center",
@@ -2082,7 +2110,7 @@ export function Nexora3DExecutiveStage({
         aria-hidden="true"
         data-atmosphere-channel="stage-environment"
         data-atmosphere-mode={warRoomAtmosphere?.mode ?? atmosphereMode}
-        style={stageAtmosphereOverlayStyle(warRoomAtmosphere, atmosphereMode)}
+        style={stageAtmosphereOverlayStyle(warRoomAtmosphere, atmosphereMode, stageTheme)}
       />
       <div
         data-testid="nexora-stage-a11y"

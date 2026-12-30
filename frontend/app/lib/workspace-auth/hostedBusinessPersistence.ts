@@ -6,12 +6,17 @@
 import { createHash } from "node:crypto";
 
 import { getExecutiveOperationsKpiDefinitions } from "../data-reality/demo/executiveOperationsKPIDefinitions.ts";
+import { parseIndicatorAssignment, parseIndicatorAssignmentMap } from "../scene-org/indicatorAssignmentContract.ts";
 import type {
   HostedBusinessSnapshot,
   HostedDecisionDomainBucket,
   HostedDecisionGoalRecord,
   HostedGoalKpiRelationshipRecord,
+  HostedInvestigationBucket,
   HostedKpiSelectionRecord,
+  HostedManagementActionBucket,
+  HostedManagementAnalysisBucket,
+  HostedManagementResultBucket,
   HostedProblemBucket,
 } from "./hostedBusinessContract.ts";
 import { HostedWorkspaceUnavailable, hostedWorkspaceDatabase, readHostedWorkspaceRow, type HostedSql } from "./hostedWorkspaceStore.ts";
@@ -22,7 +27,10 @@ export type {
   HostedDecisionDomainBucket,
   HostedDecisionGoalRecord,
   HostedGoalKpiRelationshipRecord,
+  HostedInvestigationBucket,
   HostedKpiSelectionRecord,
+  HostedManagementActionBucket,
+  HostedManagementResultBucket,
   HostedProblemBucket,
 } from "./hostedBusinessContract.ts";
 
@@ -50,6 +58,10 @@ export type HostedBusinessWrite = Readonly<{
   decisionDomain: unknown;
   goalRelationships: readonly unknown[];
   problems: unknown;
+  investigations?: unknown;
+  actions?: unknown;
+  results?: unknown;
+  analyses?: unknown;
   updatedBy?: string | null;
 }>;
 
@@ -99,6 +111,31 @@ function emptyProblems(): HostedProblemBucket {
   });
 }
 
+function emptyInvestigations(): HostedInvestigationBucket {
+  return Object.freeze({
+    nextInvestigation: 1,
+    nextObservation: 1,
+    nextHypothesis: 1,
+    nextReview: 1,
+    investigations: Object.freeze([]),
+    observations: Object.freeze([]),
+    hypotheses: Object.freeze([]),
+    reviews: Object.freeze([]),
+  });
+}
+
+function emptyActions(): HostedManagementActionBucket {
+  return Object.freeze({ nextAction: 1, actions: Object.freeze([]) });
+}
+
+function emptyResults(): HostedManagementResultBucket {
+  return Object.freeze({ nextResult: 1, results: Object.freeze([]) });
+}
+
+function emptyAnalyses(): HostedManagementAnalysisBucket {
+  return Object.freeze({ nextAnalysis: 1, analyses: Object.freeze([]) });
+}
+
 export function emptyHostedBusinessSnapshot(workspaceId: string): HostedBusinessSnapshot {
   return Object.freeze({
     workspaceId,
@@ -107,6 +144,10 @@ export function emptyHostedBusinessSnapshot(workspaceId: string): HostedBusiness
     decisionDomain: emptyDecisionDomain(),
     goalRelationships: Object.freeze([]),
     problems: emptyProblems(),
+    investigations: emptyInvestigations(),
+    actions: emptyActions(),
+    results: emptyResults(),
+    analyses: emptyAnalyses(),
   });
 }
 
@@ -116,6 +157,10 @@ function payloadHash(snapshot: Omit<HostedBusinessSnapshot, "revision">): string
     decisionDomain: snapshot.decisionDomain,
     goalRelationships: snapshot.goalRelationships,
     problems: snapshot.problems,
+    investigations: snapshot.investigations,
+    actions: snapshot.actions,
+    results: snapshot.results,
+    analyses: snapshot.analyses,
   })).digest("hex");
 }
 
@@ -149,11 +194,14 @@ function kpiSelection(workspaceId: string, value: unknown): HostedKpiSelectionRe
     seen.add(kpiId);
     kpiIds.push(kpiId);
   }
+  const assignments = parseIndicatorAssignmentMap(value.assignments, seen);
+  if (assignments == null) throw new HostedBusinessError("invalid_record");
   return Object.freeze({
     workspaceId,
     canonicalObjectId: value.canonicalObjectId,
     kpiIds: Object.freeze(kpiIds),
     continuity: parseContinuity(value.continuity),
+    assignments,
   });
 }
 
@@ -226,6 +274,8 @@ function goalRelationship(workspaceId: string, value: unknown, goalIds: Readonly
   if (!goalIds.has(value.goalId) || !catalogIds().has(value.kpiId) || value.reason.trim().length === 0) {
     throw new HostedBusinessError("invalid_record");
   }
+  const assignment = parseIndicatorAssignment(value.assignment);
+  if (!assignment) throw new HostedBusinessError("invalid_record");
   return Object.freeze({
     relationshipId: value.relationshipId,
     workspaceId,
@@ -236,6 +286,7 @@ function goalRelationship(workspaceId: string, value: unknown, goalIds: Readonly
     reason: value.reason,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
+    assignment,
   });
 }
 
@@ -280,12 +331,126 @@ function validatedWrite(workspaceId: string, input: HostedBusinessWrite): Omit<H
   const relationshipIds = goalRelationships.map((entry) => entry.relationshipId);
   if (new Set(relationshipIds).size !== relationshipIds.length) throw new HostedBusinessError("invalid_record");
   const problems = problemBucket(workspaceId, input.problems);
+  const investigations = investigationBucket(workspaceId, input.investigations);
+  const actions = actionBucket(workspaceId, input.actions);
+  const results = resultBucket(workspaceId, input.results);
+  const analyses = analysisBucket(workspaceId, input.analyses);
   return Object.freeze({
     workspaceId,
     kpiSelections: Object.freeze(kpiSelections),
     decisionDomain: domain,
     goalRelationships: Object.freeze(goalRelationships),
     problems,
+    investigations,
+    actions,
+    results,
+    analyses,
+  });
+}
+
+function analysisBucket(workspaceId: string, value: unknown): HostedManagementAnalysisBucket {
+  if (value == null) return emptyAnalyses();
+  if (!isRecord(value) || typeof value.nextAnalysis !== "number" || !Number.isInteger(value.nextAnalysis) || value.nextAnalysis < 1 || !Array.isArray(value.analyses)) {
+    throw new HostedBusinessError("invalid_record");
+  }
+  const analyses = value.analyses.map((entry) => {
+    if (!isRecord(entry) || entry.workspaceId !== workspaceId || typeof entry.analysisId !== "string" || !entry.analysisId.startsWith("anl:")) {
+      throw new HostedBusinessError("invalid_record");
+    }
+    return Object.freeze({ ...entry, workspaceId });
+  });
+  return Object.freeze({ nextAnalysis: value.nextAnalysis, analyses: Object.freeze(analyses) });
+}
+
+function stampDecisionApprovals(
+  domain: HostedDecisionDomainBucket,
+  stored: HostedBusinessSnapshot | null,
+  actorId: string | null,
+): HostedDecisionDomainBucket {
+  const previous = new Map(
+    (stored?.decisionDomain.decisions ?? []).flatMap((entry) => {
+      if (!isRecord(entry) || typeof entry.decisionId !== "string") return [];
+      return [[entry.decisionId, entry] as const];
+    }),
+  );
+  const decisions = domain.decisions.map((entry) => {
+    if (!isRecord(entry) || typeof entry.decisionId !== "string") return entry;
+    const prior = previous.get(entry.decisionId);
+    if (entry.lifecycleStatus === "APPROVED" && prior?.lifecycleStatus !== "APPROVED") {
+      return Object.freeze({
+        ...entry,
+        approvedBy: actorId,
+        approvalActorLimitation: actorId ? null : "Approving actor identity was unavailable.",
+      });
+    }
+    if (entry.lifecycleStatus === "APPROVED" && prior?.lifecycleStatus === "APPROVED") {
+      return Object.freeze({
+        ...entry,
+        approvedBy: typeof prior.approvedBy === "string" ? prior.approvedBy : null,
+        approvalActorLimitation: typeof prior.approvalActorLimitation === "string" ? prior.approvalActorLimitation : null,
+        approvalEvidence: prior.approvalEvidence ?? entry.approvalEvidence ?? null,
+        approvedAt: typeof prior.approvedAt === "string" ? prior.approvedAt : entry.approvedAt,
+      });
+    }
+    return entry;
+  });
+  return Object.freeze({ ...domain, decisions: Object.freeze(decisions) });
+}
+
+function actionBucket(workspaceId: string, value: unknown): HostedManagementActionBucket {
+  if (value == null) return emptyActions();
+  if (!isRecord(value) || typeof value.nextAction !== "number" || !Number.isInteger(value.nextAction) || value.nextAction < 1 || !Array.isArray(value.actions)) {
+    throw new HostedBusinessError("invalid_record");
+  }
+  const actions = value.actions.map((entry) => {
+    if (!isRecord(entry) || entry.workspaceId !== workspaceId || typeof entry.actionId !== "string" || !entry.actionId.startsWith("act:")) {
+      throw new HostedBusinessError("invalid_record");
+    }
+    return Object.freeze({ ...entry, workspaceId });
+  });
+  return Object.freeze({ nextAction: value.nextAction, actions: Object.freeze(actions) });
+}
+
+function resultBucket(workspaceId: string, value: unknown): HostedManagementResultBucket {
+  if (value == null) return emptyResults();
+  if (!isRecord(value) || typeof value.nextResult !== "number" || !Number.isInteger(value.nextResult) || value.nextResult < 1 || !Array.isArray(value.results)) {
+    throw new HostedBusinessError("invalid_record");
+  }
+  const results = value.results.map((entry) => {
+    if (!isRecord(entry) || entry.workspaceId !== workspaceId || typeof entry.resultId !== "string" || !entry.resultId.startsWith("res:")) {
+      throw new HostedBusinessError("invalid_record");
+    }
+    return Object.freeze({ ...entry, workspaceId });
+  });
+  return Object.freeze({ nextResult: value.nextResult, results: Object.freeze(results) });
+}
+
+function investigationBucket(workspaceId: string, value: unknown): HostedInvestigationBucket {
+  if (value == null) return emptyInvestigations();
+  if (!isRecord(value) || !Array.isArray(value.investigations)) throw new HostedBusinessError("invalid_record");
+  for (const counter of ["nextInvestigation", "nextObservation", "nextHypothesis", "nextReview"] as const) {
+    if (typeof value[counter] !== "number" || !Number.isInteger(value[counter]) || (value[counter] as number) < 1) {
+      throw new HostedBusinessError("invalid_record");
+    }
+  }
+  const investigations = value.investigations.map((entry) => {
+    if (!isRecord(entry) || entry.workspaceId !== workspaceId || typeof entry.investigationId !== "string") {
+      throw new HostedBusinessError("invalid_record");
+    }
+    if (entry.problemId != null && (typeof entry.problemId !== "string" || !entry.problemId.startsWith("prb_"))) {
+      throw new HostedBusinessError("invalid_record");
+    }
+    return Object.freeze({ ...entry, workspaceId });
+  });
+  return Object.freeze({
+    nextInvestigation: value.nextInvestigation as number,
+    nextObservation: value.nextObservation as number,
+    nextHypothesis: value.nextHypothesis as number,
+    nextReview: value.nextReview as number,
+    investigations: Object.freeze(investigations),
+    observations: Object.freeze(Array.isArray(value.observations) ? value.observations : []),
+    hypotheses: Object.freeze(Array.isArray(value.hypotheses) ? value.hypotheses : []),
+    reviews: Object.freeze(Array.isArray(value.reviews) ? value.reviews : []),
   });
 }
 
@@ -319,6 +484,10 @@ function snapshotFromPayload(workspaceId: string, revision: number, payload: unk
     decisionDomain: payload.decisionDomain ?? emptyDecisionDomain(),
     goalRelationships: Array.isArray(payload.goalRelationships) ? payload.goalRelationships : [],
     problems: payload.problems ?? emptyProblems(),
+    investigations: payload.investigations ?? emptyInvestigations(),
+    actions: payload.actions ?? emptyActions(),
+    results: payload.results ?? emptyResults(),
+    analyses: payload.analyses ?? emptyAnalyses(),
   });
   return Object.freeze({ ...write, revision });
 }
@@ -405,7 +574,6 @@ export async function replaceHostedBusinessSnapshot(
     const db = await hostedWorkspaceDatabase();
     await requireSchema(db);
     const nextPayload = validatedWrite(workspaceId, input);
-    const hash = payloadHash(nextPayload);
     const updatedAt = now.toISOString();
     return await db.transaction(async (tx) => {
       const current = await tx.query<{ revision: number | string; payload_hash: string; payload_json: string }>(
@@ -414,25 +582,39 @@ export async function replaceHostedBusinessSnapshot(
       );
       const row = current.rows[0];
       const currentRevision = row ? Number(row.revision) || 0 : 0;
-      if (row && row.payload_hash === hash && input.expectedRevision === currentRevision) {
+      const stored = row ? snapshotFromPayload(workspaceId, currentRevision, JSON.parse(row.payload_json)) : null;
+      const preserved = Object.freeze({
+        ...nextPayload,
+        investigations: input.investigations == null && stored ? stored.investigations : nextPayload.investigations,
+        actions: input.actions == null && stored ? stored.actions : nextPayload.actions,
+        results: input.results == null && stored ? stored.results : nextPayload.results,
+        analyses: input.analyses == null && stored ? stored.analyses : nextPayload.analyses,
+        decisionDomain: stampDecisionApprovals(
+          input.decisionDomain == null && stored ? stored.decisionDomain : nextPayload.decisionDomain,
+          stored,
+          input.updatedBy ?? null,
+        ),
+      });
+      const preservedHash = payloadHash(preserved);
+      if (row && row.payload_hash === preservedHash && input.expectedRevision === currentRevision) {
         return snapshotFromPayload(workspaceId, currentRevision, JSON.parse(row.payload_json));
       }
       if (input.expectedRevision !== currentRevision) throw new HostedBusinessError("stale_revision");
       const revision = currentRevision + 1;
-      const snapshot = Object.freeze({ ...nextPayload, revision });
+      const snapshot = Object.freeze({ ...preserved, revision });
       if (row) {
         await tx.query(
           `UPDATE hosted_business_management
            SET revision = $2, payload_json = $3, payload_hash = $4, updated_by = $5, updated_at = $6
            WHERE workspace_id = $1 AND revision = $7`,
-          [workspaceId, revision, JSON.stringify(nextPayload), hash, input.updatedBy ?? null, updatedAt, currentRevision],
+          [workspaceId, revision, JSON.stringify(preserved), preservedHash, input.updatedBy ?? null, updatedAt, currentRevision],
         );
       } else {
         await tx.query(
           `INSERT INTO hosted_business_management (
              workspace_id, revision, payload_json, payload_hash, updated_by, created_at, updated_at
            ) VALUES ($1, $2, $3, $4, $5, $6, $6)`,
-          [workspaceId, revision, JSON.stringify(nextPayload), hash, input.updatedBy ?? null, updatedAt],
+          [workspaceId, revision, JSON.stringify(preserved), preservedHash, input.updatedBy ?? null, updatedAt],
         );
       }
       await replaceIdentityRows(tx, snapshot, updatedAt);

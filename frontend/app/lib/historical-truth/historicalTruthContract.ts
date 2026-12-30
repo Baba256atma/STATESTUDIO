@@ -1041,6 +1041,71 @@ export function describeHistoricalFact(input: DescribeInput): HistoricalTruthDes
   });
 }
 
+export const CANONICAL_MANAGEMENT_HISTORY_SOURCES = Object.freeze([
+  "decision-goal",
+  "goal-kpi-relationship",
+  "canonical-problem",
+  "causal-investigation",
+  "decision-scenario",
+  "manager-decision",
+  "execution-plan",
+  "canonical-object",
+  "management-action",
+  "management-result",
+  "management-analysis",
+] as const);
+
+export type CanonicalManagementHistorySource =
+  (typeof CANONICAL_MANAGEMENT_HISTORY_SOURCES)[number];
+
+export type CanonicalManagementHistoryAdmission =
+  | Readonly<{
+    admitted: true;
+    sourceKind: CanonicalManagementHistorySource;
+    sourceId: string;
+    timestamp: string | null;
+    timestampProvenance: "RECORDED_TIME" | "UNKNOWN";
+    actor: null;
+  }>
+  | Readonly<{ admitted: false; reason: HistoricalTruthRefusalReason | "unsupported-source" }>;
+
+/**
+ * Admit a scene-org management lifecycle fact into Historical Truth.
+ * Presentation Problem claims, nexo-cause, and invented times stay refused.
+ * Missing timestamps remain unknown. Actor identity is not invented.
+ */
+export function admitCanonicalManagementHistory(input: {
+  readonly sourceKind: string;
+  readonly sourceId: string;
+  readonly timestamp?: string | null;
+  readonly fields?: Readonly<Record<string, string | null | undefined>>;
+}): CanonicalManagementHistoryAdmission {
+  if (isForbiddenSource(input.sourceKind)) {
+    return Object.freeze({
+      admitted: false,
+      reason: input.sourceKind === "rms-ground-truth" ? "rms-ground-truth" : "forbidden-source",
+    });
+  }
+  if (!(CANONICAL_MANAGEMENT_HISTORY_SOURCES as readonly string[]).includes(input.sourceKind)) {
+    return Object.freeze({ admitted: false, reason: "unsupported-source" });
+  }
+  if (input.fields && Object.prototype.hasOwnProperty.call(input.fields, "occurredAt") && input.fields.occurredAt != null) {
+    return Object.freeze({ admitted: false, reason: "presentation-timestamp" });
+  }
+  const sourceId = input.sourceId.trim();
+  if (sourceId.length === 0) return Object.freeze({ admitted: false, reason: "unsupported-fact" });
+  if (isPresentationLedgerId(sourceId)) return Object.freeze({ admitted: false, reason: "presentation-ledger-id" });
+  const timestamp = typeof input.timestamp === "string" && input.timestamp.trim().length > 0 ? input.timestamp : null;
+  return Object.freeze({
+    admitted: true,
+    sourceKind: input.sourceKind as CanonicalManagementHistorySource,
+    sourceId,
+    timestamp,
+    timestampProvenance: timestamp ? "RECORDED_TIME" : "UNKNOWN",
+    actor: null,
+  });
+}
+
 export function historicalTruthStatement(
   statementId: (typeof HISTORICAL_TRUTH_CAPACITY_PROOF)[number]["statementId"],
 ): (typeof HISTORICAL_TRUTH_CAPACITY_PROOF)[number] {

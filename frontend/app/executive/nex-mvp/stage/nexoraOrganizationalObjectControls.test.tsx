@@ -582,6 +582,93 @@ function restoreGlobal(name: "window" | "document", descriptor: PropertyDescript
   Object.defineProperty(globalThis, name, descriptor);
 }
 
+test("IND-01 approved KPI review shows unclassified assignment and saves classification only on explicit save", async () => {
+  resetWorkspaceRegistryForTests();
+  upsertWorkspace({
+    workspaceId: "company-a",
+    workspaceName: "Company A",
+    status: "active",
+    createdAt: "2026-11-10T00:00:00.000Z",
+    updatedAt: "2026-11-10T00:00:00.000Z",
+    lastOpenedAt: "2026-11-10T00:00:00.000Z",
+    metadata: { authorityGeneration: 1 },
+  });
+  resetCanonicalObjectsForTests(memory());
+  resetCanonicalObjectKpiSelectionsForTests(memory());
+  const created = createCanonicalObject({
+    workspaceId: "company-a",
+    objectType: "ORGANIZATION_UNIT",
+    displayName: "Production",
+    responsibility: "Maintain reliable production operations and meet customer delivery commitments.",
+    deckId: "executive",
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const objectId = created.value.canonicalObjectId;
+  const delivery = "kpi.shipping.on-time-rate";
+  assert.equal(saveCanonicalObjectKpiSelection({ workspaceId: "company-a", canonicalObjectId: objectId, kpiIds: [delivery] }).ok, true);
+  const { getCanonicalObjectIndicatorAssignment } = await import("@/app/lib/scene-org/canonicalObjectKpiSelection.ts");
+  const dom = installTestDom();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const { act } = await import("react");
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => {
+      root.render(React.createElement(NexoraOrganizationalObjectControls, {
+        workspaceId: "company-a",
+        deckId: "executive",
+        deckName: "Executive",
+        onInspect: () => undefined,
+      }));
+    });
+    const call = (testId: string, handler: "onClick" | "onChange", value?: string) => {
+      const node = findByTestId(container, testId);
+      assert.ok(node, testId);
+      const propsKey = Object.keys(node).find((key) => key.startsWith("__reactProps"));
+      assert.ok(propsKey, testId);
+      const props = node[propsKey] as { onClick?: () => void; onChange?: (event: { target: { value: string } }) => void };
+      if (handler === "onChange") props.onChange?.({ target: { value: value ?? "" } });
+      else props.onClick?.();
+    };
+    await act(async () => { call(`nexora-org-inspect-${objectId}`, "onClick"); });
+    assert.equal(findByTestId(container, `nexora-org-kpi-classification-${delivery}`)?.getAttribute("data-classification"), "UNCLASSIFIED");
+    assert.ok(findByTestId(container, `nexora-indicator-classification-${delivery}`));
+    await act(async () => { call(`nexora-indicator-classification-${delivery}`, "onChange", "KPI"); });
+    assert.equal(getCanonicalObjectIndicatorAssignment("company-a", objectId, delivery)?.classification, null);
+    assert.equal(findByTestId(container, `nexora-org-kpi-classification-${delivery}`)?.getAttribute("data-classification"), "UNCLASSIFIED");
+    await act(async () => {
+      call(`nexora-org-kpi-assignment-save-${delivery}`, "onClick");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.equal(getCanonicalObjectIndicatorAssignment("company-a", objectId, delivery)?.classification, "KPI");
+    assert.equal(findByTestId(container, `nexora-org-kpi-classification-${delivery}`)?.getAttribute("data-classification"), "KPI");
+    await act(async () => { call(`nexora-indicator-classification-${delivery}`, "onChange", "RI"); });
+    await act(async () => { call(`nexora-org-kpi-assignment-cancel-${delivery}`, "onClick"); });
+    assert.equal(getCanonicalObjectIndicatorAssignment("company-a", objectId, delivery)?.classification, "KPI");
+    assert.equal(findByTestId(container, `nexora-org-kpi-classification-${delivery}`)?.getAttribute("data-classification"), "KPI");
+    await act(async () => { root.unmount(); });
+  } finally {
+    delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    dom.restore();
+  }
+});
+
+test("IND-01 review surfaces keep suggested classification distinct from approved classification", () => {
+  const controls = readFileSync(join(here, "NexoraOrganizationalObjectControls.tsx"), "utf8");
+  const details = readFileSync(join(here, "../NexoraExecutiveDetailsPanel.tsx"), "utf8");
+  const advisor = readFileSync(join(here, "../intelligence/NexoraAdvisorView.tsx"), "utf8");
+  assert.match(controls, /Suggested classification/);
+  assert.match(controls, /Save assignment/);
+  assert.match(controls, /Cancel assignment edit/);
+  assert.match(controls, /Approve goal relationship/);
+  assert.match(controls, /assignment: goalAssignmentDrafts/);
+  assert.match(details, /Approved classification/);
+  assert.match(advisor, /Approved classification/);
+});
+
 test("hosted Object creation reuses one operation identity until the create succeeds", () => {
   const source = readFileSync(join(here, "NexoraOrganizationalObjectControls.tsx"), "utf8");
   assert.match(source, /createOperationId\.current \?\?= `obj_/);

@@ -84,16 +84,16 @@ test("one visible object keeps the single-object slot when two csvs are hidden",
     saved: {},
     remembered: {},
   });
-  assert.deepEqual(hidden.positions["org:ap"], { x: 0, y: -1.72 });
+  assert.deepEqual(hidden.positions["org:ap"], { x: 0, y: 0 });
   const revealed = stableVisibleStagePositions({
     orderedIds: ["org:ap", "csv:a", "csv:b"],
     visibleIds: ["org:ap", "csv:a", "csv:b"],
     saved: {},
     remembered: hidden.remembered,
   });
-  assert.deepEqual(revealed.positions["org:ap"], { x: 0, y: -1.72 });
-  assert.deepEqual(revealed.positions["csv:a"], { x: -2.1, y: -1.72 });
-  assert.deepEqual(revealed.positions["csv:b"], { x: 2.1, y: -1.72 });
+  assert.deepEqual(revealed.positions["org:ap"], { x: 0, y: 0 });
+  assert.deepEqual(revealed.positions["csv:a"], { x: -2.1, y: 0 });
+  assert.deepEqual(revealed.positions["csv:b"], { x: 2.1, y: 0 });
   assert.notDeepEqual(revealed.positions["csv:a"], revealed.positions["csv:b"]);
 });
 
@@ -110,9 +110,9 @@ test("a CSV imported while hidden does not reuse the previous hidden CSV slot", 
     saved: {},
     remembered: first.remembered,
   });
-  assert.deepEqual(second.positions["org:ap"], { x: 0, y: -1.72 });
-  assert.deepEqual(second.positions["csv:a"], { x: -2.1, y: -1.72 });
-  assert.deepEqual(second.positions["csv:b"], { x: 2.1, y: -1.72 });
+  assert.deepEqual(second.positions["org:ap"], { x: 0, y: 0 });
+  assert.deepEqual(second.positions["csv:a"], { x: -2.1, y: 0 });
+  assert.deepEqual(second.positions["csv:b"], { x: 2.1, y: 0 });
   const revealed = stableVisibleStagePositions({
     orderedIds: ["org:ap", "csv:a", "csv:b"],
     visibleIds: ["org:ap", "csv:a", "csv:b"],
@@ -137,7 +137,7 @@ test("duplicated automatic memory is repaired and a saved overlap is kept", () =
   });
   assert.deepEqual(repaired.positions["org:ap"], { x: 0, y: -1.72 });
   assert.deepEqual(repaired.positions["csv:a"], { x: -2.1, y: -1.72 });
-  assert.deepEqual(repaired.positions["csv:b"], { x: 2.1, y: -1.72 });
+  assert.deepEqual(repaired.positions["csv:b"], { x: 2.1, y: 0 });
   const savedOverlap = stableVisibleStagePositions({
     orderedIds: ["csv:a", "csv:b"],
     visibleIds: ["csv:a", "csv:b"],
@@ -205,6 +205,7 @@ test("solar entry does not write ring coordinates into the stage session", () =>
   assert.doesNotMatch(shell, /next\[placement\.canonicalObjectId\] = \{\s*x: placement\.position\.x/);
   assert.match(shell, /proposed: null/);
   assert.match(shell, /onRepositionDataObject=\{stageView === STAGE_PRESENTATION_VIEW/);
-  assert.match(shell, /spatialPositions: stagePositionPlan.positions/);
+  assert.match(shell, /spatialPositions: executivePresentationPositions/);
+  assert.match(shell, /stagePositionPlan.positions/);
   assert.match(shell, /hiddenDataSourceIds/);
 });

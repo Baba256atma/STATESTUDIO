@@ -10,12 +10,14 @@ import test from "node:test";
 
 import { createCanonicalObject, resetCanonicalObjectsForTests } from "../scene-org/canonicalObjectRegistry.ts";
 import {
+  getCanonicalObjectIndicatorAssignment,
   getCanonicalObjectKpiSelection,
   installHostedCanonicalObjectKpiSelections,
   listCanonicalObjectKpiSelectionRecords,
   resetCanonicalObjectKpiSelectionsForTests,
   saveCanonicalObjectKpiSelection,
 } from "../scene-org/canonicalObjectKpiSelection.ts";
+import { EMPTY_INDICATOR_ASSIGNMENT } from "../scene-org/indicatorAssignmentContract.ts";
 import {
   createDecisionGoal,
   exportDecisionDomainWorkspace,
@@ -42,6 +44,7 @@ import {
   listProblemsByLifecycle,
   resetProblemProposalsForTests,
 } from "../scene-org/problemManagement.ts";
+import { resetCausalInvestigationDomainForTests } from "../scene-org/canonicalCausalInvestigationDomain.ts";
 import { createManagerDeck } from "../deck/nexoraDeckRegistryAuthority.ts";
 import { resetDeckRegistryForTests, setDeckRegistryStorageForTests } from "../deck/nexoraDeckRegistry.ts";
 import { createManagerWorkspaceFromEntry } from "../workspace/managerWorkspaceEntry.ts";
@@ -125,6 +128,7 @@ function isolateDomain(): MemoryStorage {
   resetDecisionDomainForTests(store);
   resetDeckGoalKpiRelationshipsForTests(store);
   resetProblemProposalsForTests(store);
+  resetCausalInvestigationDomainForTests(store);
   return store;
 }
 
@@ -721,4 +725,256 @@ test("HOST-07 Problem persist waits for Hosted revision hydration", async () => 
     globalThis.fetch = originalFetch;
     resetNexoraAccountStorageForTests();
   }
+});
+
+test("FINAL-R overlapping Hosted persists wait so approved writes keep the current revision", async () => {
+  isolateDomain();
+  resetNexoraAccountStorageForTests();
+  bindNexoraAccountStorage({ deploymentMode: "hosted", userId: "dev:host06_a" });
+  const workspaceId = "ws_cccccccccccccccccccccc";
+  const originalFetch = globalThis.fetch;
+  const expectedRevisions: number[] = [];
+  let revision = 3;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "PUT") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { expectedRevision?: number };
+      expectedRevisions.push(body.expectedRevision ?? -1);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (body.expectedRevision !== revision) {
+        return new Response(JSON.stringify({ error: "stale_revision" }), { status: 409 });
+      }
+      revision += 1;
+      return new Response(JSON.stringify({
+        ...emptyHostedBusinessSnapshot(workspaceId),
+        revision,
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      ...emptyHostedBusinessSnapshot(workspaceId),
+      revision,
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const hydrated = await hydrateHostedBusinessManagement({ workspaceId, generation: nexoraAccountStorageGeneration() });
+    assert.equal(hydrated, "installed");
+    const [first, second] = await Promise.all([
+      persistHostedBusinessIfRequired(workspaceId),
+      persistHostedBusinessIfRequired(workspaceId),
+    ]);
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.deepEqual(expectedRevisions, [3, 4]);
+    assert.equal(revision, 5);
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetNexoraAccountStorageForTests();
+  }
+});
+
+test("IND-01 hosted classification persists independently and legacy records stay unclassified", async () => {
+  await withDatabase(async () => {
+    await applyHostedManagementSchema();
+    const company = await createHostedWorkspace({ principal: userA, name: "IND-01 Hosted", kind: "BUSINESS" });
+    assert.equal(company.ok, true);
+    if (!company.ok) return;
+    const workspaceId = company.value.workspaceId;
+    const delivery = "kpi.shipping.on-time-rate";
+    const goalA = {
+      goalId: `goal:${workspaceId}:1`,
+      workspaceId,
+      deckId: "deck-production",
+      name: "Improve On-Time Delivery Performance.",
+      description: "",
+      lifecycleStatus: "ACTIVE" as const,
+      provenance: "MANAGER_DEFINED" as const,
+      targetValue: "95",
+      measurementUnit: "%",
+      timeHorizon: "2026-12",
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    };
+    const goalB = { ...goalA, goalId: `goal:${workspaceId}:2`, name: "Report Monthly Delivery Results." };
+    const saved = await replaceHostedBusinessSnapshot(workspaceId, {
+      expectedRevision: 0,
+      kpiSelections: [{
+        workspaceId,
+        canonicalObjectId: "obj-production",
+        kpiIds: [delivery],
+        continuity: { [delivery]: { generation: 1, withdrawals: 0 } },
+        assignments: {
+          [delivery]: { ...EMPTY_INDICATOR_ASSIGNMENT, classification: "PI", criticality: "MEDIUM" },
+        },
+      }],
+      decisionDomain: {
+        nextGoal: 3,
+        nextScenario: 1,
+        nextDecision: 1,
+        nextPlan: 1,
+        nextRelationship: 1,
+        goals: [goalA, goalB],
+        scenarios: [],
+        decisions: [],
+        plans: [],
+        relationships: [],
+        handoffReceipts: [],
+      },
+      goalRelationships: [
+        {
+          relationshipId: `dgkr:${workspaceId}:1`,
+          workspaceId,
+          deckId: "deck-production",
+          goalId: goalA.goalId,
+          canonicalObjectId: "obj-production",
+          kpiId: delivery,
+          reason: "Measures delivery performance.",
+          createdAt: goalA.createdAt,
+          updatedAt: goalA.updatedAt,
+          assignment: { ...EMPTY_INDICATOR_ASSIGNMENT, classification: "KPI", criticality: "HIGH", target: 95, desiredDirection: "HIGHER", evaluationFrequency: "WEEKLY" },
+        },
+        {
+          relationshipId: `dgkr:${workspaceId}:2`,
+          workspaceId,
+          deckId: "deck-production",
+          goalId: goalB.goalId,
+          canonicalObjectId: "obj-production",
+          kpiId: delivery,
+          reason: "Reports monthly delivery results.",
+          createdAt: goalB.createdAt,
+          updatedAt: goalB.updatedAt,
+          assignment: { ...EMPTY_INDICATOR_ASSIGNMENT, classification: "RI", evaluationFrequency: "MONTHLY" },
+        },
+      ],
+      problems: emptyHostedBusinessSnapshot(workspaceId).problems,
+    });
+    const restored = await readHostedBusinessSnapshot(workspaceId);
+    assert.equal(saved.revision, 1);
+    assert.equal((restored.kpiSelections[0]?.assignments as { [key: string]: { classification: string } })[delivery].classification, "PI");
+    assert.equal((restored.goalRelationships[0]?.assignment as { classification: string }).classification, "KPI");
+    assert.equal((restored.goalRelationships[1]?.assignment as { classification: string }).classification, "RI");
+
+    isolateDomain();
+    assert.equal(installHostedCanonicalObjectKpiSelections({ workspaceId, selections: restored.kpiSelections }).ok, true);
+    assert.equal(getCanonicalObjectIndicatorAssignment(workspaceId, "obj-production", delivery)?.classification, "PI");
+    assert.equal(installHostedDeckGoalKpiRelationships({ workspaceId, relationships: restored.goalRelationships }).ok, true);
+    assert.equal(listStoredDeckGoalKpiRelationships(workspaceId)[0]?.assignment.classification, "KPI");
+    assert.equal(listStoredDeckGoalKpiRelationships(workspaceId)[1]?.assignment.classification, "RI");
+
+    const legacy = await replaceHostedBusinessSnapshot(workspaceId, {
+      expectedRevision: restored.revision,
+      kpiSelections: [{
+        workspaceId,
+        canonicalObjectId: "obj-production",
+        kpiIds: [delivery],
+        continuity: { [delivery]: { generation: 1, withdrawals: 0 } },
+      }],
+      decisionDomain: restored.decisionDomain,
+      goalRelationships: [{
+        relationshipId: `dgkr:${workspaceId}:1`,
+        workspaceId,
+        deckId: "deck-production",
+        goalId: goalA.goalId,
+        canonicalObjectId: "obj-production",
+        kpiId: delivery,
+        reason: "Legacy link.",
+        createdAt: goalA.createdAt,
+        updatedAt: goalA.updatedAt,
+      }],
+      problems: restored.problems,
+    });
+    const legacyRestored = await readHostedBusinessSnapshot(workspaceId);
+    assert.equal(legacy.revision, 2);
+    assert.equal((legacyRestored.goalRelationships[0]?.assignment as { classification: string | null }).classification, null);
+  });
+});
+
+test("MGT-02 hosted investigation problem links persist and legacy snapshots stay readable", async () => {
+  await withDatabase(async () => {
+    await applyHostedManagementSchema();
+    const company = await createHostedWorkspace({ principal: userA, name: "MGT-02 Hosted", kind: "BUSINESS" });
+    assert.equal(company.ok, true);
+    if (!company.ok) return;
+    const workspaceId = company.value.workspaceId;
+    const investigationId = `cause:${encodeURIComponent(workspaceId)}:1`;
+    const saved = await replaceHostedBusinessSnapshot(workspaceId, {
+      expectedRevision: 0,
+      kpiSelections: [],
+      decisionDomain: emptyHostedBusinessSnapshot(workspaceId).decisionDomain,
+      goalRelationships: [],
+      problems: {
+        next: 2,
+        nextLink: 1,
+        problems: [{
+          schemaVersion: 1,
+          problemId: `prb_${workspaceId}_1`,
+          workspaceId,
+          deckId: "deck-production",
+          title: "Delivery",
+          statement: "Delivery performance below the approved target.",
+          description: null,
+          source: "MANAGER_REPORTED",
+          status: "CONFIRMED",
+          evidenceStatus: "MISSING",
+          detectedAt: null,
+          confirmedAt: "2026-12-29T00:00:00.000Z",
+          confirmedByLabel: null,
+          ownerLabel: null,
+          severity: null,
+          urgency: null,
+          closureReason: null,
+          dismissalReason: null,
+          reopenReason: null,
+          dismissedAt: null,
+          closedAt: null,
+          reopenedAt: null,
+          outcomeVerified: false,
+          revision: 2,
+          lifecycle: [],
+          links: { objects: [], kpiContexts: [], goals: [], keyResults: [], evidence: [], investigations: [investigationId], scenarios: [], decisions: [] },
+          createdAt: "2026-12-29T00:00:00.000Z",
+          updatedAt: "2026-12-29T00:00:00.000Z",
+        }],
+        operations: {},
+      },
+      investigations: {
+        nextInvestigation: 2,
+        nextObservation: 1,
+        nextHypothesis: 1,
+        nextReview: 1,
+        investigations: [{
+          investigationId,
+          workspaceId,
+          deckId: "deck-production",
+          title: "Delivery investigation",
+          problemStatement: "Delivery performance below the approved target.",
+          problemId: `prb_${workspaceId}_1`,
+          lifecycleStatus: "DRAFT",
+          provenance: "MANAGER_DECLARED",
+          createdAt: "2026-12-29T00:00:00.000Z",
+          updatedAt: "2026-12-29T00:00:00.000Z",
+        }],
+        observations: [],
+        hypotheses: [],
+        reviews: [],
+      },
+    });
+    const restored = await readHostedBusinessSnapshot(workspaceId);
+    assert.equal(saved.revision, 1);
+    assert.equal((restored.investigations.investigations[0] as { problemId: string }).problemId, `prb_${workspaceId}_1`);
+    const other = await createHostedWorkspace({ principal: userB, name: "MGT-02 Other", kind: "BUSINESS" });
+    assert.equal(other.ok, true);
+    if (!other.ok) return;
+    assert.equal((await authorizeNexoraWorkspace({ principal: userB, workspaceId })).outcome, "NOT_AUTHORIZED");
+
+    const omitted = await replaceHostedBusinessSnapshot(workspaceId, {
+      expectedRevision: restored.revision,
+      kpiSelections: [],
+      decisionDomain: restored.decisionDomain,
+      goalRelationships: [],
+      problems: { ...restored.problems, next: restored.problems.next },
+    });
+    const omittedRestored = await readHostedBusinessSnapshot(workspaceId);
+    assert.equal(omitted.revision, restored.revision);
+    assert.equal(omittedRestored.investigations.investigations.length, 1);
+    assert.equal((omittedRestored.investigations.investigations[0] as { problemId: string }).problemId, `prb_${workspaceId}_1`);
+  });
 });

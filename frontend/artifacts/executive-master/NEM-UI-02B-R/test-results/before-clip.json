@@ -1,0 +1,28 @@
+{
+  "deckText": "DeckFinance▾",
+  "menuBox": {
+    "x": 718.515625,
+    "y": 62.28125,
+    "width": 288,
+    "height": 296.359375
+  },
+  "optionBox": {
+    "x": 725.90625,
+    "y": 69.671875,
+    "width": 273.21875,
+    "height": 29.1875
+  },
+  "header": {
+    "x": 0,
+    "y": 0,
+    "width": 1600,
+    "height": 76
+  },
+  "workflow": {
+    "x": 0,
+    "y": 76,
+    "width": 1600,
+    "height": 52
+  },
+  "hit": "BUTTON:nexora-workflow-advisor"
+}

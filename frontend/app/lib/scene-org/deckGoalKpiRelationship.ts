@@ -11,6 +11,11 @@ import { isProtectedDemoWorkspaceId } from "../workspace/workspaceRegistryContra
 import { listDecisionGoals } from "./canonicalDecisionDomain.ts";
 import { getCanonicalObjectKpiSelection } from "./canonicalObjectKpiSelection.ts";
 import { getCanonicalObject } from "./canonicalObjectRegistry.ts";
+import {
+  EMPTY_INDICATOR_ASSIGNMENT,
+  parseIndicatorAssignment,
+  type IndicatorManagementAssignment,
+} from "./indicatorAssignmentContract.ts";
 
 export const DECK_GOAL_KPI_RELATIONSHIP_STORAGE_KEY = "nexora.deckGoalKpiRelationship.v1" as const;
 const RELATIONSHIP_IDENTITY = "nexora.deck-goal-kpi-relationship" as const;
@@ -26,6 +31,7 @@ export type DeckGoalKpiRelationship = Readonly<{
   reason: string;
   createdAt: string;
   updatedAt: string;
+  assignment: IndicatorManagementAssignment;
 }>;
 
 export type DeckGoalKpiRelationshipFailure =
@@ -103,6 +109,8 @@ function parseRelationship(value: unknown, workspaceId: string): DeckGoalKpiRela
   if (typeof value.canonicalObjectId !== "string" || typeof value.kpiId !== "string" || typeof value.reason !== "string") return null;
   if (typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") return null;
   if (value.reason.trim().length === 0 || value.reason.length > 500) return null;
+  const assignment = parseIndicatorAssignment(value.assignment);
+  if (!assignment) return null;
   return Object.freeze({
     relationshipId: value.relationshipId,
     workspaceId,
@@ -113,6 +121,7 @@ function parseRelationship(value: unknown, workspaceId: string): DeckGoalKpiRela
     reason: value.reason,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
+    assignment,
   });
 }
 
@@ -191,7 +200,7 @@ export function listStoredDeckGoalKpiRelationships(workspaceId: string): readonl
 
 export function installHostedDeckGoalKpiRelationships(input: {
   readonly workspaceId: string;
-  readonly relationships: readonly DeckGoalKpiRelationship[];
+  readonly relationships: readonly unknown[];
 }): { ok: true } | { ok: false; reason: DeckGoalKpiRelationshipFailure } {
   const workspaceId = input.workspaceId.trim();
   if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
@@ -250,6 +259,7 @@ export function approveDeckGoalKpiRelationship(input: {
   readonly canonicalObjectId: string;
   readonly kpiId: string;
   readonly reason: string;
+  readonly assignment?: IndicatorManagementAssignment;
   readonly now?: string;
 }): { ok: true; value: DeckGoalKpiRelationship } | { ok: false; reason: DeckGoalKpiRelationshipFailure } {
   const coordination = requireWorkspaceMutationCoordination();
@@ -294,6 +304,8 @@ export function approveDeckGoalKpiRelationship(input: {
   }
   const existing = storedRelationships(workspaceId).find((entry) => sameLink(entry, { deckId, goalId, canonicalObjectId, kpiId }));
   if (existing) return { ok: true, value: existing };
+  const assignment = parseIndicatorAssignment(input.assignment ?? EMPTY_INDICATOR_ASSIGNMENT);
+  if (!assignment) return { ok: false, reason: "invalid-attribute" };
   const stamp = input.now ?? new Date().toISOString();
   const relationship: DeckGoalKpiRelationship = Object.freeze({
     relationshipId: `dgkr:${encodeURIComponent(workspaceId)}:${storedRelationships(workspaceId).length + 1}`,
@@ -305,6 +317,7 @@ export function approveDeckGoalKpiRelationship(input: {
     reason,
     createdAt: stamp,
     updatedAt: stamp,
+    assignment,
   });
   const next = Object.freeze({
     identity: RELATIONSHIP_IDENTITY,
@@ -326,6 +339,63 @@ export function approveDeckGoalKpiRelationship(input: {
   authority = "ready";
   notify();
   return { ok: true, value: relationship };
+}
+
+export function updateDeckGoalKpiAssignment(input: {
+  readonly workspaceId: string;
+  readonly deckId: string;
+  readonly goalId: string;
+  readonly canonicalObjectId: string;
+  readonly kpiId: string;
+  readonly assignment: IndicatorManagementAssignment;
+  readonly now?: string;
+}): { ok: true; value: DeckGoalKpiRelationship } | { ok: false; reason: DeckGoalKpiRelationshipFailure } {
+  const coordination = requireWorkspaceMutationCoordination();
+  if (coordination) return { ok: false, reason: coordination };
+  const workspaceId = input.workspaceId.trim();
+  if (workspaceId.length === 0) return { ok: false, reason: "invalid-workspace" };
+  if (isProtectedDemoWorkspaceId(workspaceId)) return { ok: false, reason: "protected-workspace" };
+  const verdict = evaluateWorkspaceAuthority(workspaceId);
+  if (!verdict.ok) return { ok: false, reason: verdict.reason as DeckGoalKpiRelationshipFailure };
+  if (workspaceMutationsBlocked(workspaceId)) return { ok: false, reason: "deletion-in-progress" };
+  const assignment = parseIndicatorAssignment(input.assignment);
+  if (!assignment) return { ok: false, reason: "invalid-attribute" };
+  refresh();
+  if (authority === "corrupt" || authority === "unsupported-version") {
+    return { ok: false, reason: authority === "corrupt" ? "corrupt" : "unsupported-version" };
+  }
+  const current = storage();
+  if (!current) return { ok: false, reason: "storage-unavailable" };
+  const raw = current.getItem(DECK_GOAL_KPI_RELATIONSHIP_STORAGE_KEY);
+  if (raw !== baseRaw) {
+    hydrated = false;
+    hydrate();
+    return { ok: false, reason: "revision-conflict" };
+  }
+  const existing = storedRelationships(workspaceId).find((entry) => sameLink(entry, input));
+  if (!existing || !activeReason(existing)) return { ok: false, reason: "kpi-not-approved" };
+  const stamp = input.now ?? new Date().toISOString();
+  const updated: DeckGoalKpiRelationship = Object.freeze({ ...existing, assignment, updatedAt: stamp });
+  const next = Object.freeze({
+    identity: RELATIONSHIP_IDENTITY,
+    schemaVersion: RELATIONSHIP_SCHEMA_VERSION,
+    workspaces: Object.freeze({
+      ...snapshot.workspaces,
+      [workspaceId]: Object.freeze(storedRelationships(workspaceId).map((entry) => entry.relationshipId === existing.relationshipId ? updated : entry)),
+    }),
+  });
+  const encoded = JSON.stringify(next);
+  try {
+    current.setItem(DECK_GOAL_KPI_RELATIONSHIP_STORAGE_KEY, encoded);
+    if (current.getItem(DECK_GOAL_KPI_RELATIONSHIP_STORAGE_KEY) !== encoded) return { ok: false, reason: "storage-failed" };
+  } catch {
+    return { ok: false, reason: "storage-failed" };
+  }
+  snapshot = next;
+  baseRaw = encoded;
+  authority = "ready";
+  notify();
+  return { ok: true, value: updated };
 }
 
 export function resetDeckGoalKpiRelationshipsForTests(nextStorage?: Storage | null): void {

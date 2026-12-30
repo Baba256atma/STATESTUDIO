@@ -1,0 +1,180 @@
+{
+  "results": [
+    {
+      "id": "B01",
+      "ok": true,
+      "detail": "visible=true hit=self height=354 above=false"
+    },
+    {
+      "id": "B27",
+      "ok": true,
+      "detail": "dayDeck=true h=354"
+    },
+    {
+      "id": "B02",
+      "ok": true,
+      "detail": "company=true hit=H2:My Workspaces"
+    },
+    {
+      "id": "B03",
+      "ok": true,
+      "detail": "period=true"
+    },
+    {
+      "id": "B04",
+      "ok": true,
+      "detail": "more=true"
+    },
+    {
+      "id": "B05",
+      "ok": true,
+      "detail": "new=true h=344"
+    },
+    {
+      "id": "B06",
+      "ok": true,
+      "detail": "options=8"
+    },
+    {
+      "id": "B13",
+      "ok": true,
+      "detail": "staleDetails=false"
+    },
+    {
+      "id": "B15",
+      "ok": true,
+      "detail": "details=Select an Object, KPI, or Problem to review its details."
+    },
+    {
+      "id": "B16",
+      "ok": true,
+      "detail": "kpiRetained=false"
+    },
+    {
+      "id": "B14",
+      "ok": true,
+      "detail": "deck=Executive"
+    },
+    {
+      "id": "B17",
+      "ok": true,
+      "detail": "advisorHasStaleClaim=false"
+    },
+    {
+      "id": "B25",
+      "ok": true,
+      "detail": "advisor=NEXORA ADVISOR\n\nMaximize\n◀ COLLAPSE\nAdvisor\nDetails\nEvidence\n\nActive context\n\nExecutive Overview\n\nExecutive Overview\n\nSe"
+    },
+    {
+      "id": "B18",
+      "ok": true,
+      "detail": "open=true data=true overview=false nav=page"
+    },
+    {
+      "id": "B19",
+      "ok": true,
+      "detail": "workflow data"
+    },
+    {
+      "id": "B20",
+      "ok": true,
+      "detail": "objects panel"
+    },
+    {
+      "id": "B21",
+      "ok": true,
+      "detail": "goals=true decisionForm=false explorer=false"
+    },
+    {
+      "id": "B22",
+      "ok": true,
+      "detail": "goalVisible=1"
+    },
+    {
+      "id": "B23",
+      "ok": true,
+      "detail": "drawer=true close=true"
+    },
+    {
+      "id": "B24",
+      "ok": true,
+      "detail": "problem active"
+    },
+    {
+      "id": "B26",
+      "ok": true,
+      "detail": "cards=2 duplicateCards=0"
+    },
+    {
+      "id": "B10",
+      "ok": true,
+      "detail": "escape closed deck menu"
+    },
+    {
+      "id": "B11",
+      "ok": true,
+      "detail": "outside click closed"
+    },
+    {
+      "id": "B33",
+      "ok": true,
+      "detail": "laptop h=354"
+    },
+    {
+      "id": "B34",
+      "ok": true,
+      "detail": "deckAfterTheme=Finance"
+    },
+    {
+      "id": "B28",
+      "ok": true,
+      "detail": "night dropdowns captured in B01"
+    },
+    {
+      "id": "B29",
+      "ok": true,
+      "detail": "prompted=true deck=Finance"
+    },
+    {
+      "id": "B30",
+      "ok": true,
+      "detail": "cancelDeck=Finance prompted=true"
+    },
+    {
+      "id": "B31",
+      "ok": true,
+      "detail": "isolated=true"
+    },
+    {
+      "id": "B32",
+      "ok": true,
+      "detail": "company=UI02BR Hosted my28ltwk restoredObjects=4 deck=Finance"
+    },
+    {
+      "id": "B35",
+      "ok": true,
+      "detail": "pageErrors=0"
+    },
+    {
+      "id": "B07",
+      "ok": true,
+      "detail": "options=21 h=420"
+    },
+    {
+      "id": "B12",
+      "ok": true,
+      "detail": "search reaches last deck"
+    },
+    {
+      "id": "B08",
+      "ok": true,
+      "detail": "options=52"
+    },
+    {
+      "id": "B09",
+      "ok": true,
+      "detail": "long name selected via create"
+    }
+  ],
+  "pageErrors": []
+}

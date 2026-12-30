@@ -53,6 +53,7 @@ export type NexoFamilyMethodId =
   | "descriptive"
   | "production-attainment"
   | "defect-pareto"
+  | "late-delivery-pareto"
   | "cost-trend"
   | "revenue-growth"
   | "budget-variance"
@@ -149,6 +150,8 @@ export function selectNexoFamilyAnalyticalMethod(utterance: string): NexoFamilyM
   if (/\b(?:which|what) products?\b/.test(query) && /\bdefect/.test(query)) hits.push("defect-pareto");
   if (/\b(?:responsible for|largest contributors?|most)\b/.test(query) && /\bdefect/.test(query)) hits.push("defect-pareto");
   if (/\b(?:which|what) products?\b/.test(query) && /\b(?:shortfall|shortage)\b/.test(query)) hits.push("product-shortfall");
+  if (/\b(?:which|what) (?:products?|operational categor(?:y|ies))\b/.test(query) && /\blate deliver/.test(query)) hits.push("late-delivery-pareto");
+  if (/\bcontribut\w*(?:\s+most)?\b/.test(query) && /\blate deliver/.test(query)) hits.push("late-delivery-pareto");
   if (/\b(?:meeting|meet|attain|attainment|achiev)/.test(query) && /\b(?:production )?plan\b/.test(query)) hits.push("production-attainment");
   if (/\bproduction performance\b|\bhow (?:is|are) (?:we|production) (?:doing|performing)\b/.test(query)) hits.push("production-attainment");
   if (/\bcompare\b/.test(query) && /\bactual\b/.test(query) && /\bplanned\b/.test(query) && /\bproduction\b/.test(query)) hits.push("production-attainment");
@@ -184,7 +187,7 @@ export function selectNexoFamilyAnalyticalMethod(utterance: string): NexoFamilyM
 }
 
 export function nexoFamilyMethodSelectionReason(methodId: NexoFamilyMethodId): string {
-  if (methodId === "defect-pareto" || methodId === "product-shortfall" || methodId === "department-cost") {
+  if (methodId === "defect-pareto" || methodId === "late-delivery-pareto" || methodId === "product-shortfall" || methodId === "department-cost") {
     return "A contribution ranking is appropriate because the question asks where the largest share sits.";
   }
   if (methodId === "production-attainment" || methodId === "production-variance" || methodId === "schedule-variance" || methodId === "budget-variance") {
@@ -402,7 +405,7 @@ function inferMethodFromEvidence(imported: NonNullable<ReturnType<typeof getCsvR
 }
 
 function capabilityFor(methodId: NexoFamilyMethodId): string {
-  if (methodId === "defect-pareto" || methodId === "product-shortfall" || methodId === "department-cost") return "NexoPareto";
+  if (methodId === "defect-pareto" || methodId === "late-delivery-pareto" || methodId === "product-shortfall" || methodId === "department-cost") return "NexoPareto";
   if (methodId === "cost-trend" || methodId === "production-trend" || methodId === "cost-by-date" || methodId === "forecast" || methodId === "anomaly" || methodId === "kpi-trend" || methodId === "control-chart") return "NexoTime";
   if (methodId === "relationship") return "NexoBubble";
   return "NexoBars";
@@ -640,6 +643,63 @@ export function executeNexoFamilyAnalyticalPath(input: Readonly<{
       nextInvestigation: "Ask a supported comparison, ranking, or trend question. Scenario Studio remains a later Decision workflow.",
       visualization: "none",
       limitations: Object.freeze(["unsupported-scenario"]),
+    });
+  }
+
+  if (methodId === "late-delivery-pareto") {
+    const productIndex = confirmedColumn(imported, "production.product");
+    const onTimeIndex = confirmedColumn(imported, "shipping.on-time");
+    const totalIndex = confirmedColumn(imported, "shipping.total");
+    if (productIndex == null || onTimeIndex == null || totalIndex == null) {
+      return finish({
+        ...withData,
+        status: "MISSING_MEANING",
+        method: "grouped-pareto",
+        formula: "late deliveries = Total Deliveries − On-Time Deliveries",
+        interpretation: "Late-delivery contribution needs confirmed Product, On-Time Deliveries, and Total Deliveries.",
+        nextInvestigation: "Confirm those Dataset meanings.",
+        visualization: "none",
+        limitations: Object.freeze(["missing-meaning"]),
+      });
+    }
+    const totals = new Map<string, number>();
+    for (const record of imported.prepared.parse.records) {
+      const group = String(record.values[productIndex] ?? "").trim();
+      const onTime = parseAnalyticalNumber(record.values[onTimeIndex]);
+      const total = parseAnalyticalNumber(record.values[totalIndex]);
+      if (!group || onTime.status !== "known" || total.status !== "known") continue;
+      const late = total.value - onTime.value;
+      if (late < 0) continue;
+      totals.set(group, (totals.get(group) ?? 0) + late);
+    }
+    const observations = [...totals.entries()].map(([group, value], index) => ({ group, value, recordId: String(index + 1) }));
+    const pareto = calculateNexoPareto({
+      dimensionTargetId: "production.product",
+      dimensionLabel: "Product",
+      measureTargetId: "shipping.late",
+      measureLabel: "Late Deliveries",
+      unit: "deliveries",
+      observations,
+    });
+    const top = pareto.groups[0];
+    return finish({
+      ...withData,
+      status: pareto.status === "calculated" ? "SUCCESS" : "INSUFFICIENT_DATA",
+      method: "grouped-pareto",
+      formula: "late deliveries by product / total late deliveries",
+      observationCount: observations.length,
+      result: top ? { status: "known", value: top.contributionPercent ?? 0 } : null,
+      interpretation: top
+        ? `${top.displayValue} contributes ${formatAnalyticalPercent(top.contributionPercent ?? 0)} of late deliveries (${top.contribution} of ${pareto.total ?? 0}). The ranking is descriptive contribution evidence, not a confirmed cause.`
+        : "No late-delivery contribution was found.",
+      nextInvestigation: top ? `Review ${top.displayValue} first.` : "Confirm the delivery evidence.",
+      visualization: "pareto",
+      limitations: pareto.limitations,
+      paretoResult: pareto,
+      chart: chartPayload("pareto", "Late delivery contribution", "Late Deliveries", {
+        unit: "deliveries",
+        points: pareto.groups.map((group) => ({ label: group.displayValue, value: group.contribution })),
+      }),
     });
   }
 

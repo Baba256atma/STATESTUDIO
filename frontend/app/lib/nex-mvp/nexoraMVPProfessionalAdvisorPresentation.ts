@@ -619,7 +619,7 @@ function resolveSituation(input: {
       ? input.advisor.observation
       : null,
     kpiSituation,
-    input.currentSubjectLabel != null && input.intelligence?.status
+    input.currentSubjectLabel != null && input.intelligence?.status && input.intelligence.status !== "stable"
       ? `${input.currentSubjectLabel} is currently ${input.intelligence.status}.`
       : null,
   ];

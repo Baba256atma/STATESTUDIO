@@ -1,0 +1,31 @@
+{
+  "origin": "http://127.0.0.1:3074",
+  "workspaceId": "ws_39nXPXkJAuDm3znGWOpI3g",
+  "results": [
+    {
+      "id": "HST-path",
+      "ok": true,
+      "detail": "management path visible=true"
+    },
+    {
+      "id": "HST-server",
+      "ok": true,
+      "detail": "{\"relationships\":[{\"relationshipId\":\"dgkr:ws_39nXPXkJAuDm3znGWOpI3g:1\",\"workspaceId\":\"ws_39nXPXkJAuDm3znGWOpI3g\",\"deckId\":\"dk_Yfyh3auiMl88QXrq\",\"goalId\":\"goal:ws_39nXPXkJAuDm3znGWOpI3g:1\",\"canonicalObjectId\":\"org:ws_39nXPXkJAuDm3znGWOpI3g:o1\",\"kpiId\":\"kpi.shipping.on-time-rate\",\"reason\":\"On-Time Delivery Rate measures on-time delivery. It relates to “Improve On-Time Delivery Performance.” and to this Object’s responsibility “meet customer delivery commitments”.\",\"createdAt\":\"2026-12-29T21:17:51.625Z\",\"updatedAt\":\"2026-12-29T21:17:51.625Z\",\"assignment\":{\"classification\":\"KPI\",\"criticality\":\"HIGH\",\"ownerLabel\":null,\"target\":95,\"threshold\":null,\"rangeMin\":null,\"rangeMax\":null,\"desiredDirection\":null,\"evaluationFrequency\":\"WEEKLY\",\"customFrequency\":null,\"classificationRationale\":null}}],\"investigations\":{\"nextInvestigation\":1,\"nextObservation\":1,\"nextHypothesis\":1,\"nextReview\":1,\"investigations\":[],\"observations\":[],\"hypotheses\":[],\"reviews\":[]}}"
+    },
+    {
+      "id": "HST-refresh",
+      "ok": true,
+      "detail": "refresh status=200"
+    },
+    {
+      "id": "HST-independent",
+      "ok": true,
+      "detail": "[{\"relationshipId\":\"dgkr:ws_39nXPXkJAuDm3znGWOpI3g:1\",\"workspaceId\":\"ws_39nXPXkJAuDm3znGWOpI3g\",\"deckId\":\"dk_Yfyh3auiMl88QXrq\",\"goalId\":\"goal:ws_39nXPXkJAuDm3znGWOpI3g:1\",\"canonicalObjectId\":\"org:ws_39nXPXkJAuDm3znGWOpI3g:o1\",\"kpiId\":\"kpi.shipping.on-time-rate\",\"reason\":\"On-Time Delivery Rate measures on-time delivery. It relates to “Improve On-Time Delivery Performance.” and to this Object’s responsibility “meet customer delivery commitments”.\",\"createdAt\":\"2026-12-29T21:17:51.625Z\",\"updatedAt\":\"2026-12-29T21:17:51.625Z\",\"assignment\":{\"classification\":\"KPI\",\"criticality\":\"HIGH\",\"ownerLabel\":null,\"target\":95,\"threshold\":null,\"rangeMin\":null,\"rangeMax\":null,\"desiredDirection\":null,\"evaluationFrequency\":\"WEEKLY\",\"customFrequency\":null,\"classificationRationale\":null}}]"
+    },
+    {
+      "id": "HST-isolation",
+      "ok": true,
+      "detail": "user B status=404"
+    }
+  ]
+}

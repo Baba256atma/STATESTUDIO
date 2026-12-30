@@ -272,19 +272,34 @@ export function NexoraStageMount({
     setTrackedParticipants(participantIds);
     setTrackedSelection(selectedDataObjectId);
     const objectIds = participantIds.length === 0 ? [] : participantIds.split("\0");
-    setCards((current) => {
-      const retained = retainStageCards(current, { scopeKey: cardScope, objectIds });
-      return selectedDataObjectId && objectIds.includes(selectedDataObjectId)
-        ? openStageCard(retained, { scopeKey: cardScope, objectId: selectedDataObjectId })
-        : retained;
-    });
+    setCards((current) => retainStageCards(current, { scopeKey: cardScope, objectIds }));
   } else if (selectedDataObjectId !== trackedSelection) {
     setTrackedSelection(selectedDataObjectId);
-    if (selectedDataObjectId && participantIds.split("\0").includes(selectedDataObjectId)) {
-      setCards((current) => openStageCard(current, { scopeKey: cardScope, objectId: selectedDataObjectId }));
-    }
+    setCards((current) => current.map((card) => (
+      card.open && card.objectId !== selectedDataObjectId
+        ? Object.freeze({ ...card, open: false })
+        : card
+    )));
   }
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setCards((current) => current.map((card) => (
+        card.open ? Object.freeze({ ...card, open: false }) : card
+      )));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const selectDataObject = (dataObjectId: string) => {
+    onSelectDataObject(dataObjectId);
+    setCards((current) => current.map((card) => (
+      card.open && card.objectId !== dataObjectId
+        ? Object.freeze({ ...card, open: false })
+        : card
+    )));
+  };
+  const inspectDataObject = (dataObjectId: string) => {
     onSelectDataObject(dataObjectId);
     setCards((current) => openStageCard(current, { scopeKey: cardScope, objectId: dataObjectId }));
   };
@@ -498,6 +513,38 @@ export function NexoraStageMount({
         backGuidedAttentionCue={backGuidedAttentionCue}
         menuSlots={menuSlots}
       />
+      {selectedDataObjectId ? (
+        <div
+          data-testid="nexora-stage-object-actions"
+          style={{
+            position: "absolute",
+            left: 12,
+            bottom: 12,
+            zIndex: 4,
+            display: "flex",
+            gap: "0.35rem",
+            pointerEvents: "auto",
+          }}
+        >
+          <button
+            type="button"
+            data-testid="nexora-stage-action-details"
+            onClick={() => inspectDataObject(selectedDataObjectId)}
+            style={{
+              border: "1px solid var(--nx-border)",
+              borderRadius: "0.35rem",
+              background: "var(--nx-bg-hud)",
+              color: "var(--nx-text)",
+              font: "inherit",
+              fontSize: "0.78rem",
+              padding: "0.3rem 0.55rem",
+              cursor: "pointer",
+            }}
+          >
+            View Details
+          </button>
+        </div>
+      ) : null}
       <div
         data-testid="nexora-stage-card-layer"
         style={{ position: "absolute", inset: 0, pointerEvents: "none" }}

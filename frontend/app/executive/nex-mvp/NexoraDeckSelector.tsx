@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { NexoraExecutiveOverlayMenu } from "./overlay/NexoraExecutiveOverlayMenu";
 
 import { createDeckWithOptionalGoal } from "@/app/lib/deck/createDeckWithOptionalGoal";
 import {
@@ -48,10 +49,14 @@ export function NexoraDeckSelector({
   useSyncExternalStore(subscribeDeckDatasetReferences, () => getDeckDatasetReferenceSnapshot().references.length, () => 0);
   const eligible = managerDeckWorkspaceEligible(workspaceId);
   const [open, setOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [seenOpenRequest, setSeenOpenRequest] = useState(openRequest);
   if (openRequest !== seenOpenRequest) {
     setSeenOpenRequest(openRequest);
-    if (openRequest > 0) setOpen(true);
+    if (openRequest > 0) {
+      setOpen(true);
+      setManageOpen(true);
+    }
   }
   const [draftName, setDraftName] = useState("");
   const [draftGoal, setDraftGoal] = useState("");
@@ -71,6 +76,8 @@ export function NexoraDeckSelector({
   const menuId = useId();
   const nameId = useId();
   const goalId = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState("");
   useEffect(() => {
     draftDirty.current = editDescription !== savedDescription;
     if (!draftDirty.current) draftDeckKey.current = "";
@@ -103,6 +110,11 @@ export function NexoraDeckSelector({
   const active = decks.find((deck) => deck.deckId === registry.workspaces[workspaceId]?.activeDeckId) ?? decks.find((deck) => deck.deckId === NEXORA_EXECUTIVE_DECK_ID) ?? null;
   const archived = decks.filter((deck) => deck.status === "ARCHIVED");
   const activeDecks = decks.filter((deck) => deck.status === "ACTIVE");
+  const visibleDecks = activeDecks.filter((deck) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return deck.name.toLowerCase().includes(needle) || deck.deckId.toLowerCase().includes(needle);
+  });
 
   const run = (action: () => { ok: boolean }) => {
     void coordinateWorkspaceMutation({ workspaceId }, () => {
@@ -120,6 +132,7 @@ export function NexoraDeckSelector({
         </p>
       ) : null}
       <button
+        ref={buttonRef}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -128,7 +141,10 @@ export function NexoraDeckSelector({
         data-active-deck-id={active?.deckId ?? ""}
         data-active-deck-name={active?.name ?? ""}
         onClick={() => {
-          if (!open) run(() => ensureManagerExecutiveDeck(workspaceId));
+          if (!open) {
+            run(() => ensureManagerExecutiveDeck(workspaceId));
+            setManageOpen(false);
+          }
           setOpen((current) => !current);
         }}
         onKeyDown={(event) => {
@@ -140,8 +156,10 @@ export function NexoraDeckSelector({
           display: "flex",
           alignItems: "center",
           gap: "0.4rem",
+          minWidth: "9.5rem",
           maxWidth: "14rem",
           height: "2.4rem",
+          whiteSpace: "nowrap",
           border: `1px solid ${cockpit.border}`,
           background: "transparent",
           color: cockpit.text,
@@ -155,35 +173,46 @@ export function NexoraDeckSelector({
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.2">
           <path d="M1.5 4.2h4l1.2 1.4h6.8v7.2H1.5z" />
         </svg>
-        <span dir="auto" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{active?.name ?? NEXORA_EXECUTIVE_DECK_NAME}</span>
+        <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0, lineHeight: 1.1 }}>
+          <span style={{ fontSize: "0.62rem", letterSpacing: "0.08em", textTransform: "uppercase", color: cockpit.muted }}>Deck</span>
+          <span dir="auto" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{active?.name ?? NEXORA_EXECUTIVE_DECK_NAME}</span>
+        </span>
         <span aria-hidden="true" style={{ color: cockpit.muted }}>▾</span>
       </button>
-      {open ? (
-        <div
-          id={menuId}
-          role="listbox"
-          aria-label="Decks"
-          data-testid="nexora-deck-menu"
-          tabIndex={-1}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              setOpen(false);
-            }
-          }}
-          style={{
-            position: "absolute",
-            top: "calc(100% + 0.35rem)",
-            left: 0,
-            zIndex: 40,
-            width: "18rem",
-            background: cockpit.charcoal,
-            border: `1px solid ${cockpit.border}`,
-            borderRadius: "0.4rem",
-            padding: "0.4rem",
-          }}
-        >
-          {activeDecks.map((deck) => (
+      <NexoraExecutiveOverlayMenu
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setQuery("");
+        }}
+        anchorRef={buttonRef}
+        id={menuId}
+        testId="nexora-deck-menu"
+        role="listbox"
+        label="Decks"
+        width={320}
+      >
+          {activeDecks.length > 8 ? (
+            <input
+              data-testid="nexora-deck-search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search Decks"
+              aria-label="Search Decks"
+              style={{
+                width: "100%",
+                marginBottom: "0.4rem",
+                font: "inherit",
+                fontSize: "0.84rem",
+                padding: "0.4rem 0.5rem",
+                border: `1px solid ${cockpit.border}`,
+                borderRadius: "0.4rem",
+                background: "var(--nx-bg-control)",
+                color: cockpit.text,
+              }}
+            />
+          ) : null}
+          {visibleDecks.map((deck) => (
             <button
               key={deck.deckId}
               type="button"
@@ -191,7 +220,14 @@ export function NexoraDeckSelector({
               aria-selected={deck.deckId === active?.deckId}
               data-testid={`nexora-deck-option-${deck.deckId}`}
               onClick={() => {
-                const commit = () => run(() => selectManagerDeck(workspaceId, deck.deckId));
+                const commit = () => {
+                  run(() => selectManagerDeck(workspaceId, deck.deckId));
+                  setOpen(false);
+                  setQuery("");
+                  buttonRef.current?.focus();
+                };
+                setOpen(false);
+                setQuery("");
                 if (beforeDeckChange) beforeDeckChange(deck.deckId, commit);
                 else commit();
               }}
@@ -200,17 +236,39 @@ export function NexoraDeckSelector({
                 width: "100%",
                 textAlign: "left",
                 border: 0,
+                borderRadius: "0.4rem",
                 background: deck.deckId === active?.deckId ? cockpit.accentSoft : "transparent",
                 color: cockpit.text,
                 font: "inherit",
-                fontSize: "0.75rem",
-                padding: "0.35rem 0.45rem",
+                fontSize: "0.9rem",
+                padding: "0.5rem 0.6rem",
                 cursor: "pointer",
               }}
             >
               {deck.name}
             </button>
           ))}
+          <button
+            type="button"
+            data-testid="nexora-deck-manage-toggle"
+            onClick={() => setManageOpen((current) => !current)}
+            style={{
+              display: "block",
+              width: "100%",
+              marginTop: "0.35rem",
+              textAlign: "left",
+              border: 0,
+              background: "transparent",
+              color: cockpit.accent,
+              font: "inherit",
+              fontSize: "0.78rem",
+              padding: "0.4rem 0.55rem",
+              cursor: "pointer",
+            }}
+          >
+            {manageOpen ? "Hide Deck management" : "Manage Decks"}
+          </button>
+          {manageOpen ? <>
           {hosted && active ? (
             <textarea
               data-testid="nexora-deck-description-edit"
@@ -415,6 +473,7 @@ export function NexoraDeckSelector({
                   setDraftDescription("");
                   setDraftGoal("");
                   setPendingDeckId(null);
+                  setOpen(false);
                   return;
                 }
                 if (result.phase === "goal-invalid") {
@@ -455,8 +514,8 @@ export function NexoraDeckSelector({
           ) : active?.deckId === NEXORA_EXECUTIVE_DECK_ID ? (
             <p data-testid="executive-deck-workspace-view" style={{ color: cockpit.lowMuted, fontSize: "0.66rem", margin: "0.4rem 0.15rem 0.15rem" }}>Workspace view. Cross-deck references are not assigned.</p>
           ) : null}
-        </div>
-      ) : null}
+          </> : null}
+      </NexoraExecutiveOverlayMenu>
     </div>
   );
 }

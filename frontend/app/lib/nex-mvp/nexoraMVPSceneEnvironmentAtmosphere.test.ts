@@ -67,8 +67,8 @@ test("B — All five intents resolve deterministic environment presentation", ()
 
 test("C — Neutral uses deep graphite/navy", () => {
   const visual = deriveNexoraMVPSceneEnvironmentVisualState("neutral");
-  assert.equal(visual.background, "#152033");
-  assert.equal(visual.groundColor, "#223446");
+  assert.equal(visual.background, "#071426");
+  assert.equal(visual.groundColor, "#0D2038");
   assert.notEqual(visual.background, visual.groundColor);
   assert.equal(visual.objectSurfaceTreatment, "balanced");
   assert.notEqual(visual.background.toLowerCase(), "#000000");

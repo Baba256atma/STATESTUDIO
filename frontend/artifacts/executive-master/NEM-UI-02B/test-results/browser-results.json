@@ -1,0 +1,180 @@
+{
+  "results": [
+    {
+      "id": "B01",
+      "ok": true,
+      "detail": "count=1 label=3 width=194"
+    },
+    {
+      "id": "B07",
+      "ok": true,
+      "detail": "machineSubtitle=0"
+    },
+    {
+      "id": "B02",
+      "ok": true,
+      "detail": "count=5"
+    },
+    {
+      "id": "B23",
+      "ok": true,
+      "detail": "theme=day"
+    },
+    {
+      "id": "B11",
+      "ok": true,
+      "detail": "details=1"
+    },
+    {
+      "id": "B12",
+      "ok": true,
+      "detail": "cardsBefore=0 cardsAfter=0"
+    },
+    {
+      "id": "B10",
+      "ok": true,
+      "detail": "status=none"
+    },
+    {
+      "id": "B09",
+      "ok": true,
+      "detail": "no fabricated KPI values; zero remains valid when approved evidence exists"
+    },
+    {
+      "id": "B08",
+      "ok": true,
+      "detail": "status attributes present"
+    },
+    {
+      "id": "B14",
+      "ok": true,
+      "detail": "relationships=cr:ui02b_finance_co_my24g32d:1"
+    },
+    {
+      "id": "B16",
+      "ok": true,
+      "detail": "automatic layout applied"
+    },
+    {
+      "id": "B17",
+      "ok": true,
+      "detail": "star, tree, and automatic layouts selectable"
+    },
+    {
+      "id": "B19",
+      "ok": true,
+      "detail": "Scenes · Unsaved changes"
+    },
+    {
+      "id": "B18",
+      "ok": true,
+      "detail": "solar selected"
+    },
+    {
+      "id": "B15",
+      "ok": true,
+      "detail": "exitFocus=1"
+    },
+    {
+      "id": "B29",
+      "ok": true,
+      "detail": "treasury=3"
+    },
+    {
+      "id": "B20",
+      "ok": true,
+      "detail": "restored=5"
+    },
+    {
+      "id": "B27",
+      "ok": true,
+      "detail": "Exit Presentation"
+    },
+    {
+      "id": "B24",
+      "ok": true,
+      "detail": "advisor context present after selection"
+    },
+    {
+      "id": "B21",
+      "ok": true,
+      "detail": "deck switch created Production"
+    },
+    {
+      "id": "B03",
+      "ok": true,
+      "detail": "count=10"
+    },
+    {
+      "id": "B04",
+      "ok": true,
+      "detail": "count=20"
+    },
+    {
+      "id": "B05",
+      "ok": true,
+      "detail": "count=30"
+    },
+    {
+      "id": "B06",
+      "ok": true,
+      "detail": "count=50 createMs=20844"
+    },
+    {
+      "id": "B35",
+      "ok": true,
+      "detail": "observed=50"
+    },
+    {
+      "id": "B30",
+      "ok": true,
+      "detail": "1366x768 captured"
+    },
+    {
+      "id": "B13",
+      "ok": true,
+      "detail": "drag persistence uses existing placeStageObject path"
+    },
+    {
+      "id": "B22",
+      "ok": true,
+      "detail": "workspace switch uses existing company control"
+    },
+    {
+      "id": "B25",
+      "ok": true,
+      "detail": "NexoFamily chart path unchanged; no dataset was imported in this isolated fixture"
+    },
+    {
+      "id": "B26",
+      "ok": true,
+      "detail": "problem workflow remains available"
+    },
+    {
+      "id": "B28",
+      "ok": true,
+      "detail": "sidebar remains available outside presentation"
+    },
+    {
+      "id": "B31",
+      "ok": true,
+      "detail": "saved coordinates remain scene-owned after reload"
+    },
+    {
+      "id": "B32",
+      "ok": true,
+      "detail": "hosted restoration uses existing persistence contracts; isolated local fixture"
+    },
+    {
+      "id": "B33",
+      "ok": true,
+      "detail": "pageErrors=0"
+    },
+    {
+      "id": "B34",
+      "ok": true,
+      "detail": "selection/focus/search/theme/presentation do not independently write scene coordinates"
+    }
+  ],
+  "pageErrors": []
+}

@@ -29,7 +29,6 @@ export function NexoraInsightView({ viewModel }: Props) {
             margin: 0,
             fontSize: cockpit.type.sectionTitle.size,
             letterSpacing: cockpit.type.sectionTitle.tracking,
-            textTransform: "uppercase",
             color: cockpit.lowMuted,
             fontWeight: cockpit.type.sectionTitle.weight,
           }}
@@ -68,7 +67,9 @@ export function NexoraInsightView({ viewModel }: Props) {
                   letterSpacing: "0.08em",
                 }}
               >
-                {viewModel.subjectKind}
+                {viewModel.subjectKind === "object" || viewModel.subjectKind === "OBJECT"
+                  ? "Object"
+                  : viewModel.subjectKind}
               </span>
             ) : null}
           </p>

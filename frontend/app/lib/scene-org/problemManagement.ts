@@ -1744,6 +1744,46 @@ export function linkProblemEvidence(input: { workspaceId: string; deckId: string
   return oneChange({ ...input, change: { op: "link-evidence", datasetId: input.datasetId, revisionId: input.revisionId, reason: input.reason } });
 }
 
+/** Records an explicit Investigation identity on the Problem. Names are never used. */
+export function linkProblemInvestigation(input: {
+  workspaceId: string;
+  deckId: string;
+  problemId: string;
+  investigationId: string;
+  now?: string;
+}): ProblemResult<CanonicalProblem> {
+  const bounded = scope(input.workspaceId, input.deckId);
+  if (bounded) return Object.freeze({ ok: false, reason: bounded });
+  const now = input.now ?? new Date().toISOString();
+  if (!validIso(now)) return Object.freeze({ ok: false, reason: "invalid-attribute" });
+  const investigationId = input.investigationId.trim();
+  if (investigationId.length === 0) return Object.freeze({ ok: false, reason: "invalid-attribute" });
+  const prepared = prepareProblemWrite();
+  if (typeof prepared === "string") return Object.freeze({ ok: false, reason: prepared });
+  const workspaceId = input.workspaceId.trim();
+  const deckId = input.deckId.trim();
+  const bucket = snapshot.workspaces[workspaceId];
+  const problem = bucket?.problems.find((entry) => entry.problemId === input.problemId && entry.deckId === deckId);
+  if (!problem || !bucket) return Object.freeze({ ok: false, reason: "missing" });
+  if (!relationshipEditingAllowed(problem.status)) return Object.freeze({ ok: false, reason: "unsupported-lifecycle" });
+  if (problem.links.investigations.includes(investigationId)) {
+    return Object.freeze({ ok: true, replayed: true, value: cloneProblem(problem) });
+  }
+  const storedProblem = cloneProblem({
+    ...problem,
+    revision: problem.revision + 1,
+    updatedAt: now,
+    links: { ...problem.links, investigations: [...problem.links.investigations, investigationId] },
+  });
+  const next = Object.freeze({
+    ...snapshot,
+    workspaces: Object.freeze({ ...snapshot.workspaces, [workspaceId]: replaceProblem(bucket, storedProblem, bucket.nextLink) }),
+  });
+  const failure = persistSnapshot(next, prepared.current);
+  if (failure) return Object.freeze({ ok: false, reason: failure });
+  return Object.freeze({ ok: true, replayed: false, value: cloneProblem(storedProblem) });
+}
+
 export function unlinkProblemEvidence(input: { workspaceId: string; deckId: string; problemId: string; datasetId: string; revisionId: string; now?: string }): ProblemResult<ProblemRelationshipMutation> {
   return oneChange({ ...input, change: { op: "unlink-evidence", datasetId: input.datasetId, revisionId: input.revisionId } });
 }

@@ -4,8 +4,13 @@
  * decides where the painted caption sits relative to the projected body.
  */
 
+import {
+  projectExecutiveStageVisualLayout,
+  resolveExecutiveStageObjectScale,
+} from "../spatial-presentation/executiveStageObjectExperience.ts";
+
 export const STAGE_CAPTION_GAP_PX = 12 as const;
-export const STAGE_CAPTION_MESH_RADIUS = 0.42 as const;
+export const STAGE_CAPTION_MESH_RADIUS = 0.48 as const;
 
 export type StageCaptionRect = Readonly<{
   left: number;
@@ -27,16 +32,21 @@ export function dataObjectGroupScale(
   sourceType: string,
   presentationScale: number,
   organizational: boolean,
+  objectCount = 1,
+  selected = false,
 ): number {
   const family = sourceType === "csv" ? 0.86 : organizational ? 1.08 : 1;
-  return presentationScale * family;
+  const adaptive = organizational
+    ? resolveExecutiveStageObjectScale({ objectCount, selected })
+    : 1;
+  return presentationScale * family * adaptive;
 }
 
 export function estimateCaptionCssSize(primary: string, secondary: string): Readonly<{ width: number; height: number }> {
   const longest = Math.max(primary.length, secondary.length, 1);
   return Object.freeze({
     width: Math.ceil(longest * 6.7 + 18),
-    height: 44,
+    height: 52,
   });
 }
 
@@ -144,9 +154,9 @@ export function layoutStageCaptions(input: Readonly<{
   return Object.freeze(placed);
 }
 
-const STAGE_ROW_Y = -1.72;
+const STAGE_ROW_Y = 0;
 const STAGE_ROW_SPACING = 2.1;
-const STAGE_SLOT_CLEARANCE = 1.6;
+const STAGE_SLOT_CLEARANCE = 1.85;
 const DUPLICATE_SLOT_EPSILON = 0.05;
 
 type StagePoint = { x: number; y: number };
@@ -165,11 +175,11 @@ function rowPositions(
 ): readonly { id: string; x: number; y: number }[] {
   if (ids.length === 0) return [];
   if (occupied.length === 0) {
-    const spacing = Math.min(STAGE_ROW_SPACING, ids.length <= 1 ? STAGE_ROW_SPACING : 5.4 / (ids.length - 1));
-    return ids.map((id, index) => ({
+    const layout = projectExecutiveStageVisualLayout({ objectIds: ids, layout: "automatic" });
+    return ids.map((id) => ({
       id,
-      x: Math.max(-2.7, Math.min(2.7, (index - (ids.length - 1) / 2) * spacing)),
-      y: STAGE_ROW_Y,
+      x: layout[id]?.x ?? 0,
+      y: layout[id]?.y ?? STAGE_ROW_Y,
     }));
   }
   const taken = occupied.map((point) => ({ x: point.x, y: point.y }));

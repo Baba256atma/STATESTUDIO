@@ -61,8 +61,8 @@ export default async function ExecutivePage({
           height: "100vh",
           minHeight: "100vh",
           display: "flex",
-          background: "#0a0e14",
-          color: "#e8eef6",
+          background: "var(--nx-bg-app)",
+          color: "var(--nx-text)",
           fontFamily: '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif',
         }}
       >
@@ -90,8 +90,8 @@ export default async function ExecutivePage({
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        background: "#0a0e14",
-        color: "#e8eef6",
+        background: "var(--nx-bg-app)",
+        color: "var(--nx-text)",
         fontFamily:
           '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif',
       }}

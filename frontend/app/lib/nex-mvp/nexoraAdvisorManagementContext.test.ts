@@ -281,6 +281,30 @@ test("B03 multiple approved indicators stay distinct and suggestions stay unappr
   assert.equal(formatAdvisorObservation(null, "%"), "Unknown");
 });
 
+test("IND-01 Goal Advisor summary uses the selected Goal classification", () => {
+  const subject = projectAdvisorManagementSubject(surface({
+    navigation: "goals",
+    goal: { id: "goal-a", name: "Improve On-Time Delivery Performance.", description: "", status: "ACTIVE", deckId: "deck-a" },
+    goalBrief: {
+      indicators: [indicator({
+        kpiId: "kpi.shipping.on-time-rate",
+        name: "On-Time Delivery Rate",
+        value: 80,
+        unit: "%",
+        approvedClassification: "KPI",
+        suggestedClassification: "KPI",
+        classificationRationale: "Goal A rationale.",
+        performanceStatus: "OUTSIDE_TARGET",
+      })],
+      keyResults: [],
+    },
+  }));
+  assert.match(subject?.summary ?? "", /Approved classification KPI/);
+  assert.match(subject?.summary ?? "", /Goal A rationale/);
+  assert.match(subject?.summary ?? "", /outside target/);
+  assert.doesNotMatch(subject?.summary ?? "", /Approved classification RI/);
+});
+
 test("problem links stay on the selected problem", () => {
   const subject = projectAdvisorManagementSubject({
     kind: "problem",

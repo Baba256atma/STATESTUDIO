@@ -1,0 +1,90 @@
+{
+  "origin": "http://127.0.0.1:3075",
+  "results": [
+    {
+      "id": "J-workflow",
+      "ok": true,
+      "detail": "analyze=1"
+    },
+    {
+      "id": "nav-data-left",
+      "ok": true,
+      "detail": "Data remains on left navigation"
+    },
+    {
+      "id": "context-bar",
+      "ok": true,
+      "detail": "context bar visible"
+    },
+    {
+      "id": "B-object",
+      "ok": true,
+      "detail": "Selected subject: Production"
+    },
+    {
+      "id": "B-switch",
+      "ok": true,
+      "detail": "Selected subject: Quality"
+    },
+    {
+      "id": "A-goal",
+      "ok": true,
+      "detail": "Selected subject: Improve On-Time Delivery Performance."
+    },
+    {
+      "id": "A-workflow-problem",
+      "ok": true,
+      "detail": "Selected subject: Improve On-Time Delivery Performance."
+    },
+    {
+      "id": "A-analyze",
+      "ok": true,
+      "detail": "analyze destination visible"
+    },
+    {
+      "id": "F-goal-a-kpi",
+      "ok": true,
+      "detail": "GOAL\n\nImprove On-Time Delivery Performance.\n\nStatus: ACTIVE\n\nKPI\n\nOn-Time Delivery Rate\n\nPerformance has not been evaluated.\n\nAdditional evidence is required to assess this KPI.\n\nApproved classification: KPI\n\nPerformance status: insufficient evidence. Performance is unknown because supporting evidence is not available.\n\nINDICATORS\n\nKRI: 0 · RI: 0 · PI: 0 · KPI: 1 · Unclassified: 0\n\nOn-Time Deliver"
+    },
+    {
+      "id": "path-visible",
+      "ok": true,
+      "detail": "path visible"
+    },
+    {
+      "id": "trace-visible",
+      "ok": true,
+      "detail": "trace visible"
+    },
+    {
+      "id": "I-evidence",
+      "ok": true,
+      "detail": "evidence section visible"
+    },
+    {
+      "id": "C-map",
+      "ok": true,
+      "detail": "management map visible"
+    },
+    {
+      "id": "G-solar",
+      "ok": true,
+      "detail": "performance solar visible"
+    },
+    {
+      "id": "G-org-solar",
+      "ok": true,
+      "detail": "organizational solar remains available"
+    },
+    {
+      "id": "H-advisor",
+      "ok": true,
+      "detail": "MANAGERWhy is On-Time Delivery Rate classified as KPI?\nNEXORAOn-Time Delivery Rate is classified as KPI for Improve On-Time Delivery Performance.. Classification rationale is not stored. This uses the contextual assignment for the selected subject. It does not reclassify the canonical indicator definition. Approved relationships are not treated as proof of cause."
+    },
+    {
+      "id": "L-refresh",
+      "ok": true,
+      "detail": "path after refresh"
+    }
+  ]
+}

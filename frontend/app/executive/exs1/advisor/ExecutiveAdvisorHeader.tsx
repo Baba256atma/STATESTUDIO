@@ -20,16 +20,20 @@ type Props = {
   readonly activePackageTabId?: string | null;
   readonly onSelectPackageTab?: (tabId: string) => void;
   readonly onClosePackageTab?: (tabId: string) => void;
+  readonly maximized?: boolean;
+  readonly onToggleMaximize?: () => void;
 };
 
-const TABS: readonly ExecutiveAdvisorTab[] = ["Assist", "Insight"];
+const TABS: readonly ExecutiveAdvisorTab[] = ["Assist", "Insight", "Evidence"];
 const TAB_LABEL: Record<ExecutiveAdvisorTab, string> = {
   Assist: "Advisor",
   Insight: "Details",
+  Evidence: "Evidence",
 };
 const TAB_ICON: Record<ExecutiveAdvisorTab, string> = {
-  Assist: "💬",
-  Insight: "📊",
+  Assist: "A",
+  Insight: "D",
+  Evidence: "E",
 };
 
 /**
@@ -45,6 +49,8 @@ export function ExecutiveAdvisorHeader({
   activePackageTabId = null,
   onSelectPackageTab,
   onClosePackageTab,
+  maximized = false,
+  onToggleMaximize,
 }: Props) {
   if (collapsed) {
     return (
@@ -168,10 +174,33 @@ export function ExecutiveAdvisorHeader({
         >
         Nexora Advisor
         </p>
-        <ExecutiveAdvisorCollapseButton
-          collapsed={collapsed}
-          onToggle={onToggleCollapse}
-        />
+        <div style={{ display: "flex", gap: "0.35rem" }}>
+          {onToggleMaximize ? (
+            <button
+              type="button"
+              data-testid="executive-advisor-maximize"
+              aria-pressed={maximized}
+              aria-label={maximized ? "Restore Advisor panel" : "Maximize Advisor panel"}
+              onClick={onToggleMaximize}
+              style={{
+                padding: "0.28rem 0.45rem",
+                borderRadius: cockpit.radius.sm,
+                border: `1px solid ${cockpit.border}`,
+                background: "transparent",
+                color: cockpit.muted,
+                fontSize: "0.72rem",
+                cursor: "pointer",
+                fontFamily: "inherit",
+              }}
+            >
+              {maximized ? "Restore" : "Maximize"}
+            </button>
+          ) : null}
+          <ExecutiveAdvisorCollapseButton
+            collapsed={collapsed}
+            onToggle={onToggleCollapse}
+          />
+        </div>
       </div>
 
       <div

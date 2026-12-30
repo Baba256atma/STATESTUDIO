@@ -40,6 +40,7 @@ export function NexoraStageDeepZEnvironment({
   const groupRef = useRef<Group>(null);
   const pointsRef = useRef<Points>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [stageTheme, setStageTheme] = useState<"day" | "night">("night");
   const active = enabled ?? isExecutiveStageDeepZEnvironmentEnabled();
 
   useEffect(() => {
@@ -49,6 +50,15 @@ export function NexoraStageDeepZEnvironment({
     sync();
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    const read = () => {
+      setStageTheme(document.documentElement.getAttribute("data-theme") === "day" ? "day" : "night");
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
   }, []);
 
   const particleGeometry = useMemo(() => {
@@ -128,8 +138,12 @@ export function NexoraStageDeepZEnvironment({
     0.45,
   );
   const particleOpacityScale = presenceAtmosphere?.particleOpacityScale ?? 1;
-  const ringColor = new Color("#6b8cae");
-  const particleColor = new Color("#8aa4c0");
+  const day = stageTheme === "day";
+  const ringColor = new Color(day ? "#9CB6CF" : "#6b8cae");
+  const particleColor = new Color(day ? "#7A9BB8" : "#8aa4c0");
+  const farDiscColor = day ? "#E7EFF8" : "#0a1018";
+  const nearRingColor = day ? "#D7E3F0" : "#071426";
+  const radialColor = day ? "#9CB6CF" : "#5a7390";
 
   return (
     <group
@@ -151,9 +165,9 @@ export function NexoraStageDeepZEnvironment({
       >
         <circleGeometry args={[6.5, 48]} />
         <meshBasicMaterial
-          color="#0a1018"
+          color={farDiscColor}
           transparent
-          opacity={farDiscOpacity}
+          opacity={day ? Math.min(farDiscOpacity, 0.12) : farDiscOpacity}
           depthWrite={false}
           depthTest
           side={DoubleSide}
@@ -175,7 +189,7 @@ export function NexoraStageDeepZEnvironment({
           ]}
         />
         <meshBasicMaterial
-          color="#152033"
+          color={nearRingColor}
           transparent
           opacity={0.022 * convergenceBoost * ringOpacityScale}
           depthWrite={false}
@@ -213,7 +227,7 @@ export function NexoraStageDeepZEnvironment({
         raycast={() => null}
       >
         <lineBasicMaterial
-          color="#5a7390"
+          color={radialColor}
           transparent
           opacity={0.045 * convergenceBoost * ringOpacityScale}
           depthWrite={false}

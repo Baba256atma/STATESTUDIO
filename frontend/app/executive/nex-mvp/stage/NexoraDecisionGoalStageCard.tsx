@@ -103,9 +103,9 @@ export function NexoraDecisionGoalStageCard({ workspaceId, deckId, onOpenObject,
       data-deck-id={deckId}
       data-goal-id={model.goalId}
       style={{
-        flex: "0 1 16rem",
-        minWidth: "9rem",
-        maxWidth: "16rem",
+        flex: "0 1 12rem",
+        minWidth: "8rem",
+        maxWidth: "12rem",
         border: `1px solid ${cockpit.border}`,
         borderRadius: "0.35rem",
         background: cockpit.panelSoft,
@@ -145,7 +145,7 @@ export function NexoraDecisionGoalStageCard({ workspaceId, deckId, onOpenObject,
         }}
       >
         <span data-testid="nexora-decision-goal-card-title" style={{ fontSize: "0.72rem", lineHeight: 1.3 }}>{model.goalName}</span>
-        <span data-testid="nexora-decision-goal-card-summary-line" style={{ fontSize: "0.62rem", color: cockpit.muted, lineHeight: 1.3 }}>{summaryLine}</span>
+        <span data-testid="nexora-decision-goal-card-summary-line" style={{ fontSize: "0.62rem", color: cockpit.muted, lineHeight: 1.3, maxWidth: "12rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summaryLine}</span>
       </button>
       {onAskNexora ? (
         <button type="button" data-testid="nexora-decision-goal-card-analyze" onClick={() => onAskNexora("Analyze this Goal.")} style={{ marginTop: "0.25rem", font: "inherit", fontSize: "0.62rem" }}>

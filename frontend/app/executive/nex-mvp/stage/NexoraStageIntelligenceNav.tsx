@@ -4,7 +4,9 @@ import { useCallback, type KeyboardEvent } from "react";
 import {
   CAUSAL_INVESTIGATION_VIEW,
   DECISION_SOLAR_VIEW,
+  MANAGEMENT_MAP_VIEW,
   ORGANIZATIONAL_SOLAR_VIEW,
+  PERFORMANCE_SOLAR_VIEW,
   STAGE_PRESENTATION_VIEW,
   type StagePresentationView,
 } from "@/app/lib/scene-org/organizationalSolarView";
@@ -13,8 +15,10 @@ import { cockpit } from "../../exs1/shell/executiveCockpitTheme";
 const ENVIRONMENTS = [
   { view: STAGE_PRESENTATION_VIEW, testId: "nexora-stage-view-stage", label: "Stage" },
   { view: ORGANIZATIONAL_SOLAR_VIEW, testId: "nexora-stage-view-solar", label: "Solar" },
-  { view: DECISION_SOLAR_VIEW, testId: "nexora-stage-view-decision", label: "Decision Map" },
+  { view: DECISION_SOLAR_VIEW, testId: "nexora-stage-view-decision", label: "Decision" },
   { view: CAUSAL_INVESTIGATION_VIEW, testId: "nexora-stage-view-causal", label: "NexoCause" },
+  { view: MANAGEMENT_MAP_VIEW, testId: "nexora-stage-view-map", label: "Map" },
+  { view: PERFORMANCE_SOLAR_VIEW, testId: "nexora-stage-view-performance", label: "Performance" },
 ] as const;
 
 type Props = {
@@ -44,6 +48,26 @@ function EnvironmentMark({ view }: { readonly view: StagePresentationView }) {
     return (
       <svg {...common}>
         <path d="M2 7h10M7 2v10M4.2 4.2l5.6 5.6M9.8 4.2l-5.6 5.6" />
+      </svg>
+    );
+  }
+  if (view === MANAGEMENT_MAP_VIEW) {
+    return (
+      <svg {...common}>
+        <circle cx="7" cy="7" r="1.6" />
+        <circle cx="3" cy="3.5" r="1.2" />
+        <circle cx="11" cy="3.5" r="1.2" />
+        <circle cx="3.5" cy="11" r="1.2" />
+        <path d="M4.2 4.4 6 6.1M9.8 4.4 8 6.1M4.4 10.1 6 8.4" />
+      </svg>
+    );
+  }
+  if (view === PERFORMANCE_SOLAR_VIEW) {
+    return (
+      <svg {...common}>
+        <circle cx="7" cy="7" r="1.5" />
+        <circle cx="7" cy="7" r="3.4" />
+        <circle cx="7" cy="7" r="5.3" />
       </svg>
     );
   }

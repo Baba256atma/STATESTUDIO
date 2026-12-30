@@ -19,6 +19,22 @@ import {
   exportProblemWorkspace,
   installHostedProblemWorkspace,
 } from "../scene-org/problemManagement.ts";
+import {
+  exportCausalInvestigationWorkspace,
+  installHostedCausalInvestigationWorkspace,
+} from "../scene-org/canonicalCausalInvestigationDomain.ts";
+import {
+  exportManagementActionWorkspace,
+  installHostedManagementActionWorkspace,
+} from "../scene-org/canonicalManagementAction.ts";
+import {
+  exportManagementResultWorkspace,
+  installHostedManagementResultWorkspace,
+} from "../scene-org/canonicalManagementResult.ts";
+import {
+  exportManagementAnalysisWorkspace,
+  installHostedManagementAnalysisWorkspace,
+} from "../scene-org/canonicalManagementAnalysis.ts";
 import { isProtectedDemoWorkspaceId } from "../workspace/workspaceRegistryContract.ts";
 import { hostedAccountStorageUserId, nexoraAccountStorageGeneration, nexoraHostedBrowserPersistenceActive } from "./hostedAccountStorage.ts";
 import { hostedResponseStillCurrent } from "./hostedStaleResponse.ts";
@@ -39,6 +55,7 @@ export type HostedBusinessCommitResult =
 
 const revisions = new Map<string, number>();
 const legacyPending = new Map<string, boolean>();
+let hostedCommitTail: Promise<unknown> = Promise.resolve();
 
 function stillCurrent(input: {
   readonly generation: number;
@@ -78,14 +95,22 @@ function localHasWorkspaceRecords(workspaceId: string): boolean {
   return listCanonicalObjectKpiSelectionRecords(workspaceId).length > 0
     || exportDecisionDomainWorkspace(workspaceId).goals.length > 0
     || listStoredDeckGoalKpiRelationships(workspaceId).length > 0
-    || exportProblemWorkspace(workspaceId).problems.length > 0;
+    || exportProblemWorkspace(workspaceId).problems.length > 0
+    || exportCausalInvestigationWorkspace(workspaceId).investigations.length > 0
+    || exportManagementActionWorkspace(workspaceId).actions.length > 0
+    || exportManagementResultWorkspace(workspaceId).results.length > 0
+    || exportManagementAnalysisWorkspace(workspaceId).analyses.length > 0;
 }
 
 function serverHasRecords(snapshot: HostedBusinessSnapshot): boolean {
   return snapshot.kpiSelections.length > 0
     || snapshot.decisionDomain.goals.length > 0
     || snapshot.goalRelationships.length > 0
-    || snapshot.problems.problems.length > 0;
+    || snapshot.problems.problems.length > 0
+    || (snapshot.investigations?.investigations.length ?? 0) > 0
+    || (snapshot.actions?.actions.length ?? 0) > 0
+    || (snapshot.results?.results.length ?? 0) > 0
+    || (snapshot.analyses?.analyses.length ?? 0) > 0;
 }
 
 function installSnapshot(snapshot: HostedBusinessSnapshot): boolean {
@@ -108,7 +133,27 @@ function installSnapshot(snapshot: HostedBusinessSnapshot): boolean {
     workspaceId: snapshot.workspaceId,
     bucket: snapshot.problems,
   });
-  return problems.ok;
+  if (!problems.ok) return false;
+  const investigations = installHostedCausalInvestigationWorkspace({
+    workspaceId: snapshot.workspaceId,
+    bucket: snapshot.investigations ?? null,
+  });
+  if (!investigations.ok) return false;
+  const actions = installHostedManagementActionWorkspace({
+    workspaceId: snapshot.workspaceId,
+    bucket: snapshot.actions ?? { nextAction: 1, actions: [] },
+  });
+  if (!actions.ok) return false;
+  const results = installHostedManagementResultWorkspace({
+    workspaceId: snapshot.workspaceId,
+    bucket: snapshot.results ?? { nextResult: 1, results: [] },
+  });
+  if (!results.ok) return false;
+  const analyses = installHostedManagementAnalysisWorkspace({
+    workspaceId: snapshot.workspaceId,
+    bucket: snapshot.analyses ?? { nextAnalysis: 1, analyses: [] },
+  });
+  return analyses.ok;
 }
 
 function currentWrite(workspaceId: string) {
@@ -118,6 +163,10 @@ function currentWrite(workspaceId: string) {
     decisionDomain: exportDecisionDomainWorkspace(workspaceId),
     goalRelationships: listStoredDeckGoalKpiRelationships(workspaceId),
     problems: exportProblemWorkspace(workspaceId),
+    investigations: exportCausalInvestigationWorkspace(workspaceId),
+    actions: exportManagementActionWorkspace(workspaceId),
+    results: exportManagementResultWorkspace(workspaceId),
+    analyses: exportManagementAnalysisWorkspace(workspaceId),
   };
 }
 
@@ -160,11 +209,19 @@ export async function hydrateHostedBusinessManagement(input: {
       goals: local.decisionDomain.goals,
       goalRelationships: local.goalRelationships,
       problems: local.problems.problems,
+      investigations: local.investigations.investigations,
+      actions: local.actions.actions,
+      results: local.results.results,
+      analyses: local.analyses.analyses,
     }) !== JSON.stringify({
       kpiSelections: loaded.kpiSelections,
       goals: loaded.decisionDomain.goals,
       goalRelationships: loaded.goalRelationships,
       problems: loaded.problems.problems,
+      investigations: loaded.investigations?.investigations ?? [],
+      actions: loaded.actions?.actions ?? [],
+      results: loaded.results?.results ?? [],
+      analyses: loaded.analyses?.analyses ?? [],
     });
     if (!installSnapshot(loaded)) return "unavailable";
     legacyPending.set(input.workspaceId, false);
@@ -175,7 +232,7 @@ export async function hydrateHostedBusinessManagement(input: {
   return "installed";
 }
 
-export async function commitHostedBusinessManagement(workspaceId: string): Promise<HostedBusinessCommitResult> {
+async function commitHostedBusinessManagementNow(workspaceId: string): Promise<HostedBusinessCommitResult> {
   if (!hostedBusinessPersistenceRequired(workspaceId)) {
     return { ok: false, error: "data_store_unavailable" };
   }
@@ -204,6 +261,15 @@ export async function commitHostedBusinessManagement(workspaceId: string): Promi
   if (!installSnapshot(body)) return { ok: false, error: "invalid_record" };
   legacyPending.set(workspaceId, false);
   return { ok: true, snapshot: body };
+}
+
+export async function commitHostedBusinessManagement(workspaceId: string): Promise<HostedBusinessCommitResult> {
+  const run = hostedCommitTail.then(
+    () => commitHostedBusinessManagementNow(workspaceId),
+    () => commitHostedBusinessManagementNow(workspaceId),
+  );
+  hostedCommitTail = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 export async function ensureHostedBusinessHydrated(workspaceId: string): Promise<HostedBusinessHydration | "local"> {

@@ -91,13 +91,21 @@ export function NexoraSavedSceneCollectionAccess({
         viewportHeight: window.innerHeight,
       }));
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && details.open) {
+        details.open = false;
+        setPanelBox(null);
+      }
+    };
     details.addEventListener("toggle", place);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
+    window.addEventListener("keydown", onKey);
     return () => {
       details.removeEventListener("toggle", place);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
+      window.removeEventListener("keydown", onKey);
     };
   }, []);
 
@@ -140,7 +148,7 @@ export function NexoraSavedSceneCollectionAccess({
         data-testid="nexora-saved-scene-panel"
         style={{
           position: "fixed",
-          zIndex: 40,
+          zIndex: 70,
           top: panelBox?.top ?? 0,
           left: panelBox?.left ?? 0,
           width: panelBox?.width ?? 260,
@@ -178,17 +186,9 @@ export function NexoraSavedSceneCollectionAccess({
             <input
               aria-label="Scene name"
               data-testid="nexora-saved-scene-name"
+              className="nexora-saved-scene-name"
               value={draftName}
               onChange={(event) => setDraftName(event.target.value)}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                background: "transparent",
-                color: "inherit",
-                border: "1px solid color-mix(in srgb, currentColor 28%, transparent)",
-                borderRadius: 4,
-                padding: "0.2rem 0.3rem",
-              }}
             />
             <button type="submit" data-testid="nexora-saved-scene-save-as" disabled={saving} style={actionButtonStyle}>
               Save As
@@ -291,7 +291,9 @@ export function NexoraSavedSceneCollectionAccess({
                     aria-current={selected ? "true" : undefined}
                     onClick={() => onOpenScene(scene)}
                     style={{
-                      flex: 1,
+                      flexGrow: 1,
+                      flexShrink: 1,
+                      flexBasis: 0,
                       textAlign: "left",
                       background: selected
                         ? "color-mix(in srgb, currentColor 16%, transparent)"

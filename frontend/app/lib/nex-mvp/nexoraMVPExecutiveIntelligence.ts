@@ -329,7 +329,7 @@ function overviewAttentionItems(
           id: entry.id,
           label: entry.label,
           attention: attentionOf(entry.attention) ?? "normal",
-          status: entry.status === "unresolved" ? "stable" : entry.status ?? "stable",
+          status: entry.status && entry.status !== "stable" ? entry.status : "unresolved",
         }),
       ),
   );
@@ -423,9 +423,24 @@ export function deriveNexoraMVPExecutiveIntelligenceContext(input: {
   });
 }
 
+function managerFacingWorkspaceLabel(workspace: NexoraMVPWorkspaceKind): string {
+  switch (workspace) {
+    case "problem":
+      return "Problem Management";
+    case "scenario":
+      return "Scenario";
+    case "decision":
+      return "Decision";
+    case "execution":
+      return "Execution";
+    default:
+      return "Executive Overview";
+  }
+}
+
 function contextLine(context: NexoraMVPExecutiveIntelligenceContext): string {
-  const subject = context.subjectLabel ?? "Overview";
-  return `${context.workspace} · ${subject} · ${context.presentationState}`;
+  if (context.focusedSubject == null) return managerFacingWorkspaceLabel(context.workspace);
+  return `${managerFacingWorkspaceLabel(context.workspace)} · ${context.subjectLabel ?? "Selected subject"}`;
 }
 
 function workspaceLens(workspace: NexoraMVPWorkspaceKind): string {
@@ -737,7 +752,7 @@ export function mapNexoraMVPInsightViewModel(
       subjectId: null,
       subjectLabel: null,
       subjectKind: null,
-      title: "Insight · Overview",
+      title: "Executive Overview",
       contextLine: line,
       headline: top
         ? `${top.label} requires attention`
@@ -776,7 +791,7 @@ export function mapNexoraMVPInsightViewModel(
   const headline =
     context.primaryKpi != null
       ? `${context.subjectLabel}: ${context.primaryKpi.label} ${context.primaryKpi.value}`
-      : `${context.subjectLabel} · ${context.status ?? context.subjectKind}`;
+      : `${context.subjectLabel} · ${context.status ?? "Business Object"}`;
 
   const summary =
     context.presentationState === "minimum"
@@ -784,7 +799,9 @@ export function mapNexoraMVPInsightViewModel(
         ? `${context.primaryKpi.label} is ${context.primaryKpi.value}${
             context.primaryKpi.delta ? ` (${context.primaryKpi.delta})` : ""
           }.`
-        : `${context.subjectLabel} is currently ${context.status ?? "stable"}.`
+        : context.status && context.status !== "stable"
+          ? `${context.subjectLabel} is currently ${context.status}.`
+          : `Performance has not been evaluated for ${context.subjectLabel}.`
       : context.summary;
 
   return Object.freeze({
@@ -792,7 +809,7 @@ export function mapNexoraMVPInsightViewModel(
     subjectId: context.focusedSubject.id,
     subjectLabel: context.subjectLabel,
     subjectKind: context.subjectKind,
-    title: `Insight · ${context.subjectLabel}`,
+    title: context.subjectLabel ?? "Details",
     contextLine: line,
     headline,
     summary: summary ?? null,

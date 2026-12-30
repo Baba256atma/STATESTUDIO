@@ -104,8 +104,7 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
     setMessage(persisted.ok ? success : hostedBusinessSaveMessage(persisted.error));
   };
   return (
-    <section data-testid="nexora-decision-panel" style={{ display: "grid", gap: "0.35rem", maxWidth: "18rem" }}>
-      <strong>Decision records</strong>
+    <section data-testid="nexora-decision-panel" style={{ display: "grid", gap: "0.7rem", maxWidth: "22rem" }}>
       <span data-testid="nexora-decision-message">{message}</span>
       <div key={boundary}>
       <form onSubmit={(event) => {
@@ -143,12 +142,14 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
             workspaceId,
             deckId,
             name: String(data.get("scenario") ?? ""),
+            description: String(data.get("scenarioDescription") ?? ""),
             goalId: String(data.get("goalId") ?? ""),
           });
           report(result, "Scenario recorded");
         });
       }}>
         <input name="scenario" data-testid="nexora-decision-scenario-name" placeholder="Scenario name" />
+        <input name="scenarioDescription" data-testid="nexora-decision-scenario-description" placeholder="Assumptions and expected outcome" />
         <select name="goalId" data-testid="nexora-decision-scenario-goal" defaultValue="">
           <option value="">Select goal</option>
           {goals.filter((goal) => goal.lifecycleStatus === "ACTIVE").map((goal) => (
@@ -165,6 +166,7 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
             workspaceId,
             deckId,
             name: String(data.get("decision") ?? ""),
+            description: String(data.get("decisionDescription") ?? ""),
             scenarioId: String(data.get("scenarioId") ?? ""),
           });
           report(result, "Decision proposed");
@@ -172,6 +174,7 @@ export function NexoraDecisionDomainControls({ workspaceId, deckId, onInspect, f
         });
       }}>
         <input name="decision" data-testid="nexora-decision-name" placeholder="Decision name" />
+        <input name="decisionDescription" data-testid="nexora-decision-rationale" placeholder="Decision rationale" />
         <select name="scenarioId" data-testid="nexora-decision-scenario" defaultValue="">
           <option value="">Select scenario</option>
           {scenarios.filter((scenario) => scenario.lifecycleStatus === "PROPOSED" || scenario.lifecycleStatus === "APPROVED").map((scenario) => (

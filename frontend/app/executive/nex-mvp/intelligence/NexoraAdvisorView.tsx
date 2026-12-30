@@ -365,6 +365,11 @@ export function NexoraAdvisorView({
                     <p data-testid={`nexora-advisor-kpi-value-${indicator.kpiId}`} style={{ margin: "0.25rem 0 0", fontSize: "1.6rem", fontWeight: 650 }}>{formatAdvisorObservation(indicator.value, indicator.unit)}</p>
                     <p style={{ margin: "0.2rem 0 0", color: cockpit.muted, fontSize: "0.78rem" }}>{indicator.reportingMonth ? `Period ${indicator.reportingMonth}` : "No reporting period"}</p>
                     <p style={{ margin: "0.2rem 0 0", color: cockpit.muted, fontSize: "0.78rem" }}>{indicator.sourceName ? `Source ${indicator.sourceName}` : "No named source"}</p>
+                    <p data-testid={`nexora-advisor-kpi-classification-${indicator.kpiId}`} style={{ margin: "0.2rem 0 0", color: cockpit.muted, fontSize: "0.78rem" }} title="Approved classification is distinct from a suggestion. Unclassified means classification has not been approved.">
+                      {indicator.approvedClassification ? `Approved classification ${indicator.approvedClassification}` : indicator.approved ? "Approved classification Unclassified" : "Classification not approved"}
+                      {indicator.suggestedClassification && indicator.suggestedClassification !== indicator.approvedClassification ? ` · Suggested ${indicator.suggestedClassification}` : ""}
+                      {indicator.performanceStatus ? ` · ${indicator.performanceStatus.replaceAll("_", " ").toLowerCase()}` : ""}
+                    </p>
                     {managementPane === "summary" ? (
                       <button type="button" data-testid={`nexora-advisor-kpi-evidence-${indicator.kpiId}`} onClick={() => { setEvidenceKpiId(indicator.kpiId); setManagementPane("evidence"); }} style={{ marginTop: "0.45rem", background: "transparent", color: cockpit.accent, border: 0, padding: 0, cursor: "pointer" }}>
                         View evidence

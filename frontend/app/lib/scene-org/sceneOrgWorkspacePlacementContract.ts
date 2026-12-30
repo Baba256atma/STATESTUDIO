@@ -14,7 +14,9 @@ import {
 import {
   CAUSAL_INVESTIGATION_VIEW,
   DECISION_SOLAR_VIEW,
+  MANAGEMENT_MAP_VIEW,
   ORGANIZATIONAL_SOLAR_VIEW,
+  PERFORMANCE_SOLAR_VIEW,
   parseStagePresentationView,
   type StagePresentationView,
 } from "./organizationalSolarView";
@@ -272,6 +274,8 @@ export function createSceneOrgSavedScene(input: {
   const stageView = parsedView === ORGANIZATIONAL_SOLAR_VIEW
     || parsedView === DECISION_SOLAR_VIEW
     || parsedView === CAUSAL_INVESTIGATION_VIEW
+    || parsedView === MANAGEMENT_MAP_VIEW
+    || parsedView === PERFORMANCE_SOLAR_VIEW
     ? parsedView
     : null;
   const causalSelection = stageView === CAUSAL_INVESTIGATION_VIEW

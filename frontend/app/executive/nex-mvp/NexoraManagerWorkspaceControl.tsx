@@ -24,6 +24,7 @@ import { coordinateCanonicalStoreMutation, coordinateWorkspaceDeletion, WORKSPAC
 import type { HostedWorkspaceProjection } from "@/app/lib/workspace-auth/hostedWorkspaceRecord";
 import { createPortal } from "react-dom";
 import { cockpit } from "../exs1/shell/executiveCockpitTheme";
+import { NEXORA_EXECUTIVE_OVERLAY_Z, announceExecutiveOverlay, placeExecutiveOverlay } from "./overlay/nexoraExecutiveOverlay";
 import {
   openDemoLibraryItem,
   projectDemoLibrary,
@@ -825,22 +826,18 @@ export function NexoraManagerWorkspaceControl({
     const place = () => {
       const rect = anchorRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = 340;
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-      setMenuBox({ top: rect.bottom + 6, left, maxHeight: Math.max(220, window.innerHeight - rect.bottom - 16) });
+      const box = placeExecutiveOverlay(rect, { width: window.innerWidth, height: window.innerHeight }, { width: 352, maxHeight: 420 });
+      setMenuBox({ top: box.top, left: box.left, maxHeight: box.maxHeight });
     };
     place();
+    announceExecutiveOverlay(menuId);
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
   }, [open, draftKind]);
-
-  useEffect(() => {
-    if (!open || draftKind) return;
-    const frame = window.requestAnimationFrame(() => {
-      menuRef.current?.querySelector<HTMLButtonElement>("[data-testid='manager-workspace-new-company']")?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [open, draftKind, libraryFocus]);
 
   const close = () => {
     setOpen(false);
@@ -852,6 +849,24 @@ export function NexoraManagerWorkspaceControl({
     createInFlightRef.current = false;
     setConfirmingReset(false);
   };
+
+  useEffect(() => {
+    if (!open) return;
+    const onOther = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string }>).detail;
+      if (detail?.id && detail.id !== menuId) close();
+    };
+    window.addEventListener("nexora-executive-overlay-open", onOther);
+    return () => window.removeEventListener("nexora-executive-overlay-open", onOther);
+  }, [open, menuId]);
+
+  useEffect(() => {
+    if (!open || draftKind) return;
+    const frame = window.requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>("[data-testid='manager-workspace-new-company']")?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, draftKind, libraryFocus]);
 
   const workspaceAccess = assessHostedMyWorkspaceAccess({
     deploymentMode,
@@ -1003,13 +1018,10 @@ export function NexoraManagerWorkspaceControl({
   return (
     <div style={{ position: "relative", flexShrink: 0, minWidth: 0 }}>
       {showFirstUse ? (
-        <div data-testid="customer-first-use-actions" style={{ display: "flex", flexDirection: "column", gap: "0.25rem", marginBottom: "0.25rem" }}>
-          <span style={{ color: cockpit.text, fontSize: "0.72rem" }}>Welcome to Nexora</span>
-          <span style={{ color: cockpit.muted, fontSize: "0.66rem" }}>Create your first company or project to get started.</span>
-          <div style={{ display: "flex", gap: "0.35rem" }}>
-            <button type="button" data-testid="first-use-create-company" onClick={() => { setOpen(true); beginCreate("BUSINESS"); }} style={quietButton}>Create Company</button>
-            <button type="button" data-testid="first-use-create-project" onClick={() => { setOpen(true); beginCreate("PROJECT"); }} style={quietButton}>Create Project</button>
-          </div>
+        <div data-testid="customer-first-use-actions" style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginRight: "0.35rem" }}>
+          <span style={{ color: cockpit.text, fontSize: "0.78rem", whiteSpace: "nowrap" }}>Welcome to Nexora</span>
+          <button type="button" data-testid="first-use-create-company" onClick={() => { setOpen(true); beginCreate("BUSINESS"); }} style={quietButton}>Create Company</button>
+          <button type="button" data-testid="first-use-create-project" onClick={() => { setOpen(true); beginCreate("PROJECT"); }} style={quietButton}>Create Project</button>
         </div>
       ) : null}
       {hosted && hostedWorkspaceStatus === "unavailable" ? (
@@ -1052,8 +1064,10 @@ export function NexoraManagerWorkspaceControl({
           display: "flex",
           alignItems: "center",
           gap: "0.45rem",
+          minWidth: "11.5rem",
           maxWidth: "16rem",
           height: "2.4rem",
+          whiteSpace: "nowrap",
           border: `1px solid ${cockpit.border}`,
           background: "transparent",
           color: cockpit.text,
@@ -1066,15 +1080,20 @@ export function NexoraManagerWorkspaceControl({
         }}
       >
         <WorkspaceKindIcon role={view.active.role} />
-        <span
-          dir="auto"
-          style={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {headerLabel.endsWith(" · Business") || headerLabel.endsWith(" · Project") ? view.active.name : headerLabel}
+        <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", minWidth: 0, lineHeight: 1.1 }}>
+          <span style={{ fontSize: "0.62rem", letterSpacing: "0.08em", textTransform: "uppercase", color: cockpit.lowMuted }}>
+            {view.active.role === "project" ? "Project" : "Company"}
+          </span>
+          <span
+            dir="auto"
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headerLabel.endsWith(" · Business") || headerLabel.endsWith(" · Project") ? view.active.name : headerLabel}
+          </span>
         </span>
         {businessDemoActive && (businessDemoStatus === "failed_validation" || businessDemoStatus === "failed_persistence") ? (
           <span role="alert" data-testid="business-demo-load-failure" style={{ fontSize: "0.58rem", letterSpacing: "0.04em", textTransform: "uppercase", color: cockpit.warning, flexShrink: 0 }}>
@@ -1131,11 +1150,11 @@ export function NexoraManagerWorkspaceControl({
             position: "fixed",
             top: menuBox.top,
             left: menuBox.left,
-            zIndex: 80,
+            zIndex: NEXORA_EXECUTIVE_OVERLAY_Z.dropdown,
             width: "min(22rem, calc(100vw - 1rem))",
             maxHeight: menuBox.maxHeight,
             overflowY: "auto",
-            background: cockpit.charcoal,
+            background: "var(--nx-bg-elevated)",
             border: `1px solid ${cockpit.border}`,
             borderRadius: "0.4rem",
             boxShadow: `0 12px 32px ${cockpit.accentGlow}`,

@@ -84,7 +84,7 @@ export type SceneOrgRightPanelChromeState = Readonly<{
 }>;
 
 export function createSceneOrgRightPanelChromeState(
-  width = 320,
+  width = 380,
 ): SceneOrgRightPanelChromeState {
   return Object.freeze({ width, collapsed: false });
 }
